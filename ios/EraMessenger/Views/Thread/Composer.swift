@@ -6,6 +6,7 @@ import SwiftUI
 struct Composer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     let thread: ThreadModel
     @State private var text: String
     @State private var problem: String?
@@ -39,6 +40,7 @@ struct Composer: View {
                         SendButton(label: isRecording ? "Kaydı gönder" : "Gönder", action: isRecording ? sendRecording : send)
                             .disabled(coming > 0)
                     } else {
+                        if showsCameraButton, !isRecording, hold.drag == nil { cameraButton }
                         MicButton(hold: $hold, onAction: follow)
                             .disabled(model.calls.call != nil)
                     }
@@ -84,7 +86,7 @@ struct Composer: View {
             }
             MessageField(text: text, placeholder: placeholder, isLocked: isRecording || hold.drag != nil, wakes: wakes, onEdit: { text = $0; problem = nil }, onPictures: { add($0.map { $0.picture() }) })
                 .overlay(alignment: .leading) {
-                    if text.isEmpty { Text(verbatim: placeholder).foregroundStyle(Color.meta.opacity(0.8)).padding(.horizontal, Space.xl).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
+                    if text.isEmpty { Text(verbatim: placeholder).foregroundStyle(Color.meta.opacity(0.9)).padding(.horizontal, Space.xl).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
                 }
                 .opacity(isRecording || hold.drag != nil ? 0 : 1)
                 .overlay {
@@ -106,6 +108,17 @@ struct Composer: View {
         .accessibilityLabel("Ekle")
         .accessibilityShowsLargeContentViewer { Label("Ekle", systemImage: "plus") }
         .transition(.opacity)
+    }
+
+    /// Large letters need its room; the plus offers it too.
+    private var showsCameraButton: Bool { (Camera.isThere || !Demo.isOff) && !typeSize.isAccessibilitySize }
+
+    private var cameraButton: some View {
+        Button { showsCamera = Camera.isThere } label: { ComposerSymbol(name: "camera").foregroundStyle(Color(.label)) }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Fotoğraf çek")
+            .accessibilityShowsLargeContentViewer { Label("Fotoğraf çek", systemImage: "camera") }
+            .transition(.opacity)
     }
 
     private var trash: some View {
@@ -205,7 +218,7 @@ struct ComposerSymbol: View {
 
     var body: some View {
         Image(systemName: name)
-            .font(.title3.weight(.medium))
+            .font(.title3)
             // Glass takes no part in the opacity of the view around it.
             .opacity(isEnabled ? 1 : 0.4)
             .frame(width: Hit.min, height: Hit.min)
@@ -245,7 +258,7 @@ struct ComposerBar<Bar: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0) { bar }
+            content.safeAreaBar(edge: .bottom, spacing: 0) { bar }.scrollEdgeEffectStyle(.soft, for: .bottom)
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) { bar.background(.bar) }
         }

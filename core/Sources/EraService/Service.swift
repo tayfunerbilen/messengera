@@ -570,7 +570,8 @@ public actor Service {
     }
 
     /// Something about the session that Claude did not write: "Kullanım sınırına ulaşıldı." It asks nothing, but the user has to know.
-    func note(sessionId: String, cwd: String, text: String, id given: String? = nil) async throws -> String {
+    /// `isUrgent`: something on the Mac waits for them, so it is heard also right after other words.
+    func note(sessionId: String, cwd: String, text: String, isUrgent: Bool = false, id given: String? = nil) async throws -> String {
         if let given, try isKnown(given, session: sessionId) { return given }
         guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
         let body = RequestTexts.cut(text.trimmingCharacters(in: .whitespacesAndNewlines), 300)
@@ -580,7 +581,7 @@ public actor Service {
         let id = systemMessage(body, session: sessionId, id: given)
         // The last words of the turn may have made a sound a moment ago.
         let isHeard = now - (replies[sessionId]?.soundAt ?? 0) < 10_000
-        alert(title: session(sessionId)?.info.name ?? "Messengera", body: body, sessionId: sessionId, collapseId: id, kind: .message, urgency: isHeard ? .quiet : .normal)
+        alert(title: session(sessionId)?.info.name ?? "Messengera", body: body, sessionId: sessionId, collapseId: id, kind: .message, urgency: isUrgent ? .urgent : isHeard ? .quiet : .normal)
         changed()
         return id
     }
@@ -786,7 +787,7 @@ public actor Service {
                 let someoneWaits = waiters.contains { $0.requestId == d.requestId }
                 close(d.requestId, as: .decided, outcome: outcome, decisionId: d.id, isProven: d.channel == .biometric)
                 receipt = DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: .accepted,
-                                          message: someoneWaits ? "Cevabın iletildi, Claude devam ediyor." : "Cevabın alındı. Claude hazır olunca iletilecek.")
+                                          message: someoneWaits ? "Cevabın Claude'a iletildi." : "Cevabın alındı. Claude hazır olunca iletilecek.")
             case .refused(let result, let message):
                 log.write("decision for \(d.requestId) refused: \(result.rawValue)")
                 receipt = DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: result, message: message)
@@ -853,16 +854,18 @@ public actor Service {
         }
     }
 
-    private func touch(_ id: String, cwd: String, plugin: Bool, name: String?) {
+    /// `isBack`: the plugin reports in. Anything else can be a late command of a session that has ended, and does not bring it back.
+    private func touch(_ id: String, cwd: String, plugin: Bool, name: String?, isBack: Bool = false) {
         contact[id] = now
         if session(id) == nil {
             let info = SessionInfo(id: id, name: name ?? Self.folder(cwd), project: Self.folder(cwd), isEnabled: plugin, isOnline: plugin, lastActivityAt: now)
             state.sessions.append(StoredSession(info: info, ownName: info.name, cwd: cwd, hasPlugin: plugin))
             post(.session(wire(state.sessions[state.sessions.count - 1])))
         }
+        let isLate = plugin && !isBack && hasEnded(id)
         updateSession(id) {
             $0.info.lastActivityAt = now
-            if plugin { $0.hasPlugin = true; $0.info.isOnline = true; $0.offlineSince = nil; $0.setAway(nil, at: now) }
+            if plugin, !isLate { $0.hasPlugin = true; $0.info.isOnline = true; $0.offlineSince = nil; $0.setAway(nil, at: now) }
         }
         if plugin { seen(id) }
     }
@@ -872,10 +875,14 @@ public actor Service {
     /// `endReason`: `closed`, or `reload` when only the plugin starts again.
     public func updateSession(id: String, cwd: String, name: String?, enabled: Bool?, online: Bool, working: Bool = false, endReason: String? = nil, pid: Int32? = nil) async throws -> SessionReply {
         guard !id.isEmpty else { throw EraFailure("sessionId boş olamaz.") }
+        if !online, isSucceeded(id, pid: pid) {
+            changed()
+            return SessionReply(enabled: session(id)?.info.isEnabled ?? false, phonePaired: state.phone != nil)
+        }
         let isOn = enabled ?? session(id)?.info.isEnabled ?? false
         if isOn || session(id) != nil {
             let given = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-            touch(id, cwd: cwd, plugin: true, name: given?.isEmpty == false ? given : nil)
+            touch(id, cwd: cwd, plugin: true, name: given?.isEmpty == false ? given : nil, isBack: true)
             seen(id, pid: pid)
             let isLeaving = !online && endReason != "reload"
             updateSession(id) {
@@ -1252,7 +1259,7 @@ public actor Service {
         }
         let item = state.inbox.remove(at: i)
         seen(item.sessionId)
-        if delivered { life[item.sessionId, default: Life()].isForPhone = true }
+        if delivered, !hasEnded(item.sessionId) { life[item.sessionId, default: Life()].isForPhone = true }
         if !delivered, let text = item.text { couldNotPass(text, session: item.sessionId) }
         setDelivery(messageId, delivered ? .delivered : .failed, .refused)
         changed()

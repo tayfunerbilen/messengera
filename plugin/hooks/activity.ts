@@ -80,19 +80,30 @@ export const isDescribed = (tool: string) => /^(Bash|Agent|Task)$/.test(tool)
 const LONGEST = 60
 const LONGEST_WORD = 24
 
-/** What belongs to commands, paths and addresses: signs, a number for a network, the name of a site, a port. */
-const TECHNICAL = /[/\\~$`=|<>{}@]|\b\d{1,3}(\.\d{1,3}){3}\b|\b[\w-]+\.(com|net|org|io|dev|app|ai|co|me|tr)\b|:\d|\blocalhost\b/i
 /** Letters and digits mixed in one long word are a key, not a word. */
 const KEY = /(?=[\w-]*[a-z])(?=[\w-]*\d[\w-]*\d)[\w-]{12,}/i
-const TURKISH = /[çğıöşüâîûÇĞİÖŞÜÂÎÛ]/
-const ENGLISH = /\b(the|and|for|with|run|check|list|show|find|get|read|search|add|update|fix|install|build|create|to|of|from|into)\b/i
+const ENGLISH = /\b(the|and|for|with|run|check|list|show|find|get|read|search|add|update|fix|install|build|create|to|of|from|into)\b/
 
-/** The description of a step as the phone may show it, or undefined: a lock screen is no place for a command or a path. */
-function shown(description: unknown): string | undefined {
+// Turkish words, and nothing else. The same rule as in ActivityText.swift, for lines that are in small letters already.
+/** A Turkish letter, or a longer word with an ending that English and commands do not have. */
+const TURKISH = /[çğıöşüâîû]|\b[a-z]{3,}(ler|leri|lere|lerin|lerini|larini|yor|mek|mak|meyi|mayi)\b|\b(test|dosya|sonu[cç]|paket|sayfa|ekran|kod|sunucu)(ler|lar|u|yu|i|yi|a|ya)\b/
+/** Signs of commands, an option, a file name or an address, a name in code. */
+const TECHNICAL = /[/\\~$`=|<>{}@_*;&]|(^|\s)-+\w|(^|\s)\.\w|\w\.[a-z]\w{0,9}\b|\d(\.\d+){3}|:\d|\blocalhost\b/
+// Not \b: to it, a Turkish letter ends a word, and "kırmızı" would hold the command "rm".
+const PROGRAM =
+  /(?<![\p{L}\d_])(git|npm|npx|pnpm|yarn|bun|deno|node|python\d?|pip\d?|ruby|gem|cargo|go|java|swift|xcodebuild|xcrun|simctl|make|cmake|docker|kubectl|helm|terraform|brew|apt|psql|mysql|sqlite\d?|redis-cli|mongo|curl|wget|ssh|scp|rsync|sudo|su|rm|mv|cp|ls|cd|cat|sed|awk|grep|find|kill|killall|pkill|chmod|chown|mkdir|rmdir|touch|echo|export|env|bash|zsh|sh|osascript|launchctl|defaults|codesign|openssl|claude|gh|aws|gcloud|vercel|railway)(?![\p{L}\d_])/u
+const SECRET = /parola|[sş]ifre|anahtar|token|jeton|secret|password|passphrase|gizli|(?<!\p{L})pin(?!\p{L})|kimlik bilgi|credential/u
+
+/** The description of a step as the phone may show it, or undefined: a lock screen is no place for a command, a path or a password. */
+function shown(description: unknown, command: unknown): string | undefined {
   if (typeof description !== 'string') return undefined
   const line = description.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
-  if (!line || TECHNICAL.test(line) || KEY.test(line) || line.split(' ').some(word => word.length > LONGEST_WORD)) return undefined
-  if (!TURKISH.test(line) && ENGLISH.test(line)) return undefined
+  // Not by the rules of Turkish: "Install" would get a Turkish letter.
+  const words = line.replace(/İ/g, 'i').toLowerCase()
+  // Commands have no end, so it is not enough to look for them: the words have to look Turkish.
+  if (!TURKISH.test(words) || [TECHNICAL, KEY, PROGRAM, SECRET].some(sign => sign.test(words)) || words.split(' ').some(word => word.length > LONGEST_WORD)) return undefined
+  if (!/[çğıöşüâîû]/.test(words) && ENGLISH.test(words)) return undefined
+  if (typeof command === 'string' && command.trim().split(/\s/)[0]?.toLowerCase() === words.split(' ')[0]) return undefined
   if (line.length <= LONGEST) return line
   const head = line.slice(0, LONGEST)
   return `${head.slice(0, Math.max(head.lastIndexOf(' '), LONGEST - LONGEST_WORD)).replace(/[\s.,;:]+$/, '')}…`
@@ -103,7 +114,8 @@ const general = (tool: string) => GENERAL.find(([name]) => name.test(tool))?.[1]
 /** The line for the tools of one step. */
 export function activityText(tools: readonly { name: string; input?: unknown }[]): { text: string; tool?: string } {
   for (const { name, input } of tools) {
-    const description = isDescribed(name) ? shown((input as { description?: unknown } | undefined)?.description) : undefined
+    const { description: given, command } = (input ?? {}) as { description?: unknown; command?: unknown }
+    const description = isDescribed(name) ? shown(given, command) : undefined
     if (description) return { text: `Şu an: ${description}`, tool: name }
   }
   const first = tools[0]?.name

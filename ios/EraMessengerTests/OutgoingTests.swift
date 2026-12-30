@@ -148,7 +148,7 @@ import Testing
             $0.add(ChatMessage(id: "v", sessionId: "s", author: .user, text: "", attachments: [EraCore.Attachment(id: "x", number: 1, name: "a.m4a", mime: VoiceNote.mime, size: 1)],
                                delivery: .sending, createdAt: 1, voice: VoiceNote(durationMs: 900, levels: [])))
         }
-        #expect(store.rows[0].preview == ChatPreview(kind: .own(.sending), text: "0:01", symbol: "mic.fill"))
+        #expect(store.rows[0].preview == ChatPreview(kind: .own(.onPhone), text: "0:01", symbol: "mic"))
     }
 
     /// As the version before the chat settings wrote it.

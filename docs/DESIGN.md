@@ -11,17 +11,42 @@ Hedef: WhatsApp ya da Telegram kullanan herkes, hiçbir şey okumadan kullanabil
 5. **Alışılmış olan kazanır.** WhatsApp, Telegram, Mesajlar ve Telefon bir işi nasıl yapıyorsa öyle yapılır. Hareketle yapılan her iş bir düğmeden ya da menüden de yapılabilir.
 6. Bir sorun, olduğu yerde ve kısa bir cümleyle gösterilir. Rengin tek başına anlattığı bir şey yoktur, yanında simge ya da yazı durur.
 
+## Görünüm
+
+Sakin ve hafif: içerik ekranın kenarına kadar gider, denetimler onun üstünde yüzen cam parçalardır. Çubuk ve ayırıcı çizgi yoktur; içerik üstte ve altta yumuşakça bulanır. iOS 26'dan önce aynı parçalar düz kart olur, Saydamlığı Azalt açıkken de öyledir.
+
+| | Açık | Koyu |
+| --- | --- | --- |
+| Vurgu | `0866FF` | `6AAEFF` |
+| Küçük vurgu yazısı | `0550D0` | `6AAEFF` |
+| Zemin | `F4F6FA` | `0C0E12` |
+| Gelen balon ve kart | `FFFFFF` | `23262C` |
+| Giden balon | `DCEAFF` | `173F75` |
+| Okundu tiki | `0866FF` | `7CC7FF` |
+| Saat ve ikincil yazı | `58616E` | `B4BCC8` |
+
+- Mavi yalnızca dokunulabilen, okunmamış ve bize ait olan içindir. Yeşil aramayı açmak ve çevrimiçi, kırmızı kapatmak, silmek ve gönderilememek içindir.
+- Yazı zemininden en az 4,5:1, simge ve tik en az 3:1 ayrılır. Vurgu rengi küçük yazıda zeminde yetmez; orada `AccentText` kullanılır.
+- Balonların ince bir kenarı vardır; Kontrastı Artır açıkken belirginleşir.
+- Simgeler çizgilidir ve aynı kalınlıktadır. Dolu olanlar yalnızca oynat, kapat gibi tek işlik düğmeler ve hata işaretidir.
+
 Renkler `ios/EraMessenger/Resources/Assets.xcassets` içinde, ölçüler, yazılar ve hareketler `ios/EraMessenger/Views/Shared/Theme.swift` içindedir. Başka yerde tanımlanmaz.
 
 ## Sekmeler
 
-- **Sohbetler:** kişi listesi ve arama. Sabitlenenler üstte, sonra en son hareket. Bekleyen soru önizlemede soru simgesiyle görünür. Satır kaydırınca okundu, sabitle, sessize al ve sil çıkar. Sekmenin rozeti okunmamış sohbetleri sayar.
+- **Sohbetler:** kişi listesi ve arama. Büyük resim, kalın ad, iki satır önizleme; her satır aynı yüksekliktedir. Claude çalışıyorsa ikinci satır bunu söyler. Sekiz sohbetten sonra üstte süzgeçler çıkar: Tümü, Okunmamış, Çevrimiçi. Sabitlenenler üstte, sonra en son hareket. Bekleyen soru önizlemede soru simgesiyle görünür. Satır kaydırınca okundu, sabitle, sessize al ve sil çıkar. Sekmenin rozeti okunmamış sohbetleri sayar.
 - **Aramalar:** iPhone'daki Son Aramalar gibi. Satıra dokunmak arar, yandaki "i" sohbetin bilgisini açar, sağ üstteki düğme "Yeni arama"yı açar.
 - **Ayarlar:** Mac, ses ve yalnızca eksik olan izinler. "Mac'i kaldır" Mac'in kendi sayfasındadır.
 
 ## Sohbet
 
-Üstte resim, ad ve durum; dokununca "Bilgi" açılır: ad, resim, sessize alma, sabitlenen mesajlar, fotoğraflar ve videolar, dosyalar (en yeni üstte, beşten fazlaysa "Tümünü gör"). Sağda telefon düğmesi. Altta mesaj alanı, fotoğraf ve sesli mesaj. Mesaja basılı tutunca menüsü açılır, sağa kaydırınca yanıtlanır.
+Üstte solda resim, ad ve durum tek bir cam parçada, sağda telefon düğmesi durur; mesajlar altlarından geçer. Sabitlenen mesaj hemen altlarında yüzer. Altta artı, mesaj alanı, kamera ve mikrofon ayrı parçalardır; yazı varken kamera çekilir, mikrofonun yerine gönder gelir. Kaydırırken üstte okunan günün adı belirir, durunca kaybolur. Sondan uzaklaşınca aşağı düğmesi yeni mesaj sayısıyla görünür. Mesaja basılı tutunca menüsü açılır, sağa kaydırınca yanıtlanır.
+
+**Bilgi** ada dokununca açılır: büyük resim (dokununca değişir), ad, altında proje ve durum, yuvarlak düğmeler Ara ve Bul. Bul bu sohbetin mesajlarında arar, sonuca dokunmak o mesaja götürür. Altta üç kart vardır: sayılarıyla "Medya ve dosyalar" ve sabitlenen mesajlar; bildirimler ve aramalar; başa sabitleme ve silme.
+
+**Durum** yalnızca bilineni söyler. Üç nokta ancak cevap yazılırken görünür, yeni balon gelince onun yerini alır. Claude çalışırken son mesajın altında ne yaptığı tek satırda durur. Bağlantı kurulup Mac her şeyi yeniden anlatana kadar "bağlanıyor…" yazar, haberi kesilen durum kendiliğinden biter.
+
+**Tikler:** saat, mesaj hâlâ telefonda; tek tik, telefondan çıktı; iki tik, Mac'te; iki mavi tik, Claude okudu. Bekleyen mesajın neden beklediği altında yazar. Claude uzun bir adımdaysa "Hemen okusun" onay alıp o adımı durdurur. Gönderilemeyen mesaj nedenini söyler ve yalnızca işe yarayacaksa "Yeniden gönder" der.
 
 **Soru** sıradan bir gelen balondur, düğmeleri hemen altındadır. Evet/hayır yan yana, seçenekler alt alta durur; birden çok soru anket gibi işaretlenir ve tek "Gönder" ile gider. Cevap verilince düğmeler kaybolur, cevap sağda kendi balonun olur. Başka bir şey söylemek için mesaj alanı kullanılır.
 
@@ -45,4 +70,4 @@ Bir bildirime ya da "Mesaj"a dokunmak her zaman sohbetin kendisine götürür; �
 
 ## iPhone Duo
 
-Düzen cihazın adına değil, pencerenin genişliğine bakar. Dar pencerede tek sütun, geniş pencerede solda liste, sağda sohbet, bilgi ya da ayar sayfası vardır. Açıp kapatınca sohbet, yazılan metin ve süren arama korunur. Yarı açıkken katlanma çizgisinin üstüne hiçbir şey konmaz.
+Düzen cihazın adına değil, pencerenin genişliğine bakar. Kapalıyken saat, geri düğmesi ve sekmeler yandaki şerittedir; sohbetin üst parçaları şeride taşınmaz. Dar pencerede tek sütun, geniş pencerede solda liste, sağda sohbet, bilgi ya da ayar sayfası vardır. Açıp kapatınca sohbet, yazılan metin ve süren arama korunur. Yarı açıkken katlanma çizgisinin üstüne hiçbir şey konmaz.

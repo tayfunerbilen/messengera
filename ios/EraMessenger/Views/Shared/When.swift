@@ -22,4 +22,19 @@ enum When {
         if let week = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), d >= week, d < now { return d.formatted(style.weekday(.wide)) }
         return d.formatted(style.day(.twoDigits).month(.twoDigits).year())
     }
+
+    /// "15.00'te", "Cuma 09.00'da", or with a date when the name of the day could mean today. The Mac writes its own lines the same way.
+    static func moment(_ m: Millis, calendar: Calendar = .current, now: Millis = .now) -> String {
+        let then = m.date, today = now.date
+        let (h, min) = (calendar.component(.hour, from: then), calendar.component(.minute, from: then))
+        // The ending follows the number that is said last.
+        let last = min == 0 ? h : min
+        let ones = ["da", "de", "de", "te", "te", "te", "da", "de", "de", "da"], tens = ["da", "da", "de", "da", "ta", "de"]
+        let time = String(format: "%02d.%02d'", h, min) + (last % 10 == 0 ? tens[last / 10] : ones[last % 10])
+        if calendar.isDate(then, inSameDayAs: today) { return time }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: today), to: calendar.startOfDay(for: then)).day ?? 0
+        var style = Date.FormatStyle(locale: tr)
+        style.timeZone = calendar.timeZone
+        return "\(then.formatted((0..<7).contains(days) ? style.weekday(.wide) : style.day().month(.wide))) \(time)"
+    }
 }

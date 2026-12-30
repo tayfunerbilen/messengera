@@ -32,6 +32,7 @@ struct MacView: View {
             }
         }
         .disabled(isRemoving)
+        .onCanvas()
         .navigationTitle(Text(verbatim: model.macName))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(isRemoving)
@@ -62,10 +63,11 @@ extension RelayLink {
     var macState: String {
         switch problem {
         case nil: "Bağlı"
+        case .noNetwork: "İnternet yok"
         case .connecting: "Bağlanıyor…"
         case .macOffline: "Çevrimdışı"
         case .refused: "Bağlantı kesildi"
         }
     }
-    var serverState: String { status == .connected ? "Bağlı" : macState }
+    var serverState: String { status == .connected && hasNetwork ? "Bağlı" : macState }
 }

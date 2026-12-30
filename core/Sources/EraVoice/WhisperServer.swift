@@ -13,6 +13,8 @@ public actor WhisperServer {
         let port: Int
         let loading: Task<Bool, Never>
         var isReady = false
+        /// Somebody has waited for it in vain. The others go straight to `whisper-cli` until it is ready.
+        var isLate = false
     }
     private var running: Running?
     private var place: (program: String, model: String)?
@@ -52,8 +54,11 @@ public actor WhisperServer {
         if running == nil { start() }
         guard let r = running else { throw Failure.notReady }
         // Loading takes about a second. When it takes much longer, `whisper-cli` may be the faster one.
-        for _ in 0..<150 where !isReady(r.id) { try await Task.sleep(for: .milliseconds(20)) }
-        guard isReady(r.id) else { throw Failure.notReady }
+        for _ in 0..<150 where !isReady(r.id) && running?.isLate == false { try await Task.sleep(for: .milliseconds(20)) }
+        guard isReady(r.id) else {
+            if running?.id == r.id { running?.isLate = true }
+            throw Failure.notReady
+        }
         let boundary = "era-\(UUID().uuidString)"
         var q = URLRequest(url: URL(string: "http://127.0.0.1:\(r.port)/inference")!, timeoutInterval: timeout)
         q.httpMethod = "POST"
@@ -116,7 +121,8 @@ public actor WhisperServer {
         let session = session
         let loading = Task { () -> Bool in
             let q = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!, timeoutInterval: 2)
-            for _ in 0..<400 {
+            // With the memory full the model can take half a minute.
+            for _ in 0..<2400 {
                 if Task.isCancelled { return false }
                 if (try? await session.data(for: q)) != nil { return true }
                 guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return false }
@@ -128,7 +134,7 @@ public actor WhisperServer {
         do { try p.run() } catch { loading.cancel(); return }
         running = r
         // The first recording is slower than the others.
-        Task { if await loading.value { await self.rehearse(r.id) } }
+        Task { if await loading.value { await self.rehearse(r.id) } else { self.giveUp(r.id) } }
     }
 
     private func rehearse(_ id: UUID) async {
@@ -139,6 +145,9 @@ public actor WhisperServer {
         guard (try? Wave.write([Int16](repeating: 0, count: 16_000), to: wav)) != nil else { return }
         _ = try? await text(of: wav, prompt: "", timeout: 20)
     }
+
+    /// It will not get ready any more; the next use starts another one.
+    private func giveUp(_ id: UUID) { if running?.id == id { letGo() } }
 
     private func ended(_ id: UUID) {
         guard running?.id == id else { return }

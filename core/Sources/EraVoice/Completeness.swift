@@ -9,7 +9,9 @@ enum Completeness {
         guard let last = words.last else { return nil }
         // Whisper writes three dots, a comma or a dash when the voice stays up.
         if Text.matches(Text.trimmed(text), "(\\.\\.\\.|…|,|-|–|:|;)$") { return false }
-        if words.count <= 8, YesNo.match(text) != .other || ChoiceMatcher.exact(text, choices: choices) != nil { return true }
+        // "Bir" may name the first option, but also begin "bir dakika".
+        let isOpen = words.count == 1 && goesOn.contains(last) && !choices.contains { Text.words($0.label) == words }
+        if words.count <= 8, !isOpen, YesNo.match(text) != .other || ChoiceMatcher.exact(text, choices: choices) != nil { return true }
         if goesOn.contains(last) || Text.matches(words.suffix(2).joined(separator: " "), "\\b(bir de|ya da|ne de|o zaman|bir sey|az once|daha sonra|ondan sonra|bunun icin|su an)$") { return false }
         if ends.contains(last) || Lexicon.isGoodbye(text) || Lexicon.isNegativeVerb(last) || Text.matches(last, finite) { return true }
         if Text.trimmed(text).hasSuffix("?") { return true }
@@ -19,7 +21,7 @@ enum Completeness {
     /// Nothing ends with these, or they are said while thinking.
     private static let goesOn: Set<String> = [
         "ve", "veya", "ama", "fakat", "ancak", "lakin", "yani", "sey", "seyi", "seye", "hani", "mesela", "ornegin", "cunku", "eger", "ki", "de", "da", "ile", "icin", "gibi", "kadar", "once", "sonra",
-        "ayrica", "hem", "ise", "diye", "bir", "bu", "su", "o", "en", "daha", "cok", "her", "hangi", "bence", "sadece", "yalnizca", "belki", "acaba", "ii", "iii", "ee", "eee", "hmm", "himm", "imm", "aa", "aaa",
+        "ayrica", "hem", "ise", "diye", "bir", "ilk", "bu", "su", "o", "en", "daha", "cok", "her", "hangi", "bence", "sadece", "yalnizca", "belki", "acaba", "ii", "iii", "ee", "eee", "hmm", "himm", "imm", "aa", "aaa",
         "simdi", "olarak", "gore", "dolayi", "ragmen", "beri", "karsi", "yerine", "and", "or", "the",
     ]
     /// Short verbs and words that close a sentence. Bare stems look like nouns, so the common orders are listed.

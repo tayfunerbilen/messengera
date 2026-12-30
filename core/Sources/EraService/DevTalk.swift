@@ -129,9 +129,9 @@ extension DevPhone {
             // 0.2 s of voice count as speech.
             if t.seq == 0, i - first >= 27 || silence > 0 && i > first + 20 { try await sendPiece(&t, i) }
             guard t.seq > 0 else { continue }
-            if silence == 13 || silence > 13 && !isPausing && t.sentTo < i { try await sendPiece(&t, i, isPause: true); isPausing = true } else if silence < 13, i - t.sentTo >= 10 { try await sendPiece(&t, i) }
+            if silence == 8 || silence > 8 && !isPausing && t.sentTo < i { try await sendPiece(&t, i, isPause: true); isPausing = true } else if silence < 8, i - t.sentTo >= 10 { try await sendPiece(&t, i) }
             let hint = isPausing ? hints.last { $0.seq == t.seq - 1 && $0.isComplete != nil }?.isComplete : nil
-            if silence >= (hint == true ? 25 : hint == false ? 60 : isLive ? 40 : 45) {
+            if silence >= (hint == true ? 25 : hint == false ? 75 : isLive ? 60 : 45) {
                 hintsUsed = hint.map { $0 ? "complete" : "open" } ?? "none"
                 break
             }

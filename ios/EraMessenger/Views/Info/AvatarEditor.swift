@@ -58,7 +58,7 @@ struct ChatInfoEditor: View {
 }
 
 /// The picture is a menu: photo, camera, emoji, or none.
-private struct AvatarEditor: View {
+struct AvatarEditor: View {
     private enum Page: String, Identifiable {
         case camera, emoji
         var id: Self { self }
@@ -69,6 +69,7 @@ private struct AvatarEditor: View {
     /// For the initials; follows what is typed.
     let name: String
     @Binding var picture: ChatEdit.Picture
+    var hasCaption = true
     @State private var isChoosing = false
     @State private var chosen: PhotosPickerItem?
     @State private var isTaking = false
@@ -90,7 +91,7 @@ private struct AvatarEditor: View {
             } label: {
                 VStack(spacing: Space.m) {
                     face
-                    Text("Fotoğrafı düzenle").font(.rowText).foregroundStyle(Color.accentColor)
+                    if hasCaption { Text("Fotoğrafı düzenle").font(.rowText).foregroundStyle(Color.accentText) }
                 }
                 .contentShape(.rect)
             }

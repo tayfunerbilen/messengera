@@ -52,7 +52,7 @@ struct MicButton: View {
     var body: some View {
         ZStack {
             // `HeldMic` stands in its place then.
-            if hold.drag == nil { ComposerSymbol(name: "mic.fill").transition(.opacity) }
+            if hold.drag == nil { ComposerSymbol(name: "mic").transition(.opacity) }
         }
         .frame(width: Hit.min, height: Hit.min)
         .contentShape(.circle)
@@ -76,7 +76,7 @@ struct MicButton: View {
         .accessibilityLabel("Sesli mesaj kaydet")
         .accessibilityAddTraits([.isButton, .startsMediaSession])
         .accessibilityAction { onAction(.start) }
-        .accessibilityShowsLargeContentViewer { Label("Sesli mesaj kaydet", systemImage: "mic.fill") }
+        .accessibilityShowsLargeContentViewer { Label("Sesli mesaj kaydet", systemImage: "mic") }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
@@ -90,7 +90,7 @@ struct HeldMic: View {
         let isUp = drag.height < drag.width
         ZStack(alignment: .bottom) {
             LockHint(progress: drag.height / HoldToRecord.lockAt).padding(.bottom, 80).transition(.opacity)
-            Image(systemName: "mic.fill")
+            Image(systemName: "mic")
                 .font(.title2).foregroundStyle(Color.onAccent)
                 .frame(width: 64, height: 64)
                 .background(Color.accentColor, in: .circle)
@@ -110,7 +110,7 @@ private struct LockHint: View {
 
     var body: some View {
         VStack(spacing: Space.m) {
-            Image(systemName: "lock.fill").font(.body)
+            Image(systemName: "lock").font(.body)
             Image(systemName: "chevron.up").font(.footnote.weight(.semibold)).opacity(1 - min(1, max(0, progress)))
         }
         .foregroundStyle(Color.meta)

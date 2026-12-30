@@ -39,14 +39,15 @@ struct VoiceView: View {
                 Slider(value: $rate, in: Voices.rates, step: 0.1) {
                     Text("Konuşma hızı")
                 } minimumValueLabel: {
-                    Image(systemName: "tortoise.fill").foregroundStyle(Color.meta).accessibilityHidden(true)
+                    Image(systemName: "tortoise").foregroundStyle(Color.meta).accessibilityHidden(true)
                 } maximumValueLabel: {
-                    Image(systemName: "hare.fill").foregroundStyle(Color.meta).accessibilityHidden(true)
+                    Image(systemName: "hare").foregroundStyle(Color.meta).accessibilityHidden(true)
                 } onEditingChanged: { isEditing in
                     if !isEditing, let chosen { sample.play(chosen, rate: rate) }
                 }
             }
         }
+        .onCanvas()
         .navigationTitle("Ses")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
@@ -132,6 +133,7 @@ struct BetterVoiceView: View {
                 }
             }
         }
+        .onCanvas()
         .navigationTitle("Daha iyi ses")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

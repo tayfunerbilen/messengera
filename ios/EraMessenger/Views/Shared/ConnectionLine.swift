@@ -2,13 +2,12 @@ import SwiftUI
 
 /// Above the first chat, only while something is wrong.
 struct ConnectionLine: View {
-    /// False: the Mac is away.
-    let isConnecting: Bool
+    let problem: ConnectionProblem
 
     var body: some View {
         HStack(spacing: Space.m) {
-            if isConnecting { ProgressView().controlSize(.small) }
-            Text(isConnecting ? "Bağlanıyor…" : "Mac çevrimdışı")
+            if problem == .connecting { ProgressView().controlSize(.small) }
+            Text(problem == .connecting ? "Bağlanıyor…" : problem == .noNetwork ? "İnternet yok" : "Mac çevrimdışı")
         }
         .font(.rowText)
         .foregroundStyle(Color.meta)

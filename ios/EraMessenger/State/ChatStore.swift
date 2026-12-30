@@ -12,9 +12,12 @@ struct ChatRow: Identifiable, Equatable, Sendable {
     var unread: Int
     /// Marked by hand, or only its question is new: a dot without a number.
     var isMarkedUnread: Bool
+    /// Claude can be reached there now.
     var isOnline: Bool
-    /// Claude is at work and nothing waits for the user.
-    var isTyping = false
+    /// As under the name in the chat, for VoiceOver.
+    var status = ""
+    /// What goes on there, in a second line. Nil: nothing, or the preview says it.
+    var word: String?
     /// Its session takes calls, or a question waits that can be called about.
     var canCall = false
     var isPinned = false
@@ -45,7 +48,8 @@ struct ChatPreview: Equatable, Sendable {
         /// The question that waits for an answer.
         case question
         case typing
-        case own(ChatMessage.Delivery)
+        /// Nil: an answer by button that has left the phone.
+        case own(Tick?)
         /// The last message is one of the user that did not get through.
         case failed
         case voice
@@ -97,10 +101,12 @@ struct SentAnswer: Equatable {
     var at: Millis
     /// `.sending` until the Mac confirmed it, `.failed` when it does not count.
     var delivery: ChatMessage.Delivery
+    /// Only the clock: an answer carries no ticks.
+    var tick: Tick?
     /// Not at the Mac yet, so the user may still choose something else.
     var canChange: Bool
 
-    init(_ sent: SentDecision, for r: EraRequest, phase: CardPhase) {
+    init(_ sent: SentDecision, for r: EraRequest, phase: CardPhase, hasLeft: Bool = false) {
         requestId = r.id
         at = sent.sentAt
         let old = switch sent.verdict {
@@ -116,6 +122,7 @@ struct SentAnswer: Equatable {
         case (nil, .open) where r.expiresAt > .now: .sending
         default: .failed
         }
+        tick = delivery == .sending && !hasLeft ? .onPhone : nil
         canChange = if case .sent = phase { true } else { false }
     }
 }
@@ -133,14 +140,16 @@ struct ThreadItem: Identifiable, Equatable {
     }
     var id: String
     var kind: Kind
+    /// Of an own message.
+    var tick: Tick?
 
     static func build(_ messages: [ChatMessage], cards: [RequestCardModel], answers: [SentAnswer] = [], calls: [CallRecord] = [],
-                      unread: (first: String, count: Int)? = nil, calendar: Calendar = .current) -> [ThreadItem] {
+                      unread: (first: String, count: Int)? = nil, leftPhone: Set<String> = [], calendar: Calendar = .current) -> [ThreadItem] {
         var open = Dictionary(cards.map { ($0.id, $0) }) { $1 }
         let mentioned = Set(messages.filter { $0.author == .agent }.compactMap(\.requestId))
         var rows: [(at: Millis, item: ThreadItem)] = messages.map { m in
             let card = m.author == .agent ? m.requestId.flatMap { open.removeValue(forKey: $0) } : nil
-            return (m.createdAt, ThreadItem(id: m.id, kind: .message(m, card: card)))
+            return (m.createdAt, ThreadItem(id: m.id, kind: .message(m, card: card), tick: m.author == .user ? Tick(m, hasLeft: leftPhone.contains(m.id)) : nil))
         }
         let loose = cards.filter { !mentioned.contains($0.id) }.map { ($0.request.createdAt, ThreadItem(id: "request-\($0.id)", kind: .card($0))) }
             + answers.map { ($0.at, ThreadItem(id: "answer-\($0.requestId)", kind: .answer($0))) }
@@ -164,9 +173,16 @@ struct ThreadItem: Identifiable, Equatable {
 final class ThreadModel: Identifiable {
     let id: String
     fileprivate(set) var name = ""
-    fileprivate(set) var isOnline = false
-    /// Claude is at work and nothing waits for the user.
-    fileprivate(set) var isTyping = false
+    fileprivate(set) var status = ChatStatus(problem: .connecting, session: nil, live: nil)
+    /// Stands in place of the message field.
+    fileprivate(set) var bar: String?
+    /// Words for this chat are being written.
+    fileprivate(set) var showsDots = false
+    /// What Claude does, below the last message.
+    fileprivate(set) var line: String?
+    /// Why the own messages below were not read yet.
+    fileprivate(set) var waiting: WaitingLine?
+    @ObservationIgnored fileprivate var foot = ChatFoot()
     fileprivate(set) var items: [ThreadItem] = []
     /// Most urgent open question; the phone button calls about it.
     fileprivate(set) var question: RequestCardModel?
@@ -204,12 +220,16 @@ final class ChatStore {
     /// Counts refreshes, so that a view that reads a card follows every change of it.
     private var revision = 0
     @ObservationIgnored private(set) var state: ChatState
+    @ObservationIgnored private var activities = ActivityStore()
+    /// What the Mac said last counts only while this is nil.
+    @ObservationIgnored var problem: ConnectionProblem? { didSet { if problem != oldValue { refresh() } } }
     @ObservationIgnored private var threads: [String: ThreadModel] = [:]
     @ObservationIgnored private let url: URL?
     /// False while the file exists but cannot be read, as before the first unlock. Saving now would erase it.
     @ObservationIgnored private var isLoaded = true
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var footing: Task<Void, Never>?
     /// After every change of the lists.
     @ObservationIgnored var onRefresh: () -> Void = {}
     /// Thread on screen; its messages count as read.
@@ -264,6 +284,33 @@ final class ChatStore {
         save()
     }
 
+    /// From the Mac: what lasts, and what passes.
+    func receive(_ message: Message, now: Millis = .now) {
+        let old = activities
+        activities.apply(message, now: now)
+        let revision = revision
+        update { $0.apply(message, now: now) }
+        if activities != old, revision == self.revision { refresh() }
+    }
+
+    /// After a while in the background: what was true then may be over.
+    func look() { refresh() }
+
+    /// Whether the chat takes a message. One without a plugin still takes the words for a question.
+    func canSend(_ session: String) -> Bool { bar(status(session, .now), takesWords: state.requestInQuestion(session, quote: state.drafts[session]?.quote) != nil) == nil }
+
+    /// The user wants the message read at once.
+    func hurry(_ message: String, in session: String) {
+        let t = thread(session)
+        t.foot.hurry(message, now: .now)
+        followFeet()
+    }
+
+    private func status(_ id: String, _ now: Millis) -> ChatStatus {
+        ChatStatus(problem: problem, session: state.sessions[id], live: activities.current(id, now: now))
+    }
+    private func bar(_ s: ChatStatus, takesWords: Bool) -> String? { takesWords && s.kind != .refused ? nil : s.bar }
+
     func thread(_ id: String) -> ThreadModel {
         if let t = threads[id] { return t }
         let t = ThreadModel(id: id)
@@ -309,18 +356,24 @@ final class ChatStore {
         let q = text.trimmed
         guard !q.isEmpty else { return ([], []) }
         return (rows.filter { $0.name.matches(q) || $0.project.matches(q) },
-                await Self.hits(for: q, in: state.messages, names: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })))
+                await Self.hits(for: q, in: Array(state.messages.values.joined()), names: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.name) })))
+    }
+    /// Only in one chat, where the name says who wrote it.
+    func search(_ text: String, in chat: String) async -> [SearchHit] {
+        let q = text.trimmed
+        return q.isEmpty ? [] : await Self.hits(for: q, in: state.messages[chat] ?? [], names: [chat: name(chat)], own: "Sen")
     }
     nonisolated static let maxHits = 50
 
     /// Away from the main thread. Ends early when its task is cancelled.
-    private nonisolated static func hits(for q: String, in messages: [String: [ChatMessage]], names: [String: String]) async -> [SearchHit] {
+    private nonisolated static func hits(for q: String, in messages: [ChatMessage], names: [String: String], own: String? = nil) async -> [SearchHit] {
         let words = q.split(whereSeparator: \.isWhitespace).map(String.init)
         var out: [SearchHit] = []
-        for m in messages.values.joined().filter({ $0.author != .system && (!$0.text.isEmpty || !$0.named.isEmpty) }).sorted(by: { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }) {
+        for m in messages.filter({ $0.author != .system && (!$0.text.isEmpty || !$0.named.isEmpty) }).sorted(by: { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }) {
             guard out.count < maxHits, !Task.isCancelled else { break }
             // Taking the marks of Markdown away is slow, so most messages are sorted out before.
-            guard let name = names[m.sessionId] else { continue }
+            guard let chat = names[m.sessionId] else { continue }
+            let name = m.author == .user ? own ?? chat : chat
             if words.allSatisfy(m.text.matches), case let line = m.summary, line.matches(q) {
                 out.append(SearchHit(id: m.id, chat: m.sessionId, name: name, at: m.createdAt, text: line.starting(near: q)))
             } else if let file = m.named.first(where: { $0.title.matches(q) }) {
@@ -333,7 +386,9 @@ final class ChatStore {
     func reset() {
         saving?.cancel()
         expiry?.cancel()
+        footing?.cancel()
         state = ChatState()
+        activities = ActivityStore()
         isLoaded = true
         threads = [:]
         if let url { for f in [url, Self.damaged(url)] { try? FileManager.default.removeItem(at: f) } }
@@ -359,6 +414,7 @@ final class ChatStore {
         let list = Self.callRows(state.calls, all)
         if list != self.calls { self.calls = list }
         for t in threads.values { refresh(t, now) }
+        followFeet()
         scheduleExpiry(open, now)
         onRefresh()
     }
@@ -370,31 +426,29 @@ final class ChatStore {
 
     private func row(_ id: String, _ requests: [EraRequest], _ call: CallRecord?, _ question: EraRequest?) -> ChatRow {
         let s = state.sessions[id], message = state.messages[id]?.last
-        let answered = requests.compactMap { r in state.decisions[r.id].map { SentAnswer($0, for: r, phase: CardPhase(request: r, sent: $0, now: .now)) } }
+        let answered = requests.compactMap { r in state.decisions[r.id].map { SentAnswer($0, for: r, phase: CardPhase(request: r, sent: $0, now: .now), hasLeft: state.leftPhone.contains($0.id)) } }
             .max { $0.at < $1.at }
         let at = max(message?.createdAt ?? 0, call?.at ?? 0, answered?.at ?? 0, question?.createdAt ?? 0)
-        let isTyping = isTyping(id, asks: question != nil)
-        let preview: ChatPreview = if let question {
+        let status = status(id, .now)
+        var preview: ChatPreview = if let question {
             ChatPreview(kind: .question, text: question.preview)
         } else if let draft = state.drafts[id]?.text, !draft.isEmpty, visible != id {
             ChatPreview(kind: .draft, text: draft.oneLine)
-        } else if isTyping {
-            ChatPreview(kind: .typing, text: "yazıyor…")
         } else if let answered, answered.at == at {
-            ChatPreview(kind: answered.delivery == .failed ? .failed : .own(answered.delivery), text: answered.text.oneLine)
+            ChatPreview(kind: answered.delivery == .failed ? .failed : .own(answered.tick), text: answered.text.oneLine)
         } else if let call, call.at == at {
             ChatPreview(kind: call.isMissed ? .missedCall : .call, text: call.isMissed ? call.title : "Sesli arama")
         } else {
-            message.map(ChatPreview.init) ?? ChatPreview(kind: .message, text: "")
+            message.map { ChatPreview($0, hasLeft: state.leftPhone.contains($0.id)) } ?? ChatPreview(kind: .message, text: "")
+        }
+        var word = status.listWord
+        if status.kind == .writing, ![.question, .draft, .failed].contains(preview.kind) {
+            preview = ChatPreview(kind: .typing, text: status.header)
+            word = nil
         }
         return ChatRow(id: id, name: name(id), preview: preview, at: at == 0 ? s?.lastActivityAt ?? 0 : at, unread: state.unread(id),
-                       isMarkedUnread: unreadChats.contains(id), isOnline: s?.isOnline ?? false, isTyping: isTyping,
-                       canCall: question != nil || state.canCall(id), isPinned: state.settings(id).isPinned, isMuted: state.isMuted(id), project: s?.project ?? "")
-    }
-
-    private func isTyping(_ id: String, asks: Bool) -> Bool {
-        guard let s = state.sessions[id] else { return false }
-        return s.isOnline && !asks && s.isWorking == true
+                       isMarkedUnread: unreadChats.contains(id), isOnline: status.isOnline, status: status.header, word: word,
+                       canCall: (question != nil || state.canCall(id)) && status.kind != .refused, isPinned: state.settings(id).isPinned, isMuted: state.isMuted(id), project: s?.project ?? "")
     }
 
     private static func callRows(_ calls: [CallRecord], _ rows: [ChatRow]) -> [CallRow] {
@@ -416,13 +470,13 @@ final class ChatStore {
         let cards = state.requests.values.filter { $0.sessionId == t.id && !state.isDeleted($0) }.map { r in
             var card = RequestCardModel(request: r, phase: CardPhase(request: r, sent: state.decisions[r.id], now: now))
             guard let sent = state.decisions[r.id] else { return card }
-            answers.append(SentAnswer(sent, for: r, phase: card.phase))
+            answers.append(SentAnswer(sent, for: r, phase: card.phase, hasLeft: state.leftPhone.contains(sent.id)))
             // The receipt follows the decided request within moments.
             let counts = sent.receipt?.result == .accepted || sent.receipt == nil && r.status == .decided
             if case .closed(let c) = card.phase, !counts { card.note = c.text }
             return card
         }
-        let items = ThreadItem.build(messages, cards: cards, answers: answers, calls: state.calls.filter { $0.sessionId == t.id }, unread: t.unread)
+        let items = ThreadItem.build(messages, cards: cards, answers: answers, calls: state.calls.filter { $0.sessionId == t.id }, unread: t.unread, leftPhone: state.leftPhone)
         if items != t.items { t.items = items }
         let question = openRequest(in: t.id, now: now).flatMap { card($0.id, now: now) }
         if question != t.question { t.question = question }
@@ -430,25 +484,45 @@ final class ChatStore {
         if quote != t.reply { t.reply = quote }
         let takesWords = state.requestInQuestion(t.id, quote: quote, now: now) != nil
         if takesWords != t.takesWords { t.takesWords = takesWords }
-        let name = name(t.id), isOnline = state.sessions[t.id]?.isOnline ?? false
+        let name = name(t.id), status = status(t.id, now), bar = bar(status, takesWords: takesWords)
         if name != t.name { t.name = name }
-        if isOnline != t.isOnline { t.isOnline = isOnline }
-        let settings = state.settings(t.id), isMuted = state.isMuted(t.id, now: now), canCall = question != nil || state.canCall(t.id), project = state.sessions[t.id]?.project ?? ""
+        if status != t.status { t.status = status }
+        if bar != t.bar { t.bar = bar }
+        let settings = state.settings(t.id), isMuted = state.isMuted(t.id, now: now), canCall = (question != nil || state.canCall(t.id)) && status.kind != .refused, project = state.sessions[t.id]?.project ?? ""
         let pinned = settings.pinnedMessages.compactMap { state.message($0, in: t.id) }.map { PinnedMessage(id: $0.id, isMine: $0.author == .user, text: $0.summary, at: $0.createdAt) }
         if settings.isPinned != t.isPinned { t.isPinned = settings.isPinned }
         if isMuted != t.isMuted { t.isMuted = isMuted }
         if canCall != t.canCall { t.canCall = canCall }
         if project != t.project { t.project = project }
         if pinned != t.pinned { t.pinned = pinned }
-        let isTyping = isTyping(t.id, asks: question != nil)
-        if isTyping != t.isTyping { t.isTyping = isTyping }
+        _ = follow(t, now)
     }
 
-    /// Cards must close, and muted chats must sound again, on time even when nothing arrives from the Mac.
+    /// Dots, line and waiting row of a chat. Returns when they may change without news.
+    private func follow(_ t: ThreadModel, _ now: Millis) -> Millis? {
+        let next = t.foot.follow(t.status, state.messages[t.id] ?? [], heardAt: activities.current(t.id, now: now)?.heardAt, now: now)
+        if t.foot.showsDots != t.showsDots { t.showsDots = t.foot.showsDots }
+        if t.foot.line != t.line { t.line = t.foot.line }
+        if t.foot.waiting != t.waiting { t.waiting = t.foot.waiting }
+        return next
+    }
+
+    /// One clock for all of them; it rests while nothing goes on.
+    private func followFeet() {
+        footing?.cancel()
+        let now = Millis.now
+        guard let next = threads.values.compactMap({ follow($0, now) }).min() else { return }
+        footing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(max(0, next - .now) + 10))
+            if !Task.isCancelled { self?.followFeet() }
+        }
+    }
+
+    /// Cards must close, muted chats must sound again, and a state that nobody renews must end, on time even when nothing arrives from the Mac.
     private func scheduleExpiry(_ open: [EraRequest], _ now: Millis) {
         expiry?.cancel()
         let ends = state.sessions.keys.compactMap { state.settings($0).mutedUntil }.filter { $0 > now && $0 < now + 14 * 86_400_000 }
-        guard let next = (open.map(\.expiresAt) + ends).min() else { return }
+        guard let next = (open.map(\.expiresAt) + ends + [activities.nextEnd(after: now)].compactMap(\.self)).min() else { return }
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(max(0, next - now) + 200))
             if !Task.isCancelled { self?.refresh() }
@@ -487,11 +561,11 @@ extension ChatMessage {
 }
 
 extension ChatPreview {
-    init(_ m: ChatMessage) {
+    init(_ m: ChatMessage, hasLeft: Bool = false) {
         // A voice message shows its length until the Mac has written down what was said.
         text = if let voice = m.voice, m.text.trimmed.isEmpty { CallTime.clock(max(1, voice.durationMs / 1000)) } else { m.summary }
-        kind = m.isFailed ? .failed : m.author == .user ? .own(m.delivery) : m.voice != nil ? .voice : m.attachments.isEmpty ? .message : .files(word: m.attachments.word)
-        symbol = m.voice == nil ? m.attachments.symbol : m.author == .user ? "mic.fill" : nil
+        kind = m.isFailed ? .failed : m.author == .user ? .own(Tick(m, hasLeft: hasLeft)) : m.voice != nil ? .voice : m.attachments.isEmpty ? .message : .files(word: m.attachments.word)
+        symbol = m.voice == nil ? m.attachments.symbol : m.author == .user ? "mic" : nil
     }
 }
 

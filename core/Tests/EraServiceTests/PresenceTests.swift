@@ -74,7 +74,18 @@ import Testing
         #expect(ActivityText.clean(nil, tool: "mcp__browser__navigate") == "İnternette araştırıyor")
         #expect(ActivityText.clean(nil, tool: "mcp__x__y") == "Bir araç kullanıyor")
         #expect(ActivityText.clean(" ", tool: nil) == nil)
-        #expect(ActivityText.clean("a\nb", tool: nil) == "a b")
+        #expect(ActivityText.clean("Dosyaları\ntopluyor", tool: nil) == "Dosyaları topluyor")
+        // A command is no description, and what a secret is about is none either. An older plugin lets them through.
+        for words in ["git push origin main", "rm -rf dist", "npm test", "kill 4312", "psql prod", "Install dependencies", "secrets.env dosyasına bakıyor", "Parolayı hunter2 yapıyor", "ŞİFREYİ değiştir",
+                      "dağıtımı --force ile yap", "src/index.ts dosyasını aç", "MAX_SIZE değerini büyüt", "API anahtarını dene"] {
+            #expect(ActivityText.clean("Şu an: " + words, tool: "Bash") == "Komut çalıştırıyor", "\(words)")
+            #expect(ActivityText.clean(words, tool: nil) == "Çalışıyor", "\(words)")
+        }
+        for words in ["Testler", "Kırmızı düğmeyi ekle", "Kaldırmış olduğu satırları geri koy", "Suçlu satırı bul", "İnternetten paketi indir", "Uygulamanın bütün ekranlarını tek tek açıp her birinin…"] {
+            #expect(ActivityText.clean("Şu an: " + words, tool: "Bash") == "Şu an: " + words)
+        }
+        for tool in ["Read", "Edit", "WebFetch", "Agent", "Bash", "x"] { #expect(ActivityText.clean(ActivityText.general(tool), tool: nil) == ActivityText.general(tool)) }
+        #expect(ActivityText.clean("Düşünüyor", tool: nil) == "Düşünüyor")
     }
 
     @Test func olderAppsSeeOnlyWriting() async throws {
@@ -179,6 +190,25 @@ import Testing
         #expect(await b.status(r.id) == .open)
         await b.pass(60)
         #expect(await b.status(r.id) == .cancelled)
+        // One that hangs is ended by hand.
+        let hung = try await bench()
+        let wait = try await listen(hung)
+        wait.cancel()
+        _ = try await eventually { await hung.service.isConnected("s1") ? nil : true }
+        await hung.pass(16)
+        #expect(await absence(hung) == .silent)
+        await hung.pass(60)
+        #expect(await absence(hung) == .silent, "it still runs")
+        hung.processes.value[100] = nil
+        #expect(await hung.service.nextWake() <= hung.clock.now + 10_000)
+        await hung.pass(10)
+        #expect(await absence(hung) == .closed)
+        func news() async -> Int { await hung.link.sent.count { if case .session = $0 { true } else { false } } }
+        try await hung.settle()
+        let told = await news()
+        await hung.pass(60)
+        try await hung.settle()
+        #expect(await news() == told, "said once")
         // Its number is used again by another program.
         let c = try await bench()
         c.processes.value[100] = 2
@@ -232,6 +262,60 @@ import Testing
         #expect(await absence(c) == nil)
         await c.pass(15)
         #expect(await absence(c) == .silent)
+    }
+
+    @Test func theGoodbyeOfAnOlderProcessEndsOnlyItsOwn() async throws {
+        let b = try await bench()
+        let old = try await b.request()
+        b.clock.advance(1)
+        // The conversation was resumed before the first process was gone.
+        try await command(b, "session", ["enabled": .bool(true), "online": .bool(true), "pid": .int(200)])
+        let new = try await b.request()
+        try await command(b, "session", ["enabled": .bool(true), "online": .bool(false), "endReason": .string("closed"), "pid": .int(100)])
+        #expect(await absence(b) == nil)
+        #expect(await b.service.session("s1")?.process?.id == 200)
+        #expect(await b.status(old.id) == .cancelled)
+        #expect(await b.status(new.id) == .open)
+        // Nothing runs any more that could speak against it.
+        b.processes.value = [100: 1]
+        try await command(b, "session", ["enabled": .bool(true), "online": .bool(false), "endReason": .string("closed"), "pid": .int(100)])
+        #expect(await absence(b) == .closed)
+    }
+
+    @Test func lateCommandsDoNotBringASessionBack() async throws {
+        let b = try await bench()
+        let m = try await write(b, "Selam")
+        _ = try await b.inbox()
+        try await command(b, "session", ["enabled": .bool(true), "online": .bool(false), "endReason": .string("closed"), "pid": .int(100)])
+        #expect(await absence(b) == .closed)
+        b.clock.advance(1)
+        // Each command is a process of its own, so what was sent before the goodbye can arrive after it.
+        try await command(b, "message", ["text": .string("Son sözüm bu.")])
+        try await command(b, "message", ["text": .string("Bir not."), "isNote": .bool(true)])
+        try await command(b, "ack", ["messageId": .string(m.id), "delivered": .bool(true)])
+        await #expect(throws: EraFailure.self) { try await act(b, "working") }
+        await #expect(throws: EraFailure.self) { try await command(b, "inbox", ["timeoutMs": .int(0), "pid": .int(100)]) }
+        #expect(await message(b, m.id)?.delivery == .delivered)
+        #expect(await b.service.state.messages.contains { $0.message.text == "Son sözüm bu." })
+        let s = try #require(await b.service.session("s1"))
+        #expect(s.info.absence?.reason == .closed && !s.info.isOnline && s.process == nil && s.info.lastActivityAt == b.clock.now)
+        await b.pass(600)
+        #expect(await absence(b) == .closed)
+        // The conversation goes on.
+        try await command(b, "session", ["enabled": .bool(true), "online": .bool(true), "pid": .int(200)])
+        #expect(await absence(b) == nil)
+        try await act(b, "working", ["pid": .int(200)])
+        #expect(await b.service.isBusy("s1"))
+    }
+
+    @Test func aNoteAboutSomethingThatWaitsIsAlwaysHeard() async throws {
+        let b = try await bench()
+        _ = try await b.service.reply(sessionId: "s1", cwd: "/tmp/proje", text: "Bakıyorum.")
+        try await command(b, "message", ["text": .string("Bitti."), "isNote": .bool(true)])
+        try await command(b, "message", ["text": .string("Mac'inde bir onay kartı açık."), "isNote": .bool(true), "isUrgent": .bool(true)])
+        let all = try await eventually { let a = try await alerts(b); return a.count == 3 ? a : nil }
+        #expect(all.first { $0.body == "Bitti." }?.hasSound == false && all.first { $0.body.hasPrefix("Mac'inde") }?.hasSound == true)
+        #expect(await b.service.nextWake() > b.clock.now, "nothing rings")
     }
 
     @Test func switchingOffRefusesWhatWaits() async throws {

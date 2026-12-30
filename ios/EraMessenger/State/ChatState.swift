@@ -51,6 +51,8 @@ struct ChatState: Codable, Equatable, Sendable {
     private(set) var unsent: [String] = []
     /// Messages that were sent again under a new id. The Mac still has the old ones and would bring them back.
     private(set) var removed: [String] = []
+    /// Own messages and answers that the relay has, so they are not on this phone any more. The Mac has not confirmed them.
+    private(set) var leftPhone: Set<String> = []
 
     static let keptMessages = 300
     static let keptCalls = 200
@@ -62,19 +64,19 @@ struct ChatState: Codable, Equatable, Sendable {
         switch message {
         case .snapshot(let s): apply(s, now)
         case .session(let s):
-            sessions[s.id] = s
+            sessions[s.id] = s.lasting
             dropConfirmedChanges()
         case .request(let r): requests[r.id] = r
         case .chat(let m): receive(m)
         case .receipt(let r):
             if decisions[r.requestId]?.id == r.decisionId { decisions[r.requestId]?.receipt = r }
-        case .hello, .callRing, .callSay, .callSpeech, .callHint, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange: break
+        case .hello, .callRing, .callSay, .callSpeech, .callHint, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange, .activity, .chatUrgent: break
         }
     }
 
     private mutating func apply(_ s: Snapshot, _ now: Millis) {
         macName = s.macName
-        sessions = Dictionary(s.sessions.map { ($0.id, $0) }) { $1 }
+        sessions = Dictionary(s.sessions.map { ($0.id, $0.lasting) }) { $1 }
         dropConfirmedChanges()
         let known = Set(s.requests.map(\.id))
         for (id, r) in requests where r.status == .open && !known.contains(id) {
@@ -97,7 +99,7 @@ struct ChatState: Codable, Equatable, Sendable {
             lastRead[m.sessionId] = m.createdAt
         }
         // The Mac has it, for example because the app was stopped right after it had gone out.
-        if m.author == .user, m.delivery != .sending { markSent(m.id) }
+        if m.author == .user, m.delivery != .sending { markSent(m.id); leftPhone.remove(m.id) }
         upsert(m)
     }
 
@@ -127,11 +129,12 @@ struct ChatState: Codable, Equatable, Sendable {
             messages[id] = list.map { m in
                 // The relay keeps nothing longer than a week, so this one can no longer arrive.
                 guard m.author == .user, m.delivery == .sending, m.createdAt < now - 7 * 86_400_000 else { return m }
-                var f = m; f.delivery = .failed; return f
+                var f = m; f.delivery = .failed; f.failure = .expired; return f
             }
         }
         let waiting = Set(messages.values.joined().lazy.filter { $0.delivery == .sending }.map(\.id))
         unsent.removeAll { !waiting.contains($0) }
+        leftPhone.formIntersection(waiting.union(decisions.values.lazy.filter { $0.receipt == nil }.map(\.id)))
     }
 
     // MARK: From the user
@@ -145,15 +148,20 @@ struct ChatState: Codable, Equatable, Sendable {
         messages[session]?[i].attachments[n].id = new
     }
     mutating func markSent(_ id: String) { unsent.removeAll { $0 == id } }
+    /// The relay has it.
+    mutating func markLeft(_ id: String) { leftPhone.insert(id) }
     mutating func removeMessage(_ id: String, in session: String) {
         messages[session]?.removeAll { $0.id == id }
         unsent.removeAll { $0 == id }
+        leftPhone.remove(id)
         removed = Array((removed + [id]).suffix(Self.keptRemoved))
     }
-    mutating func markFailed(_ id: String, in session: String) {
+    mutating func markFailed(_ id: String, in session: String, _ why: ChatMessage.Failure? = nil) {
         unsent.removeAll { $0 == id }
+        leftPhone.remove(id)
         guard let i = messages[session]?.firstIndex(where: { $0.id == id }) else { return }
         messages[session]?[i].delivery = .failed
+        messages[session]?[i].failure = why
     }
     mutating func decided(_ d: Decision) {
         guard let r = requests[d.requestId] else { return }
@@ -230,6 +238,15 @@ struct ChatState: Codable, Equatable, Sendable {
     func canCall(_ session: String) -> Bool { sessions[session]?.isEnabled == true }
 
     func message(_ id: String, in session: String) -> ChatMessage? { messages[session]?.first { $0.id == id } }
+    /// An own message that the Mac has not confirmed.
+    func onItsWay(_ id: String) -> ChatMessage? { messages.values.lazy.compactMap { $0.last { $0.id == id && $0.author == .user && $0.delivery == .sending } }.first }
+
+    /// Went out a while ago, and the Mac does not have it: it got lost on the way. Oldest first.
+    func lost(notIn known: Set<String>, now: Millis = .now) -> [ChatMessage] {
+        messages.values.joined()
+            .filter { $0.author == .user && $0.delivery == .sending && $0.createdAt < now - 10_000 && !known.contains($0.id) && !unsent.contains($0.id) }
+            .sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+    }
 
     var nextUnsent: ChatMessage? { unsent.lazy.compactMap { id in messages.values.lazy.compactMap { $0.first { $0.id == id } }.first }.first }
 
@@ -286,7 +303,7 @@ extension ChatState {
         func entries<T: Decodable>(_ key: CodingKeys) -> [String: T] { read(key, or: [String: Entry<T>]()).compactMapValues(\.value) }
         self.init()
         macName = read(.macName, or: "")
-        sessions = entries(.sessions)
+        sessions = (entries(.sessions) as [String: SessionInfo]).mapValues(\.lasting)
         requests = entries(.requests)
         messages = (entries(.messages) as [String: [Entry<ChatMessage>]]).mapValues { $0.compactMap(\.value) }
         decisions = entries(.decisions)
@@ -300,6 +317,7 @@ extension ChatState {
         changes = entries(.changes)
         unsent = list(.unsent)
         removed = list(.removed)
+        leftPhone = Set(list(.leftPhone))
     }
 }
 
@@ -441,6 +459,16 @@ struct QuestionDraft: Equatable, Sendable {
             out[q.id] = list
         }
         return out
+    }
+}
+
+extension SessionInfo {
+    /// Without what passes: `ActivityStore` has that.
+    var lasting: SessionInfo {
+        var i = self
+        i.isWorking = nil
+        i.activity = nil
+        return i
     }
 }
 

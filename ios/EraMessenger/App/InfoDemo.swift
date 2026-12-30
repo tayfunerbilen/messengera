@@ -16,13 +16,13 @@ struct InfoDemo: View {
     @ViewBuilder private func page(_ thread: ThreadModel) -> some View {
         switch Demo.screen {
         case "info-pins": AllPinsView(thread: thread) { _ in }
-        case "info-photos": AllPhotosView(thread: thread)
-        case "info-all-files": AllFilesView(thread: thread)
+        case "info-photos": ChatMediaView(thread: thread)
+        case "info-all-files": ChatMediaView(thread: thread, page: .files)
         default: ChatInfoView(session: thread.id, showsMessage: Demo.screen == "info-calls")
         }
     }
 
-    /// Enough for the pages behind "Tümünü gör".
+    /// Enough for the pages behind its rows.
     static func fill(_ model: AppModel, _ chat: String) {
         let texts = ["Görselleri sıkıştırdım, sayfa artık 1,2 saniyede açılıyor.", "Logo için beyaz sürümü kullan.", "İletişim sayfasının adresi değişti.", "Yayın cuma sabahı."]
         model.store.update { s in

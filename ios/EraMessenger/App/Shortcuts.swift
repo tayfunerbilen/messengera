@@ -53,7 +53,7 @@ struct SendChatMessage: AppIntent {
 }
 
 struct MessengeraShortcuts: AppShortcutsProvider {
-    static let shortcutTileColor = ShortcutTileColor.teal
+    static let shortcutTileColor = ShortcutTileColor.blue
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: CallChat(), phrases: ["\(.applicationName) ile \(\.$chat) sohbetini ara", "\(.applicationName) ile ara", "\(.applicationName) sohbetini ara"],
                     shortTitle: "Sohbeti ara", systemImageName: "phone.fill")

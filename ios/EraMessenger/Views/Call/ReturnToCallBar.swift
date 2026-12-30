@@ -32,7 +32,7 @@ struct ReturnToCallBar: View {
         switch model.tab {
         case .chats: model.chat == nil ? Color(.systemBackground) : .canvas
         case .calls: Color(.systemBackground)
-        case .settings: Color(.systemGroupedBackground)
+        case .settings: Color.canvas
         }
     }
 }

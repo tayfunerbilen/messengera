@@ -264,7 +264,7 @@ struct SpeedButton: View {
     var body: some View {
         Button { model.player.nextRate(id, isFile: isFile) } label: {
             Text(verbatim: Self.name(model.player.rate(id, isFile: isFile)) + "x")
-                .font(.footer.weight(.semibold)).foregroundStyle(Color.accentColor)
+                .font(.footer.weight(.semibold)).foregroundStyle(Color.accentText)
                 .padding(.horizontal, 7).frame(minWidth: 34, minHeight: 18)
                 .background(Color.accentColor.opacity(0.14), in: .capsule)
                 .contentShape(.rect.inset(by: -12))

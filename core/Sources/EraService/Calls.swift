@@ -164,15 +164,16 @@ extension Service {
             log.write("utterance for turn \(u.turn) ignored, now at \(c.turn)")
             return discard(u.audioBlobId)
         }
-        // The pieces of the same answer, if there were any, did not all arrive.
+        // The pieces of the same answer, if there were any, did not all arrive. The first of them came sooner than this, and tells better what had been heard.
+        let cutAt = u.heardChars.map { max(0, $0) } ?? recording.flatMap { $0.turn == u.turn ? $0.heardChars : nil }
         dropRecording()
         answerTimes = TurnTimes(way: .blob, endedAt: now)
         let generation = beginWork()
         call?.isListening = true
         let l = link
-        if u.interrupts == true { call?.heardChars = heardChars(c, before: Millis(u.durationMs)) }
-        let heard = call?.heardChars ?? 0
-        let spoken = u.interrupts == true ? c.lastSay.map { String($0.text.prefix(heard)) } : nil
+        let heard = cutAt ?? (u.interrupts == true ? heardChars(c, before: Millis(u.durationMs)) : nil)
+        if let heard { call?.heardChars = heard }
+        let spoken = heard.flatMap { n in c.lastSay.map { String($0.text.prefix(n)) } }
         Task { await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken) }
     }
 

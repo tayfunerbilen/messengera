@@ -20,18 +20,19 @@ struct BubbleOutline: Shape {
 }
 
 extension View {
-    /// Colour and shape of a bubble. With Increase Contrast it also gets a line around it.
+    /// Colour and shape of a bubble, with a fine edge that sets it off from the canvas.
     func bubbleSurface(isOwn: Bool, hasTail: Bool = true) -> some View { modifier(BubbleSurface(outline: BubbleOutline(isMine: isOwn, hasTail: hasTail))) }
 }
 
 private struct BubbleSurface: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
     let outline: BubbleOutline
 
     func body(content: Content) -> some View {
         content.background {
             outline.fill(outline.isMine ? Color.bubbleUser : Color.card)
-                .overlay { if contrast == .increased { outline.stroke(Color.meta, lineWidth: 1) } }
+                .overlay { outline.stroke(contrast == .increased ? Color.meta : .primary.opacity(0.07), lineWidth: contrast == .increased ? 1 : 1 / scale) }
         }
     }
 }
@@ -121,14 +122,14 @@ extension View {
 struct BubbleFooter: View {
     @Environment(\.footerColor) private var color
     let at: Millis
-    var delivery: ChatMessage.Delivery?
+    var tick: Tick?
     var isSpoken = false
 
     var body: some View {
         HStack(spacing: 4) {
-            if isSpoken { Image(systemName: "mic.fill") }
+            if isSpoken { Image(systemName: "mic") }
             Text(verbatim: When.time(at))
-            if let delivery, !isSpoken { Ticks(delivery: delivery) }
+            if let tick, !isSpoken { Ticks(tick: tick) }
         }
         .font(.footer)
         .foregroundStyle(color)
@@ -136,11 +137,11 @@ struct BubbleFooter: View {
     }
 
     /// For a picture without a word.
-    var onPhoto: some View { environment(\.footerColor, .white).overPhoto() }
+    var onPhoto: some View { environment(\.footerColor, .white).environment(\.colorScheme, .dark).overPhoto() }
 
     /// Invisible, as wide as the footer, and never broken into two lines.
     var room: AttributedString {
-        let marks = isSpoken ? "\u{A0}M" : delivery == nil ? "" : "\u{A0}MM"
+        let marks = isSpoken ? "\u{A0}M" : tick == nil ? "" : "\u{A0}MM"
         var a = AttributedString(" \u{A0}\u{A0}\(When.time(at))\(marks)")
         a.font = .footer
         a.foregroundColor = .clear
@@ -151,6 +152,8 @@ struct BubbleFooter: View {
 struct MessageBubble: View {
     @Environment(AppModel.self) private var model
     let message: ChatMessage
+    /// Of an own message.
+    var tick: Tick?
     let hasTail: Bool
     @State private var asksAboutFailure = false
 
@@ -175,15 +178,15 @@ struct MessageBubble: View {
             MessageMenu(message: message)
         }
         #if DEBUG
-        .onAppear { if Demo.screen == "failed-dialog", message.isFailed { asksAboutFailure = true } }
+        .onAppear { if Demo.screen == "failed-dialog" || Demo.screen?.hasPrefix("failure-") == true, message.isFailed { asksAboutFailure = true } }
         #endif
     }
 
-    private var footer: BubbleFooter { BubbleFooter(at: message.createdAt, delivery: isMine && !message.isFailed ? message.delivery : nil, isSpoken: message.isSpoken) }
+    private var footer: BubbleFooter { BubbleFooter(at: message.createdAt, tick: tick == .failed ? nil : tick, isSpoken: message.isSpoken) }
 
     private var spoken: String {
         let quote = message.quote.map { "Şuna yanıt: \($0.author == .user ? "Sen" : name), \($0.text)" }
-        return [isMine ? "Sen" : name, quote, message.summary, When.time(message.createdAt), isMine ? message.isFailed ? "gönderilemedi" : message.delivery.spoken : nil]
+        return [isMine ? "Sen" : name, quote, message.summary, When.time(message.createdAt), message.isSpoken ? nil : tick?.spoken]
             .compactMap(\.self).joined(separator: ", ")
     }
 }
@@ -273,7 +276,7 @@ struct ShowAllButton: View {
 
     var body: some View {
         Button("Tamamını gör", action: action)
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).tint(.accentText)
             .font(.rowText.weight(.semibold))
             .frame(minHeight: Hit.min)
             // As high as a finger, but close to the text.
@@ -295,12 +298,12 @@ struct AnswerBubble: View {
     }
 
     private var bubble: some View {
-        let footer = BubbleFooter(at: answer.at, delivery: isFailed ? nil : answer.delivery)
+        let footer = BubbleFooter(at: answer.at, tick: answer.tick)
         return Bubble(isMine: true, hasTail: hasTail, onFailure: isFailed ? { showQuestion() } : nil) {
             BubbleText(text: AttributedString(answer.text), footer: footer)
                 .bubbleFooter(footer)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: "Sen, \(answer.text), \(When.time(answer.at)), \(answer.delivery.spoken)"))
+                .accessibilityLabel(Text(verbatim: ["Sen", answer.text, When.time(answer.at), isFailed ? Tick.failed.spoken : answer.tick?.spoken].compactMap(\.self).joined(separator: ", ")))
         } menu: {
             Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = answer.text }
             // As long as it has not reached the Mac.
@@ -345,7 +348,7 @@ struct CallBubble: View {
 
     private func callBack() { model.call(call.sessionId, about: call.requestId) }
 
-    private var symbol: String { call.isMissed ? "phone.arrow.down.left.fill" : call.isOutgoing ? "phone.arrow.up.right.fill" : "phone.fill" }
+    private var symbol: String { call.isMissed ? "phone.arrow.down.left" : call.isOutgoing ? "phone.arrow.up.right" : "phone" }
 
     private var title: AttributedString {
         var a = AttributedString(call.title)
@@ -359,17 +362,5 @@ private struct CallBubbleStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.background { if configuration.isPressed { outline.fill(Color.primary.opacity(0.08)) } }
-    }
-}
-
-extension ChatMessage.Delivery {
-    /// For VoiceOver.
-    var spoken: String {
-        switch self {
-        case .sending: "gönderiliyor"
-        case .queued: "gönderildi"
-        case .delivered: "ulaştı"
-        case .failed: "gönderilemedi"
-        }
     }
 }

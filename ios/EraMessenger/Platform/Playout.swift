@@ -90,6 +90,8 @@ final class Playout: Sendable {
 
     /// Samples that have arrived.
     var length: Int { inside.withLockUnchecked { $0.count } }
+    /// Samples that were heard, up to now or to where the text is held.
+    var played: Int { inside.withLockUnchecked { $0.isHeld ? $0.heldAt : $0.position } }
 
     // MARK: Giving way
 

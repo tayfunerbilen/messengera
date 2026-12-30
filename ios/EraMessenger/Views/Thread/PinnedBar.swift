@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Below the header. The newest pin comes first; every tap leads to the shown message and brings up the next older one.
+/// Floats below the header. The newest pin comes first; every tap leads to the shown message and brings up the next older one.
 struct PinnedBar: View {
-    @Environment(\.displayScale) private var scale
     /// The newest pin is the last one.
     let messages: [PinnedMessage]
     /// Nil: the newest.
@@ -18,21 +17,21 @@ struct PinnedBar: View {
             Button { jump(from: current) } label: {
                 HStack(spacing: Space.m) {
                     PinMarks(count: messages.count, current: current)
-                    Image(systemName: "pin.fill").font(.caption2).foregroundStyle(Color.meta).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    Image(systemName: "pin").font(.caption).foregroundStyle(Color.meta).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     Text(verbatim: message.text.oneLine).font(.quoteText).foregroundStyle(Color(.label)).lineLimit(1)
                         .contentTransition(.opacity)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.vertical, Space.m)
-                .padding(.horizontal, Space.xl)
-                .frame(minHeight: Hit.button)
+                .padding(.horizontal, Space.l)
+                .frame(minHeight: Hit.min)
                 .fixedSize(horizontal: false, vertical: true)
-                .background(Color.canvas)
+                .floating(in: .rect(cornerRadius: Radius.photo, style: .continuous))
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, Space.l).padding(.vertical, Space.s)
             .contextMenu { Button("Sabitlemeyi kaldır", systemImage: "pin.slash") { onUnpin(message.id) } }
-            .overlay(alignment: .bottom) { Color.hairline.frame(height: 1 / scale) }
             .animation(.fade, value: message.id)
             .accessibilityLabel(Text(verbatim: "Sabitlenen mesaj \(messages.count - current) / \(messages.count): \(message.text)"))
         }
@@ -57,7 +56,7 @@ private struct PinMarks: View {
                 Capsule().fill(Color.accentColor).opacity(i == current ? 1 : 0.3)
             }
         }
-        .frame(width: 3, height: 32)
+        .frame(width: 3, height: 26)
         .accessibilityHidden(true)
     }
 }

@@ -24,7 +24,7 @@ private actor SlowInterpreter: Interpreter {
         if !isOpen { await withCheckedContinuation { gate = $0 } }
         return answer
     }
-    func forget() async { forgotten += 1; open() }
+    func forget(_ turn: UUID) async { forgotten += 1; open() }
     func open() { isOpen = true; gate?.resume(); gate = nil }
     func close() {}
 }
@@ -101,6 +101,40 @@ private final class Notes: @unchecked Sendable {
         #expect(notes.value.contains("open") && !notes.value.contains("complete"))
     }
 
+    /// The phone heard itself. The held text should go on at once, not after the patience for a thought.
+    @Test func whatWasNoAnswerIsOverAtOnce() async {
+        let c = RequestConversation(request: logo, transcriber: Typed(), interpreter: SlowInterpreter(Interpretation(.unclear))), notes = Notes()
+        _ = await c.open()
+        await c.guess(wav: wav("Yeni logoyu"), over: "Merhaba. Yeni logoyu beğendin mi?", early: notes.early)
+        #expect(await c.hearGuessed()?.resumes == true && notes.value == ["complete"])
+    }
+
+    /// "Evet" ... "ama önce yedek al": what cannot be undone leaves a little more time than everything else.
+    @Test func aYesThatCannotBeTakenBackIsNotRushed() async throws {
+        func after(_ words: String, _ risk: Risk) async throws -> (Duration, [String]) {
+            let c = RequestConversation(request: request(.call, risk: risk, prompt: "Eski tabloyu sileyim mi?"), transcriber: Typed(), interpreter: SlowInterpreter(Interpretation(.unclear))), notes = Notes()
+            _ = await c.open()
+            #expect(await c.hear(wav: wav("Evet.")).expects == .confirmation)
+            let from = ContinuousClock.now
+            await c.guess(wav: wav(words), over: nil, early: notes.early)
+            while !notes.value.contains("complete") { try await Task.sleep(for: .milliseconds(5)) }
+            return (ContinuousClock.now - from, notes.value)
+        }
+        let yes = try await after("Evet.", .high), no = try await after("Hayır.", .high)
+        #expect(yes.0 > .milliseconds(340) && !yes.1.contains("open"), "\(yes)")
+        #expect(no.0 < .milliseconds(300), "\(no)")
+    }
+
+    @Test func nothingIsWrittenTwice() {
+        var t = InterpreterTurn(question: "Yeni logoyu beğendin mi?", options: [], allowsMultiple: false, readBack: nil, review: [], lastSpoken: "", userSaid: "Yazıyı büyüt.")
+        #expect(ClaudeInterpreter.message(t).contains("word for word") && ClaudeInterpreter.message(t).contains("without thinking") && !ClaudeInterpreter.message(t).contains("said_before"))
+        t.saidBefore = ["Rengi mavi yap."]
+        #expect(ClaudeInterpreter.message(t).contains("noted already"))
+        // What is read back is corrected as a whole.
+        t.readBack = "Şunu iletiyorum: Eski formu sil."
+        #expect(ClaudeInterpreter.message(t).hasPrefix("UTTERANCE"))
+    }
+
     @Test func likelyRepliesChangeNothing() async {
         let form = request(.call, prompt: "Formu Ahmet Bey'e göndereyim mi?"), c = RequestConversation(request: form, transcriber: Typed(), interpreter: SlowInterpreter(Interpretation(.unclear)))
         _ = await c.open()
@@ -124,7 +158,12 @@ private final class Notes: @unchecked Sendable {
     @Test func nobodyKnows() {
         #expect(Completeness.of("") == nil)
         #expect(Completeness.of("Ana sayfa.") == nil)
-        #expect(Completeness.of("Kırmızı.", choices: [Choice(id: "1", label: "Kırmızı"), Choice(id: "2", label: "Mavi")]) == true)
+        let colours = [Choice(id: "1", label: "Kırmızı"), Choice(id: "2", label: "Mavi")]
+        #expect(Completeness.of("Kırmızı.", choices: colours) == true)
+        // "Bir dakika", "ilk olarak" ... or the first option.
+        for w in ["Bir.", "İlk"] { #expect(Completeness.of(w, choices: colours) == false) }
+        for w in ["Birinci.", "İkinci olsun.", "Bir numara."] { #expect(Completeness.of(w, choices: colours) == true, "\(w)") }
+        #expect(Completeness.of("Su.", choices: [Choice(id: "1", label: "Su"), Choice(id: "2", label: "Çay")]) == true)
     }
 }
 
@@ -155,8 +194,8 @@ private final class Notes: @unchecked Sendable {
       my $t = $m->{message}{content}; print $log ($t =~ /forget the last/ ? "note " : ""), ($t =~ /slow words/ ? "slow" : "quick"), "\n";
       out({type=>"stream_event", event=>{type=>"message_start"}});
       if ($t =~ /slow words/) { $slow = 1; piece('{"intent":"te'); next }
-      piece('{"intent":"tell","done":true,"rep'); piece('ly":"Sevindim."'); select(undef, undef, undef, 0.3); piece(',"instruction":"x"}');
-      select(undef, undef, undef, 0.5); out({type=>"result", is_error=>JSON::PP::false, result=>'{"intent":"tell","done":true,"reply":"Sevindim.","instruction":"x"}'});
+      piece('{"intent":"tell","rep'); piece('ly":"Sevindim."'); piece(',"done":true'); select(undef, undef, undef, 0.3); piece(',"instruction":"x"}');
+      select(undef, undef, undef, 0.5); out({type=>"result", is_error=>JSON::PP::false, result=>'{"intent":"tell","reply":"Sevindim.","done":true,"instruction":"x"}'});
     }
     """#
 
@@ -175,10 +214,10 @@ private final class Notes: @unchecked Sendable {
         let url = try script(claude)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let i = ClaudeInterpreter(claudePath: url.path, model: "x", request: request(.call), history: [], timeout: 5)
-        let slow = Task { try await i.interpret(turn("slow words")) }
+        let words = turn("slow words"), slow = Task { try await i.interpret(words) }
         let log = { (try? String(contentsOf: URL(fileURLWithPath: url.path + ".log"), encoding: .utf8)) ?? "" }
         for _ in 0..<500 where !log().contains("slow") { try await Task.sleep(for: .milliseconds(5)) }
-        await i.forget()
+        await i.forget(words.id)
         await #expect(throws: (any Error).self) { try await slow.value }
         #expect(try await i.interpret(turn("quick")).reply == "Sevindim.")
         #expect(log().hasPrefix("slow\ninterrupt\n") && log().contains("note quick"), "\(log())")
@@ -189,6 +228,33 @@ private final class Notes: @unchecked Sendable {
         #expect(try await i.interpret(turn("quick")).reply == "Sevindim.")
         #expect(log().components(separatedBy: "slow").count == 2)
         await i.close()
+    }
+
+    /// Somebody who speaks into the greeting makes a pause while the process still gets ready.
+    @Test func droppingWordsItNeverSawDoesNotStopTheWarmUp() async throws {
+        let url = try script(#"""
+        #!/usr/bin/perl
+        use JSON::PP; $| = 1; my $n = 0;
+        open(my $log, ">>", "$0.log"); $log->autoflush(1); print $log "start\n";
+        while (<STDIN>) {
+          my $m = decode_json($_);
+          if ($m->{type} eq "control_request") { print $log "interrupt\n"; next }
+          my $t = $m->{message}{content}; print $log ($t =~ /forget the last/ ? "note " : ""), ($t =~ /"user_said":"([^"]*)"/ ? $1 : "warm-up"), "\n";
+          select(undef, undef, undef, 0.8) if !$n++;
+          print encode_json({type=>"result", is_error=>JSON::PP::false, result=>'{"intent":"tell","reply":"Tamam.","done":true}'}), "\n";
+        }
+        """#)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let r = request(.call, risk: .low), c = RequestConversation(request: r, transcriber: Typed(), interpreter: ClaudeInterpreter(claudePath: url.path, model: "x", request: r, history: [], timeout: 5))
+        _ = await c.open()
+        try await Task.sleep(for: .milliseconds(200))
+        await c.guess(wav: URL(fileURLWithPath: "/x/Ana"), over: nil, early: Early())
+        try await Task.sleep(for: .milliseconds(100))
+        await c.dropGuess()
+        #expect(await c.hear(wav: URL(fileURLWithPath: "/x/quick")).problem == nil)
+        await c.close()
+        let log = try String(contentsOfFile: url.path + ".log", encoding: .utf8)
+        #expect(log == "start\nwarm-up\nquick\n", "\(log)")
     }
 
     private let server = #"""
@@ -220,6 +286,24 @@ private final class Notes: @unchecked Sendable {
         for _ in 0..<400 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(kill(pid, 0) != 0)
         #expect(await s.processId == nil)
+    }
+
+    /// With the memory full, loading takes long. Only the first one waits for it, and later it is used all the same.
+    @Test func aLateServerHoldsUpNobodyTwice() async throws {
+        let url = try script(server.replacingOccurrences(of: "my $s = ", with: "sleep 5; my $s = "), "whisper-server"), folder = url.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let wav = folder.appendingPathComponent("a.wav")
+        try Wave.write([Int16](repeating: 0, count: 1600), to: wav)
+        let s = WhisperServer()
+        await s.prepare(whisperPath: folder.appendingPathComponent("whisper-cli").path, modelPath: "/m")
+        await #expect(throws: (any Error).self) { try await s.text(of: wav, prompt: "", timeout: 5) }
+        let from = ContinuousClock.now
+        await #expect(throws: (any Error).self) { try await s.text(of: wav, prompt: "", timeout: 5) }
+        #expect(ContinuousClock.now - from < .seconds(0.5))
+        var text: String?
+        for _ in 0..<100 where text == nil { try await Task.sleep(for: .milliseconds(100)); text = try? await s.text(of: wav, prompt: "", timeout: 5) }
+        #expect(text?.contains("Evet.") == true)
+        await s.stop()
     }
 
     @Test func itRestsByItself() async throws {

@@ -76,8 +76,8 @@ final class AppModel {
     @ObservationIgnored private var resending: Set<String> = []
     /// Answers from notifications that are still on their way.
     @ObservationIgnored private var answering = 0
-    /// The Mac has told everything since the connection was made.
-    @ObservationIgnored private var isUpToDate = false
+    /// Answers that are being signed and sent; the relay may have them before the chat shows them.
+    @ObservationIgnored private var deciding: Set<String> = []
     @ObservationIgnored private var flushing: Task<Void, Never>?
 
     private static let alertTokenKey = "push.alertToken", placeKey = "place"
@@ -87,7 +87,7 @@ final class AppModel {
     /// `audio`, `kit`, `defaults` and `secrets` are replaced in automated runs; `demo` opens no connection and touches no keychain.
     init(folder: URL? = nil, audio: CallAudio? = nil, useCallKit: Bool = true, defaults: UserDefaults = .standard,
          secrets: @escaping () throws -> (Pairing, DeviceKeys)? = AppModel.keychainSecrets, demo: ChatState? = nil,
-         demoImages: (@Sendable (String) async throws -> Data)? = nil, permissions: Permissions = Permissions(), demoStatus: RelayLink.Status = .connected, demoIsMacOnline: Bool = true) {
+         demoImages: (@Sendable (String) async throws -> Data)? = nil, permissions: Permissions = Permissions(), demoStatus: RelayLink.Status = .connected, demoIsMacOnline: Bool = true, demoHasNetwork: Bool = true) {
         var dir = folder ?? URL.applicationSupportDirectory.appending(path: "Era")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // The chats are readable in here. They stay on this phone, as its keys do.
@@ -97,9 +97,10 @@ final class AppModel {
         self.secrets = secrets
         self.permissions = permissions
         isLive = demo == nil
-        let link = demo == nil ? RelayLink() : RelayLink(status: demoStatus, isMacOnline: demoStatus == .connected && demoIsMacOnline)
+        let link = demo == nil ? RelayLink() : RelayLink(status: demoStatus, isMacOnline: demoStatus == .connected && demoIsMacOnline, hasNetwork: demoHasNetwork)
         self.link = link
         store = ChatStore(url: demo == nil ? dir.appending(path: "chats.json") : nil, state: demo)
+        store.problem = link.problem
         calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults)
         let cache = URL.cachesDirectory.appending(path: demo == nil ? "images" : "demo-images")
         avatars = AvatarStore(folder: demo == nil ? dir.appending(path: "avatars") : URL.cachesDirectory.appending(path: "demo-avatars"))
@@ -116,10 +117,16 @@ final class AppModel {
         SoundSession.isInCall = { [weak self] in self?.calls.call != nil }
         guard isLive else { return }
 
+        link.onChange = { [weak self] in
+            guard let self else { return }
+            store.problem = self.link.problem
+            updateBadge()
+        }
         link.onMessage = { [weak self] in self?.receive($0) }
+        link.onStored = { [weak self] in self?.stored($0) }
+        link.onRefused = { [weak self] in self?.refused($0, $1) }
         link.onMacReachable = { [weak self] in self?.calls.macReached() }
         link.onConnected = { [weak self] in
-            self?.isUpToDate = false
             self?.sendHello(force: true)
             self?.sendWaiting()
         }
@@ -195,6 +202,7 @@ final class AppModel {
         phoneUnlocked()
         guard isPaired else { return }
         registerForAlerts()
+        store.look()
         // The extension may have counted messages that were read here since.
         updateBadge()
         shareAvatars()
@@ -258,9 +266,10 @@ final class AppModel {
             store.update { $0.apply(m) }
             if r.requestId == callRequestId { calls.receive(m) }
         default:
-            if case .snapshot(let s) = m { Voices.keep(s.voices ?? [], defaults); isUpToDate = true }
-            store.update { $0.apply(m) }
+            if case .snapshot(let s) = m { Voices.keep(s.voices ?? [], defaults) }
+            store.receive(m)
             // The Mac may have been set up anew, or a change was too long on its way.
+            if case .snapshot(let s) = m { sendLost(notIn: s) }
             if case .snapshot = m { for (id, c) in store.state.changes where store.state.sessions[id] != nil { link.send(.chatChange(ChatChange(sessionId: id, settings: c))) } }
             followCall()
             clearClosed(m)
@@ -275,11 +284,33 @@ final class AppModel {
         updateBadge()
     }
 
+    // MARK: On its way
+
+    /// Every try needs an envelope of its own: the relay takes the same one only once. The first carries the id of the message.
+    private static func envelope(_ message: String) -> String { "\(message)-\(Millis.now)" }
+    /// Of the message, or of the answer, that is in this envelope.
+    private static func content(of envelope: String) -> String { String(envelope.prefix(36)) }
+
+    private func stored(_ envelope: String) {
+        let id = Self.content(of: envelope)
+        if deciding.contains(id) || store.state.onItsWay(id) != nil { store.update { $0.markLeft(id) } }
+    }
+
+    private func refused(_ envelope: String, _ reason: String) {
+        guard let m = store.state.onItsWay(Self.content(of: envelope)) else { return }
+        store.update { $0.markFailed(m.id, in: m.sessionId, reason == "too_large" ? .tooLarge : reason == "expired" ? .expired : .refused) }
+    }
+
+    /// The Mac knows each message by its id, so nothing arrives twice.
+    private func sendLost(notIn s: Snapshot) {
+        for m in store.state.lost(notIn: Set(s.messages.map(\.id))) { link.send(.chat(m), id: Self.envelope(m.id)) }
+    }
+
     private func sendHello(force: Bool = false) {
         guard isLive, isPaired, force || link.status == .connected, let h = hello() else { return }
         guard force || h != lastHello else { return }
         lastHello = h
-        link.send(.hello(h), ttl: 86_400)
+        if force { link.greet(.hello(h)) } else { link.send(.hello(h), ttl: 86_400) }
     }
 
     /// Without tokens it tells the Mac that this phone no longer takes calls.
@@ -298,6 +329,7 @@ final class AppModel {
     /// Returns a text for the user when the message cannot be sent like this.
     func send(_ text: String, photos: [OutgoingPhoto] = [], to session: String) async -> String? {
         guard !text.trimmed.isEmpty || !photos.isEmpty else { return nil }
+        guard store.canSend(session) else { return Self.closed }
         var m = message(to: session)
         m.text = text.trimmed
         m.attachments = photos.enumerated().map { i, p in
@@ -307,6 +339,7 @@ final class AppModel {
     }
 
     func send(_ r: VoiceRecorder.Recording, to session: String) async -> String? {
+        guard store.canSend(session) else { return Self.closed }
         var m = message(to: session)
         m.voice = r.note
         m.attachments = [Attachment(id: UUID().uuidString.lowercased(), number: 1, name: "sesli-mesaj.m4a", mime: VoiceNote.mime, size: r.data.count)]
@@ -340,7 +373,7 @@ final class AppModel {
         }
         adding = mine
         do {
-            if let sent = try await mine.value, await sent.value != .queued { store.update { $0.markFailed(m.id, in: m.sessionId) } }
+            if let sent = try await mine.value?.value, sent != .queued { store.update { $0.markFailed(m.id, in: m.sessionId, sent.failure) } }
             return nil
         } catch { return Self.noRoom }
     }
@@ -359,7 +392,7 @@ final class AppModel {
             sendWaiting()
             return nil
         }
-        return isLive ? link.send(.chat(m)) : nil
+        return isLive ? link.send(.chat(m), id: m.id) : nil
     }
 
     /// Goes on until nothing waits or the connection is gone; then it begins again with the next one.
@@ -372,10 +405,10 @@ final class AppModel {
                     try await sendFiles(of: m)
                     tries = 0
                 } catch RelayError.http(413) {
-                    store.update { $0.markFailed(m.id, in: m.sessionId) }
+                    store.update { $0.markFailed(m.id, in: m.sessionId, .tooLarge) }
                 } catch {
                     tries += 1
-                    if tries > 5 { store.update { $0.markFailed(m.id, in: m.sessionId) }; tries = 0; continue }
+                    if tries > 5 { store.update { $0.markFailed(m.id, in: m.sessionId, .file) }; tries = 0; continue }
                     guard link.status == .connected else { break }
                     try? await Task.sleep(for: .seconds(2 * tries))
                 }
@@ -397,14 +430,14 @@ final class AppModel {
         }
         // The user may have deleted the chat meanwhile.
         guard let m = store.state.message(old.id, in: old.sessionId), store.state.nextUnsent?.id == m.id else { return }
-        let sent = await link.send(.chat(m)).value
-        store.update { sent == .queued ? $0.markSent(m.id) : $0.markFailed(m.id, in: m.sessionId) }
+        let sent = await link.send(.chat(m), id: m.id).value
+        store.update { sent == .queued ? $0.markSent(m.id) : $0.markFailed(m.id, in: m.sessionId, sent.failure) }
     }
 
     /// It stays an answer to the request it was written for, not to a newer one.
     /// The old one stays until the new one can take its place: getting its files back may take a while, and a crash must not lose them.
     func resend(_ m: ChatMessage) {
-        guard store.state.message(m.id, in: m.sessionId) != nil, resending.insert(m.id).inserted else { return }
+        guard store.state.message(m.id, in: m.sessionId) != nil, store.canSend(m.sessionId), resending.insert(m.id).inserted else { return }
         Task {
             defer { resending.remove(m.id) }
             var again = ChatMessage(sessionId: m.sessionId, author: .user, text: m.voice == nil ? m.text : "", attachments: m.attachments, requestId: m.requestId, delivery: .sending,
@@ -426,7 +459,15 @@ final class AppModel {
         }
     }
 
+    /// [Hemen okusun], after the user has agreed to break off the present step.
+    func readNow(_ message: String, in session: String) {
+        store.hurry(message, in: session)
+        // Later the step is over anyway.
+        if isLive { link.send(.chatUrgent(ChatUrgent(sessionId: session, messageId: message)), ttl: 120) }
+    }
+
     static let tooLong = "Mesaj çok uzun"
+    static let closed = "Mesaj gönderilemedi"
     static let noRoom = "Yer kalmadığı için kaydedilemedi"
 
     /// A message that did not get through.
@@ -447,8 +488,9 @@ final class AppModel {
             var m = ChatMessage(sessionId: session, author: .user, text: text.trimmed, requestId: store.state.requestInQuestion(session), delivery: .sending, createdAt: store.state.nextTime(session))
             if let request, store.card(request)?.phase.isActionable ?? true { m.requestId = request }
             // Without a connection it is not put in line: the user learns now that it did not go out, and sends it again themselves.
-            guard await reachedRelay() else {
+            guard await reachedRelay(), store.canSend(session) else {
                 m.delivery = .failed
+                m.failure = store.state.sessions[session]?.isEnabled == false ? .off : nil
                 store.update { $0.add(m) }
                 return false
             }
@@ -621,7 +663,8 @@ final class AppModel {
             return error.message
         }
         let ttl = max(60, Double(shown.expiresAt - .now) / 1000)
-        switch await link.send(.decision(d), ttl: ttl).value {
+        deciding.insert(d.id)
+        switch await link.send(.decision(d), ttl: ttl, id: d.id).value {
         case .queued: break
         case .tooLong, .failed: return KeyError.failed.message
         }
@@ -652,7 +695,7 @@ final class AppModel {
         video.stop()
         recorder.interrupt()
         // Known beforehand; without a connection of its own the phone cannot know, so it tries.
-        let isHopeless = r == nil && !canTalk || link.status == .refused || link.status == .connected && !link.isMacOnline
+        let isHopeless = r == nil && !canTalk || [.refused, .noNetwork, .macOffline].contains(link.problem)
         calls.dial(CallRing(callId: UUID().uuidString.lowercased(), requestId: r?.id ?? "", sessionId: session, callerName: store.thread(session).name,
                             hasImages: r?.attachments.contains { $0.kind == .image } ?? false, expiresAt: .max), talks: canTalk, isHopeless: isHopeless)
         followCall()
@@ -780,7 +823,7 @@ final class AppModel {
         guard isLive else { return }
         var unread = store.unreadChats
         // The app may not have heard of what the extension has shown and counted. What it did know about, the user has read by now.
-        if !(isUpToDate && link.status == .connected) {
+        if !link.isUpToDate {
             unread.formUnion(AppGroup.unreadChats.subtracting(badge ?? []).subtracting([seen, store.visible].compactMap(\.self)))
         }
         badge = store.unreadChats

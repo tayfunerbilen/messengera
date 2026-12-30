@@ -27,8 +27,10 @@ struct Endpointer: Sendable {
         /// The Mac listens along and says whether the words sound finished.
         var live: Config {
             var c = self
-            c.trailingSilence = 0.8
-            c.pause = 0.25
+            // As long as it says nothing it still writes down the words, and could not answer yet.
+            c.trailingSilence = 1.2
+            // Between two words. What is worked out for nothing costs the Mac a moment, and every answer comes earlier.
+            c.pause = 0.15
             return c
         }
     }
@@ -62,6 +64,8 @@ struct Endpointer: Sendable {
     private var isAttentive = false
     private var loudest = -90.0
     private var floor: Double
+    /// How often it was no speech after all.
+    private var alarms = 0
 
     init(_ config: Config = Config()) {
         self.config = config
@@ -81,6 +85,8 @@ struct Endpointer: Sendable {
         let margin = isInSpeech ? config.stopMargin : config.startMargin
         let isVoice = level > max(noise + margin, floor)
         trackNoise(level, duration, isVoice: isVoice)
+        // After one cough somebody may still speak quietly. A second alarm is most likely the phone's own voice, which comes again with every loud syllable.
+        floor = max(config.absoluteFloor, floor - (alarms < 2 ? 16 : 2) * duration)
 
         var result: Result?
         if isVoice {
@@ -113,7 +119,7 @@ struct Endpointer: Sendable {
                 if isAttentive {
                     isAttentive = false
                     result = .calm
-                    // Most likely the phone's own voice. It would come again with every loud syllable.
+                    alarms += 1
                     floor = max(floor, min(loudest + 1, -30))
                 }
             }
@@ -126,7 +132,8 @@ struct Endpointer: Sendable {
     /// The Mac has understood what was said before this pause.
     mutating func hint(isComplete: Bool) -> Result? {
         guard isPaused, !isDone else { return nil }
-        patience = isComplete ? 0.5 : 1.2
+        // The interpreter is hardly ever ready earlier, so this costs nobody time.
+        patience = isComplete ? 0.5 : 1.5
         return again == 0 && quiet >= patience - Self.epsilon ? finish() : nil
     }
 

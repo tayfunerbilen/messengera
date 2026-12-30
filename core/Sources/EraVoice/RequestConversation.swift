@@ -119,6 +119,7 @@ public actor RequestConversation: Conversation {
     /// The model is at work. Its number changes with every turn, for what comes late.
     private var thinking: Int?
     private var turnsAsked = 0
+    private var lastAsked: UUID?
 
     /// The last thing said ended with the request's own question, so a bare "evet" answers that question.
     private var hasJustAsked: Bool { lastSpoken.hasSuffix(question) }
@@ -186,7 +187,8 @@ public actor RequestConversation: Conversation {
             defer { try? FileManager.default.removeItem(at: wav) }
             let step = await copy.hear(wav: wav, over: spoken, early: early)
             guard !Task.isCancelled else { return step }
-            if !step.resumes, !step.text.isEmpty { early.reply(step.text) }
+            // It was no answer, and the voice rests until the phone knows.
+            if step.resumes { early.heard(true) } else if !step.text.isEmpty { early.reply(step.text) }
             if let words = step.heard, await copy.hasAskedTheModel, Completeness.of(words, choices: choices) != false { early.heard(true) }
             return step
         })
@@ -205,7 +207,7 @@ public actor RequestConversation: Conversation {
         guess = nil
         g.work.cancel()
         // The model has read those words, or is about to.
-        if await g.copy.hasAskedTheModel { await interpreter.forget() }
+        if let turn = await g.copy.lastAsked { await interpreter.forget(turn) }
     }
 
     private func take(_ m: Memory) { memory = m }
@@ -352,9 +354,14 @@ public actor RequestConversation: Conversation {
 
     private func answer(to text: String, also: String?, _ early: Early) async -> Step {
         let isYes: Bool
+        let isGrave = if case .confirming(let p) = stage { needsAllHeard(p) } else { false }
         switch plain(text, also: also) {
         case .step(let s):
-            early.heard(Completeness.of(text, choices: choices))
+            let isComplete = Completeness.of(text, choices: choices)
+            if isGrave, isComplete == true, let o = s.commit, o.verdict != .deny {
+                // It cannot be taken back, so an "ama" after a breath still gets its time: the phone ends after about 0.9 s instead of 0.5 s.
+                Task { try? await Task.sleep(for: .milliseconds(350)); early.heard(true) }
+            } else { early.heard(isComplete) }
             return s
         case .ask(let yes):
             // The model needs longer than any pause in a sentence, so leaving the user that time costs nothing. `guess` says when it is ready.
@@ -369,6 +376,7 @@ public actor RequestConversation: Conversation {
             readBack: readBack, review: isReview ? request.questions.map { ReviewedAnswer(question: $0, answer: (answers[$0.id] ?? []).joined(separator: ", ")) } : [], lastSpoken: lastSpoken,
             saidBefore: notes.flatMap(\.said), mayAskBack: turnsBack < Self.maxTurnsBack, userSaid: text, alsoHeard: also)
         turnsAsked += 1
+        lastAsked = turn.id
         let number = turnsAsked
         thinking = number
         defer { thinking = nil }
@@ -642,10 +650,12 @@ public actor RequestConversation: Conversation {
         return p
     }
 
+    private func needsAllHeard(_ p: Pending) -> Bool { p.isReadOut || request.risk == .high || p.fresh.contains(where: \.isRisky) }
+
     /// The yes to a read-back. One that names only a part of it counts for that part. What cannot be divided, such as a permission, is asked once more for the rest.
     private func confirmed(_ p: Pending, _ text: String) -> Step {
         // An early "evet" was not for what the phone had yet to say. It goes on, and asks at the end.
-        if let cutAt, !cutAt.contains(p.statement), p.isReadOut || request.risk == .high || p.fresh.contains(where: \.isRisky) { return resumed }
+        if let cutAt, !cutAt.contains(p.statement), needsAllHeard(p) { return resumed }
         guard let part = divided(p, text) else {
             var p = p
             if !p.isWords, let first = p.outcome.text, ReadBack.divide(composer.steps(p.statement), by: first) != nil { p.outcome.text = "\(first) \(Text.asSentence(text))" }

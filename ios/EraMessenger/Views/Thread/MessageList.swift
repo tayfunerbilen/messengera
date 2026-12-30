@@ -4,13 +4,9 @@ import SwiftUI
 struct MessageList: View {
     let thread: ThreadModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var scale
     @State private var place = ListPlace()
     /// At first only the newest entries, so that the chat opens at once. The rest follows before anybody scrolls: later the text would jump.
     @State private var showsAll = false
-    /// The entry after which the typing bubble stands. As soon as another one arrives it is gone.
-    @State private var typingAfter: String?
-    @State private var typingSince = ContinuousClock.now
     /// The bubble that somebody jumped to lights up.
     @State private var flashed: String?
     @State private var shownPin: String?
@@ -24,16 +20,15 @@ struct MessageList: View {
         _knownQuestions = State(initialValue: Set(thread.items.compactMap { $0.card?.request.actionHash }))
     }
 
-    /// The newest entry of the session. What the user writes meanwhile does not interrupt it.
-    private var lastTheirs: String { thread.items.last { $0.side == .theirs }?.id ?? "" }
     /// Only the newest entries are there yet.
     private var isShortened: Bool { !showsAll && thread.items.count > Self.firstEntries }
-    private var isTypingShown: Bool { typingAfter == lastTheirs }
+    /// Dots, line and waiting row: each of them moves the end of the list.
+    private var foot: [Bool] { [thread.showsDots, thread.line != nil, thread.waiting != nil, thread.waiting?.urgent != nil] }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                MessageRows(thread: thread, showsAll: showsAll, isTyping: isTypingShown, flashed: flashed, knownQuestions: knownQuestions)
+                MessageRows(thread: thread, showsAll: showsAll, flashed: flashed, knownQuestions: knownQuestions)
                     .onGeometryChange(for: Bool.self) { p in
                         // A short chat reports a wrong place while it opens, but never reaches the header.
                         p.frame(in: .scrollView).minY < 0 && p.size.height > p.bounds(of: .scrollView)?.height ?? .infinity
@@ -61,19 +56,17 @@ struct MessageList: View {
                 }
             }
             .animation(Motion.quick(reduceMotion), value: place.end == .far || place.newBelow > 0)
-            .overlay(alignment: .top) { if isUnderHeader { Color.hairline.frame(height: 1 / scale) } }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !thread.pinned.isEmpty { PinBar(thread: thread, shown: $shownPin) { show($0, proxy) } }
-            }
+            .overlay(alignment: .top) { DayChip(place: place) }
+            .modifier(TopBar { if !thread.pinned.isEmpty { PinBar(thread: thread, shown: $shownPin) { show($0, proxy) } } })
             .task { await open(proxy) }
             .task(id: thread.items.last?.id) { await catchUp(proxy) }
-            .task(id: Typing(isOn: thread.isTyping, after: lastTheirs)) { await followTyping() }
             .task(id: flashed) {
                 guard flashed != nil, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
                 withAnimation(.fade) { flashed = nil }
             }
             .onChange(of: thread.items) { old, new in arrived(old, new, proxy) }
-            .onChange(of: isTypingShown) { if isTypingShown, place.isFollowing, !place.isOpening { scrollDown(proxy) } }
+            .onChange(of: foot) { if place.isFollowing, !place.isOpening { scrollDown(proxy) } }
+            .modifier(Announcing(thread: thread))
             .onChange(of: thread.target) { followTarget(proxy) }
         }
         .environment(place)
@@ -172,26 +165,6 @@ struct MessageList: View {
             if wasThere { return }
         }
     }
-
-    // MARK: Typing
-
-    private struct Typing: Equatable {
-        var isOn: Bool
-        var after: String
-    }
-
-    /// Not for a moment's work, and once it is there not only for a moment.
-    private func followTyping() async {
-        if thread.isTyping {
-            guard !isTypingShown, (try? await Task.sleep(for: .seconds(0.6))) != nil else { return }
-            typingSince = .now
-            withAnimation(Motion.settle(reduceMotion)) { typingAfter = lastTheirs }
-            AccessibilityNotification.Announcement("yazıyor").post()
-        } else if isTypingShown {
-            guard (try? await Task.sleep(until: typingSince + .seconds(1))) != nil else { return }
-            withAnimation(Motion.settle(reduceMotion)) { typingAfter = nil }
-        }
-    }
 }
 
 /// Where the reader is in the list.
@@ -207,6 +180,12 @@ final class ListPlace {
     /// Messages that arrived below while the user read further up.
     var newBelow = 0
     @ObservationIgnored fileprivate(set) var isUserScrolling = false
+    /// The days whose label has gone up out of sight. The latest of them is the day at the top of the screen.
+    private(set) var topDay: Date?
+    @ObservationIgnored private var daysAbove: Set<Date> = []
+    /// Moved by the user just now.
+    private(set) var isMoving = false
+    @ObservationIgnored private var resting: Task<Void, Never>?
     /// Before iOS 18 nobody tells who moves the list, so every place counts as the user's choice.
     @ObservationIgnored var knowsWhoScrolls = true
 
@@ -220,6 +199,17 @@ final class ListPlace {
     fileprivate func userScrolls(_ isActive: Bool) {
         isUserScrolling = isActive
         if !isActive { isFollowing = end == .here }
+        resting?.cancel()
+        if isActive { return isMoving = true }
+        resting = Task {
+            if (try? await Task.sleep(for: .seconds(1))) != nil { isMoving = false }
+        }
+    }
+
+    func day(_ day: Date, isAbove: Bool) {
+        if isAbove { daysAbove.insert(day) } else { daysAbove.remove(day) }
+        let top = daysAbove.max()
+        if top != topDay { topDay = top }
     }
 
     /// Something opens up inside a bubble: it grows downwards, and the line that is being read does not move.
@@ -230,7 +220,6 @@ final class ListPlace {
 private struct MessageRows: View {
     let thread: ThreadModel
     let showsAll: Bool
-    let isTyping: Bool
     let flashed: String?
     let knownQuestions: Set<String>
 
@@ -242,7 +231,7 @@ private struct MessageRows: View {
                     .environment(\.isFlashed, line.id == flashed)
                     .padding(.top, line.gap)
             }
-            if isTyping { TypingBubble().modifier(BubbleSide(isMine: false)).padding(.top, Space.l) }
+            ThreadFoot(thread: thread)
             Color.clear.frame(height: 10).id(MessageList.end)
         }
         .padding(.horizontal, Space.l)
@@ -252,6 +241,41 @@ private struct MessageRows: View {
     private var first: Int {
         let start = thread.items.firstIndex { $0.id == thread.target || $0.id == MessageList.divider } ?? thread.items.endIndex
         return max(MessageList.firstEntries, thread.items.endIndex - start + 10)
+    }
+}
+
+/// Tells the list when the label of a day goes up out of sight.
+private struct DayPlace: ViewModifier {
+    @Environment(ListPlace.self) private var place
+    let day: Date
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < Space.m } action: { place.day(day, isAbove: $0) }
+    }
+}
+
+/// The day that is being read, while the list moves. Stands where the label of the day goes out of sight.
+private struct DayChip: View {
+    let place: ListPlace
+
+    var body: some View {
+        ZStack {
+            if place.isMoving, let day = place.topDay {
+                DayLabel(day: day, isFloating: true).padding(.top, Space.m).transition(.opacity)
+            }
+        }
+        .animation(.fade, value: place.isMoving)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// What stands below the header, over the messages.
+private struct TopBar<Bar: View>: ViewModifier {
+    @ViewBuilder let bar: Bar
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) { content.safeAreaBar(edge: .top, spacing: 0) { bar } } else { content.safeAreaInset(edge: .top, spacing: 0) { bar } }
     }
 }
 
@@ -296,10 +320,10 @@ private struct ThreadLineView: View {
 
     var body: some View {
         switch line.item.kind {
-        case .day(let d): DayLabel(day: d)
+        case .day(let d): DayLabel(day: d).modifier(DayPlace(day: d))
         case .unread(let n): UnreadDivider(count: n)
         case .message(let m, nil) where m.author == .system: CenterLabel(text: m.text)
-        case .message(let m, nil): MessageBubble(message: m, hasTail: line.endsGroup)
+        case .message(let m, nil): MessageBubble(message: m, tick: line.item.tick, hasTail: line.endsGroup)
         case .message(let m, let card?): question(card, m)
         case .card(let card): question(card, nil)
         case .answer(let a): AnswerBubble(answer: a, session: session, hasTail: line.endsGroup)

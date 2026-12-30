@@ -1,0 +1,99 @@
+#if DEBUG
+import EraCore
+
+/// One chat in every state, `state-<name>`, and with a message that waits in it, `wait-<name>`. `states-list` shows the states below each other in the chat list.
+/// `failure-<name>` opens what is said about a message that did not get through; `ticks` shows how far own messages have come.
+extension Demo {
+    private static let id = "s-dagitim"
+
+    /// What the names stand for. The connection itself comes from `connection(of:)`.
+    private static let phases: [String: (phase: SessionActivity.Phase, text: String?, cause: SessionActivity.Cause?, minutes: Millis)] = [
+        "writing": (.writing, nil, nil, 0), "working": (.working, "Şu an: Fatura testlerini çalıştırma", nil, 4), "long": (.working, "Yardımcıları çalışıyor", nil, 65),
+        "model": (.waitingForModel, nil, nil, 1), "model-late": (.waitingForModel, nil, nil, 3), "compacting": (.compacting, nil, nil, 0), "question": (.waitingForYou, nil, nil, 0),
+        "permission": (.waitingAtMac, nil, .permission, 0), "window": (.waitingAtMac, nil, .window, 0), "limit": (.limited, nil, nil, 0), "limit-unknown": (.limited, nil, nil, 0),
+        "stopped": (.stopped, nil, nil, 0), "background": (.background, nil, nil, 0), "idle": (.idle, nil, nil, 0),
+    ]
+    private static let failures: [String: ChatMessage.Failure] = ["off": .off, "expired": .expired, "file": .file, "unclear": .unclear, "large": .tooLarge, "refused": .refused]
+
+    static func connection(of screen: String) -> (status: RelayLink.Status, isMacOnline: Bool, hasNetwork: Bool)? {
+        guard screen.hasPrefix("state-") || screen.hasPrefix("wait-") else { return nil }
+        return switch screen.split(separator: "-", maxSplits: 1).last {
+        case "refused": (.refused, false, true)
+        case "no-network": (.connecting, false, false)
+        case "connecting": (.connecting, false, true)
+        case "mac-offline": (.connected, false, true)
+        default: (.connected, true, true)
+        }
+    }
+
+    @MainActor static func showStatus(_ screen: String, in m: AppModel) -> Bool {
+        let parts = screen.split(separator: "-", maxSplits: 1).map(String.init), now = Millis.now
+        if screen == "states-list" { showAll(in: m); return true }
+        guard screen == "ticks" || parts.count == 2 && ["state", "wait", "failure"].contains(parts[0]) else { return false }
+        func say(_ n: Int, _ author: ChatMessage.Author, _ text: String, ago: Millis, _ change: (inout ChatMessage) -> Void = { _ in }) {
+            var message = ChatMessage(id: "st\(n)", sessionId: id, author: author, text: text, createdAt: now - ago * 1000)
+            change(&message)
+            m.store.update { $0.add(message) }
+        }
+        let name = parts.last ?? ""
+        session(id, "Dağıtım hattı", name, in: m)
+        say(1, .user, "Yeni sürümü yayına al, sonra testleri çalıştır.", ago: 600)
+        say(2, .agent, "Yayına alıyorum.", ago: 580)
+        if screen == "ticks" {
+            say(3, .user, "Okundu", ago: 50)
+            say(4, .user, "", ago: 40) { $0.attachments = [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: "", mime: "image/png", size: 1, width: 1200, height: 900)] }
+            say(5, .user, "Mac'e ulaştı", ago: 30) { $0.delivery = .queued }
+            say(6, .user, "", ago: 25) { $0.delivery = .queued; $0.voice = VoiceNote(durationMs: 12_000, levels: [40, 60, 30]) }
+            say(7, .user, "Gönderildi", ago: 20) { $0.delivery = .sending }
+            say(8, .user, "Gönderiliyor", ago: 10) { $0.delivery = .sending }
+            m.store.update { $0.markLeft("st7") }
+        } else if parts[0] == "wait" {
+            say(3, .user, "Bitince bana özet geç.", ago: 60) {
+                $0.delivery = ["mac-offline", "no-network", "connecting"].contains(name) ? .sending : .queued
+                if ["file", "file-voice", "transcribing"].contains(name) { $0.stage = name == "transcribing" ? .transcribing : .file; $0.text = "" }
+                if name == "file" { $0.attachments = [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: "", mime: "image/png", size: 1, width: 1200, height: 900)] }
+                if ["file-voice", "transcribing"].contains(name) { $0.voice = VoiceNote(durationMs: 12_000, levels: [40, 60, 30]) }
+            }
+            if ["hurry", "hurry-dialog", "hurried"].contains(name) { act(id, "long", in: m) }
+        } else if parts[0] == "failure" {
+            say(3, .user, name == "unclear" ? "" : "Yarın sabah yeniden dene.", ago: 60) {
+                $0.delivery = .failed
+                $0.failure = failures[name]
+                if name == "unclear" { $0.voice = VoiceNote(durationMs: 4_000, levels: [40, 60, 30], isUnclear: true) }
+            }
+        }
+        if name == "question" {
+            m.store.update { $0.apply(.request(EraRequest(id: "st-r", sessionId: id, sessionName: "Dağıtım hattı", kind: .call, risk: .medium, title: "Yayın", summary: "", prompt: "Eski sürümü silebilir miyim?", createdAt: now - 20_000, expiresAt: now + 3_600_000))) }
+        }
+        m.store.update { $0.markRead(id) }
+        m.chat = id
+        // What the model does itself while the app is in front.
+        if name == "hurried" { Task { try? await Task.sleep(for: .seconds(3)); m.readNow("st3", in: id) } }
+        return true
+    }
+
+    @MainActor private static func session(_ id: String, _ title: String, _ name: String, in m: AppModel) {
+        let absence: SessionAbsence.Reason? = ["off": .off, "closed": .closed, "silent": .silent][name]
+        m.store.receive(.session(SessionInfo(id: id, name: title, project: "dagitim", isEnabled: name != "off", isOnline: absence == nil, absence: absence.map { SessionAbsence(reason: $0, since: .now - 60_000) })))
+        act(id, name, in: m)
+    }
+
+    @MainActor static func act(_ id: String, _ name: String, in m: AppModel) {
+        guard let p = phases[name] else { return }
+        let now = Millis.now
+        revision += 1
+        m.store.receive(.activity(SessionActivity(sessionId: id, phase: p.phase, text: p.text, cause: p.cause, until: name == "limit" ? now + 5_400_000 : nil, since: now - p.minutes * 60_000 - 1_000, at: now, rev: now + revision)))
+    }
+    @MainActor private static var revision: Int64 = 0
+
+    @MainActor private static func showAll(in m: AppModel) {
+        for (i, name) in ["writing", "working", "model-late", "compacting", "question", "permission", "window", "limit", "background", "silent", "closed", "off", "stopped", "idle"].enumerated() {
+            let id = "st-\(name)"
+            session(id, name, name, in: m)
+            m.store.update { $0.add(ChatMessage(id: "m-\(name)", sessionId: id, author: i % 2 == 0 ? .user : .agent, text: "Yeni sürüm yayında.", delivery: .delivered, createdAt: .now - Int64(i) * 60_000)); $0.markRead(id) }
+        }
+        session("st-failed", "failed, writing", "writing", in: m)
+        m.store.update { $0.add(ChatMessage(id: "m-failed", sessionId: "st-failed", author: .user, text: "Yarın sabah yeniden dene.", delivery: .failed)) }
+    }
+}
+#endif

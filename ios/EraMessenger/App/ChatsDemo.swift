@@ -6,8 +6,8 @@ extension AppModel {
     func showEveryRow() {
         let now = Millis.now, minute: Int64 = 60_000, day = 24 * 60 * minute
         store.update { s in
-            func chat(_ id: String, _ name: String, isOnline: Bool = true, isWorking: Bool = false) {
-                s.apply(.session(SessionInfo(id: id, name: name, project: "deneme", isEnabled: true, isOnline: isOnline, isWorking: isWorking, lastActivityAt: now)))
+            func chat(_ id: String, _ name: String, isOnline: Bool = true) {
+                s.apply(.session(SessionInfo(id: id, name: name, project: "deneme", isEnabled: true, isOnline: isOnline, lastActivityAt: now)))
             }
             func voice(_ id: String, _ session: String, _ author: ChatMessage.Author, _ text: String, _ ago: Int64) {
                 s.add(ChatMessage(id: id, sessionId: session, author: author, text: text, delivery: .delivered, createdAt: now - ago, voice: VoiceNote(durationMs: 12_000, levels: [40, 60])))
@@ -16,7 +16,7 @@ extension AppModel {
             for i in 0..<120 {
                 s.add(ChatMessage(id: "d-long-\(i)", sessionId: "d-long", author: .agent, text: "Panelin ilk sürümü hazır, müşterinin istediği bütün raporlar içinde.", createdAt: now - 2 * minute - Int64(120 - i)))
             }
-            chat("d-typing", "Test düzeltmeleri", isWorking: true)
+            chat("d-typing", "Test düzeltmeleri")
             s.add(ChatMessage(id: "d1", sessionId: "d-typing", author: .user, text: "Şimdi testleri düzelt.", delivery: .delivered, createdAt: now - 4 * minute))
             chat("d-failed", "Alan adı taşıma", isOnline: false)
             s.add(ChatMessage(id: "d2", sessionId: "d-failed", author: .user, text: "Kayıtları dün akşam güncelledim.", delivery: .failed, createdAt: now - 5 * minute))
@@ -30,6 +30,7 @@ extension AppModel {
             s.add(ChatMessage(id: "d6", sessionId: "d-old", author: .agent, text: "Arşiv sıkıştırıldı.", createdAt: now - 20 * day))
             s.setDraft("Hafta sonu yerine her gece çalışsın", in: "s-yedek-1")
         }
+        Demo.act("d-typing", "writing", in: self)
         setPinned(true, chat: "d-long")
         mute("d-long", until: .distantFuture)
         setPinned(true, chat: "s-yedek-1")

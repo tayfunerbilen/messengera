@@ -39,7 +39,7 @@ struct PasteCodeView: View {
                 .padding(Space.xl)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .background(Color(.systemGroupedBackground))
+            .background(Color.canvas)
             .navigationTitle("Kodu yapıştır")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } } }

@@ -4,6 +4,7 @@ import Foundation
 /// Maps socket commands to the service. Section 6 of the protocol.
 extension Service {
     static let maxPluginWait: Millis = 540_000
+    static let hasEnded = "Bu sohbet kapandı."
 
     private struct SessionArgs: Decodable { var sessionId, cwd: String; var name: String?; var enabled, online, working: Bool?; var endReason: String?; var pid: Int32? }
     private struct WaitArgs: Decodable { var requestId: String; var timeoutMs: Millis? }
@@ -11,7 +12,7 @@ extension Service {
     private struct InboxArgs: Decodable { var sessionId: String; var timeoutMs: Millis?; var pid: Int32? }
     private struct AckArgs: Decodable { var messageId: String; var delivered: Bool; var reason: String? }
     private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [HandedFile]; var text: String?; var isHere: Bool? }
-    private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote: Bool?; var messageId: String? }
+    private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote, isUrgent: Bool?; var messageId: String? }
     struct CallArgs: Codable { var request: RequestInput; var waits: Bool; var graceMs: Millis? }
     struct MessageArgs: Codable { var sessionId, cwd, text: String; var files: [HandedFile] }
 
@@ -42,6 +43,8 @@ extension Service {
             return SocketReply()
         case "plugin.inbox":
             let a = try args.decode(InboxArgs.self)
+            // A reader that was on its way when the session ended. One that lives reports in first, and does so after this.
+            guard !hasEnded(a.sessionId) else { throw EraFailure(Self.hasEnded) }
             let found = await readInbox(a.sessionId, timeoutMs: min(a.timeoutMs ?? 0, Self.maxPluginWait), pid: a.pid)
             return SocketReply(try JSONValue(encoding: found)) { sent in
                 if !sent { await self.returnToInbox(found.messages.map(\.id), urgent: found.urgent ?? []) }
@@ -54,7 +57,7 @@ extension Service {
         case "plugin.message":
             try requirePhone()
             let a = try args.decode(ReplyArgs.self)
-            if a.isNote == true { return SocketReply(.object(["messageId": .string(try await note(sessionId: a.sessionId, cwd: a.cwd, text: a.text, id: a.messageId))])) }
+            if a.isNote == true { return SocketReply(.object(["messageId": .string(try await note(sessionId: a.sessionId, cwd: a.cwd, text: a.text, isUrgent: a.isUrgent ?? false, id: a.messageId))])) }
             return SocketReply(.object(["messageId": .string(try await reply(sessionId: a.sessionId, cwd: a.cwd, text: a.text, isLast: a.isLast ?? false, id: a.messageId))]))
         case "plugin.files":
             try requirePhone()

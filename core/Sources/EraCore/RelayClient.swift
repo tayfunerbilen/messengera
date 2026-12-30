@@ -71,6 +71,8 @@ public actor RelayClient {
     private var isFlushing = false
     private var loop: Task<Void, Never>?
     private var retryWait: Task<Void, Error>?
+    /// Unsent messages that may still be withdrawn, by envelope.
+    private var groups: [String: String] = [:]
     /// Set while the relay has no room; sending goes on when it ends.
     private var pause: Task<Void, Never>?
     private let log: @Sendable (String) -> Void
@@ -209,6 +211,7 @@ public actor RelayClient {
                 yield.yield(.stored(id: f.id ?? ""))
             }
             inFlight.removeAll { $0 == f.id }
+            groups = groups.filter { g in state.outbox.contains { $0.id == g.key } }
             if state.outbox.isEmpty { isCrowded = false }
             await flush()
         case "error":
@@ -242,17 +245,28 @@ public actor RelayClient {
     /// Queues the message; it is sent now or after the next reconnect, until `ttl` seconds have passed.
     /// Throws `RelayError.http(413)` when it is too large for the relay.
     /// Returns the id of the envelope, which `stored` and `refused` name later. They may come before this returns: who needs to know it by then gives the id.
+    /// `group`: what `withdraw` takes back together.
     @discardableResult
-    public func send(_ message: Message, ttl: TimeInterval = 7 * 86_400, id: String = UUID().uuidString.lowercased()) async throws -> String {
+    public func send(_ message: Message, ttl: TimeInterval = 7 * 86_400, id: String = UUID().uuidString.lowercased(), group: String? = nil) async throws -> String {
         // The clock keeps the numbers rising even when the state file was lost or restored from a backup.
         let seq = max(state.outSeq + 1, .now)
         let e = try channel.seal(message, seq: seq, ttl: ttl, id: id)
         guard e.box.utf8.count <= Self.maxBox else { throw RelayError.http(413) }
         state.outSeq = seq
         state.outbox.append(e)
+        if let group { groups[e.id] = group }
         save()
         await flush()
         return id
+    }
+
+    /// Takes back what the relay has not confirmed yet. Some of it may be there all the same.
+    public func withdraw(_ group: String) {
+        let ids = Set(groups.filter { $0.value == group }.keys)
+        guard !ids.isEmpty else { return }
+        state.outbox.removeAll { ids.contains($0.id) }
+        ids.forEach { groups[$0] = nil }
+        save()
     }
 
     /// True once the relay has stored everything that was sent, false when that takes longer.
@@ -282,11 +296,17 @@ public actor RelayClient {
             guard let new = try? channel.renumber(e, seq: seq) else { continue }
             state.outSeq = seq
             state.outbox.append(new)
+            groups[new.id] = groups[e.id]
         }
     }
 
     private func refused(_ id: String?, _ code: String?) async {
-        guard let id, state.outbox.contains(where: { $0.id == id }) else { return }
+        guard let id else { return }
+        guard state.outbox.contains(where: { $0.id == id }) else {
+            // Withdrawn meanwhile.
+            inFlight.removeAll { $0 == id }
+            return await flush()
+        }
         switch code {
         case "too_large", "bad_request", "wrong_role":
             // It will never be accepted, and would be sent again on every connect.

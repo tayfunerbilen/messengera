@@ -250,6 +250,94 @@ private extension Service {
         #expect("Form hazır. Göndereyim mi?".hasPrefix(over) && over.count < 26, "\(over)")
     }
 
+    private struct SaysYes: Transcriber { func transcribe(wav: URL, terms: [String]) async throws -> Heard { .text("Evet.") } }
+    private struct Mute: Interpreter {
+        func warmUp() async {}
+        func interpret(_ turn: InterpreterTurn) async throws -> Interpretation { Interpretation(.unclear) }
+        func close() async {}
+    }
+    /// A call in which something risky is being read out, as turn 2.
+    private func readBack() async throws -> (Bench, CallRing, EraRequest) {
+        let b = try await Bench { d in d.makeConversation = { r, _, _ in RequestConversation(request: r, transcriber: SaysYes(), interpreter: Mute()) } }
+        let q = try await b.request(.call, risk: .high)
+        await b.pass(30)
+        let r = try await b.ring()
+        b.link.phone(.callAnswer(CallRef(callId: r.callId)))
+        _ = try await b.say(1)
+        b.clock.advance(20)
+        await b.speak(r, turn: 1)
+        #expect(try await b.say(2).expects == .confirmation)
+        return (b, r, q)
+    }
+    private func whole(_ b: Bench, _ r: CallRing, heard: Int? = nil) async {
+        let blob = await b.link.put(wav)
+        b.link.phone(.callUtterance(CallUtterance(callId: r.callId, turn: 2, audioBlobId: blob, durationMs: 1000, interrupts: true, heardChars: heard)))
+    }
+
+    /// The recording comes seconds after the piece that was missed. Nobody has heard more of the read-back by then.
+    @Test(arguments: [0.5, 3, 6, 12]) func anEarlyYesStaysEarlyWhenTheRecordingComesLate(after: Double) async throws {
+        let (b, r, q) = try await readBack()
+        b.clock.advance(1)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(over: true, turn: 2))
+        _ = try await eventually("piece") { await b.service.heardSoFar.flatMap { $0 > 0 ? true : nil } }
+        if after < 10 {
+            _ = v.piece(over: true, turn: 2)
+            b.link.phone(v.piece(over: true, turn: 2))
+            _ = try await hint(b) { $0.isReceived == false }
+            b.clock.advance(after)
+        } else {
+            // The rest never comes.
+            await b.pass(after)
+        }
+        await whole(b, r)
+        #expect(try await b.say(3).resumes == true)
+        #expect(await b.status(q.id) == .open)
+    }
+
+    /// A noise whose pieces did not all arrive: the text stood still all the same.
+    @Test func theTextStandsStillDuringASpoiltNoise() async throws {
+        let (b, r, q) = try await readBack()
+        b.clock.advance(1)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(over: true, turn: 2)); _ = v.piece(turn: 2); b.link.phone(v.piece(over: true, turn: 2))
+        _ = try await hint(b) { $0.isReceived == false }
+        b.clock.advance(5)
+        b.link.phone(v.piece(isLast: true, isEmpty: true, isCancelled: true, over: true, turn: 2))
+        try await b.settle()
+        var w = Voice(call: r.callId, take: 2)
+        b.link.phone(w.piece(over: true, turn: 2)); b.link.phone(w.piece(isLast: true, over: true, turn: 2))
+        #expect(try await b.say(3).resumes == true)
+        #expect(await b.status(q.id) == .open)
+    }
+
+    /// The phone knows it best, also when its pieces were held up on the way.
+    @Test func whatThePhoneSaysAboutTheHeardPartCounts() async throws {
+        for (heard, isYes) in [(20, false), (500, true)] {
+            let (b, r, q) = try await readBack()
+            b.clock.advance(isYes ? 0.2 : 9)
+            var v = Voice(call: r.callId)
+            guard case .callAudio(var p) = v.piece(isLast: true, over: true, turn: 2) else { return }
+            p.heardChars = heard
+            b.link.phone(.callAudio(p))
+            #expect(try await b.say(3).resumes == (isYes ? nil : true))
+            #expect(await b.status(q.id) == (isYes ? .decided : .open))
+        }
+        let (b, r, q) = try await readBack()
+        b.clock.advance(9)
+        await whole(b, r, heard: -1)
+        #expect(try await b.say(3).resumes == true)
+        #expect(await b.status(q.id) == .open)
+        // "Tekrar söyler misin?" after an early yes that was lost: the read-back was never heard to its end.
+        b.clock.advance(5)
+        var v = Voice(call: r.callId)
+        guard case .callAudio(var p) = v.piece(isLast: true, turn: 3) else { return }
+        p.heardChars = 20
+        b.link.phone(.callAudio(p))
+        #expect(try await b.say(4).resumes == true)
+        #expect(await b.status(q.id) == .open)
+    }
+
     @Test func soundIsMadeAheadAndTheLogHoldsNoWords() async throws {
         let speaker = AheadSpeaker(), c = LiveConversation(yes), (b, r) = try await start(c, speaker: speaker)
         _ = try await eventually("likely replies") { speaker.ahead.suffix(2) == ["Göndermiyorum.", "Gönderiyorum."] ? true : nil }

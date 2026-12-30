@@ -49,6 +49,7 @@ import UIKit
         #expect(m.store.thread("s").allPhotos.map(\.id) == ["film", "c", "b", "a"])
         #expect(m.store.thread("s").allFiles.map(\.id) == ["ezgi", "plan"])
         #expect(m.store.thread("s").allFiles.first?.at == now)
+        #expect(m.store.thread("s").kept.count == 6, "the number beside Medya ve dosyalar")
     }
 
     /// Red on the left, blue on the right.

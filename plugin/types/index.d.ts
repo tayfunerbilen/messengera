@@ -12,8 +12,8 @@ export type EndedTurn = {
   answer: string
   /** The end of the answer, held back because it asks something: "" when all of it was sent, missing when the user is not on the phone. */
   held?: string
-  /** The last bubble, until the service has it. With the same id it can be sent again without appearing twice. */
-  last?: { messageId: string; text: string }
+  /** The last bubble, until the service has it. With the same id it can be sent again without appearing twice. Version 0.5.0 kept the text alone. */
+  last?: { messageId: string; text: string } | string
   /** A question of this turn went to the phone already. */
   isAsked: boolean
 }

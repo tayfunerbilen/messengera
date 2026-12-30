@@ -35,7 +35,8 @@ Ayar oturuma özeldir; eklentiyi yeniden yükleyince ve `/resume` ile dönünce 
 - **İzin penceresi açıldığında.** Komutun tamamı telefonda görünür.
 - **Claude çoktan seçmeli soru sorduğunda** ya da **plan onayı beklediğinde.**
 - **Claude senden bir şey bekleyerek durduğunda.** Son mesajda açık bir soru yoksa küçük bir model (haiku) mesajı okuyup karar verir; masaüstü uygulamasının "Needs your input" dediği durumlar da budur. Nadiren kaçırabilir ya da gereksiz çalabilir.
-- **Mac'inde yalnızca orada cevaplanabilen bir pencere açık kaldığında** (örneğin bağlı bir hizmetin formu ya da girişi). Telefon sadece haber verir, pencereyi Mac'te sen kapatırsın.
+- **Mac'inde yalnızca orada cevaplanabilen bir pencere açık kaldığında** (örneğin bağlı bir hizmetin formu ya da girişi). Telefon iki saniye sonra haber verir, pencereyi Mac'te sen kapatırsın.
+- **Telefondan verdiğin onay yetmediğinde.** Bazı kartları (örneğin iOS Simulator'a erişim) Claude uygulaması kendisi sorar. Telefon çalmaz; sohbete sesli bir satır düşer ve hangi aracın, hangi cihaz için beklediğini yazar. Kartta “Always allow” varsa bir kez seçmen yeter.
 
 Bir hata ya da kullanım sınırı işi yarım bırakırsa telefon çalmaz. İş telefondan başladıysa sohbete "Kullanım sınırı doldu, 15.00'te açılacak. Yazdıklarını o zaman okur." gibi bir satır gelir; o arada yazdıkların saklanır ve sınır açılınca iletilir. Açık bir soru varsa açık kalır.
 

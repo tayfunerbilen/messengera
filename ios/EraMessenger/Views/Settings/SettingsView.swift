@@ -16,7 +16,7 @@ struct SettingsView: View {
                     SettingsList(selection: chosen).toolbar(removing: .sidebarToggle).navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
                 } detail: {
                     NavigationStack(path: rest) {
-                        if let first = path.first { page(first).navigationDestination(for: SettingsPage.self, destination: page) } else { Color(.systemGroupedBackground).ignoresSafeArea() }
+                        if let first = path.first { page(first).navigationDestination(for: SettingsPage.self, destination: page) } else { Color.canvas.ignoresSafeArea() }
                     }
                 }
                 .navigationSplitViewStyle(.balanced)
@@ -60,18 +60,25 @@ private struct SettingsList: View {
     var body: some View {
         List(selection: selection) {
             Section {
-                NavigationLink(value: SettingsPage.mac) { SettingsRow(title: model.macName, symbol: "laptopcomputer", value: model.link.macState) }
-                if model.link.problem == .refused { ReconnectButton() }
+                NavigationLink(value: SettingsPage.mac) { SettingsRow(title: model.macName, symbol: "laptopcomputer", value: model.link.macState) }.listRowBackground(card(.mac))
+                if model.link.problem == .refused { ReconnectButton().listRowBackground(card(nil)) }
             }
             Section {
-                NavigationLink(value: SettingsPage.voice) { SettingsRow(title: "Ses", symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }
+                NavigationLink(value: SettingsPage.voice) { SettingsRow(title: "Ses", symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
             }
-            if model.permissions.isRead { MissingPermissions(permissions: model.permissions) }
+            if model.permissions.isRead { MissingPermissions(permissions: model.permissions).listRowBackground(card(nil)) }
         }
         .listStyle(.insetGrouped)
+        .onCanvas()
         .scrollsToTop(.settings)
         .tabTitle("Ayarlar")
         .task { if Demo.isOff { await model.permissions.refresh() } }
+    }
+
+    /// Beside a page the system makes them grey, all but the chosen one. Nil: as the system has them.
+    private func card(_ page: SettingsPage?) -> Color? {
+        guard let selection else { return nil }
+        return page != nil && selection.wrappedValue == page ? .hairline : .card
     }
 }
 

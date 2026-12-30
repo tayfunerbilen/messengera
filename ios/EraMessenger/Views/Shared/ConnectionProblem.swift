@@ -1,34 +1,25 @@
 import SwiftUI
 
 /// What the user should know about the connection. Nil when all is well.
-enum ConnectionProblem {
-    case connecting, macOffline
+enum ConnectionProblem: Equatable, Sendable {
+    case noNetwork, connecting, macOffline
     /// Only pairing again helps.
     case refused
 
-    init?(status: RelayLink.Status, isMacOnline: Bool) {
+    init?(status: RelayLink.Status, isMacOnline: Bool, hasNetwork: Bool = true, isUpToDate: Bool = true) {
         switch status {
         case .refused: self = .refused
+        case _ where !hasNetwork: self = .noNetwork
         case .offline, .connecting: self = .connecting
         case .connected where !isMacOnline: self = .macOffline
+        case .connected where !isUpToDate: self = .connecting
         case .connected: return nil
         }
     }
 }
 
 extension RelayLink {
-    var problem: ConnectionProblem? { ConnectionProblem(status: status, isMacOnline: isMacOnline) }
-}
-
-extension AppModel {
-    /// Below the name of a chat.
-    func status(of thread: ThreadModel) -> String {
-        switch link.status {
-        case .connected: thread.isOnline && link.isMacOnline ? "çevrimiçi" : "çevrimdışı"
-        case .offline, .connecting: "bağlanıyor…"
-        case .refused: "çevrimdışı"
-        }
-    }
+    var problem: ConnectionProblem? { ConnectionProblem(status: status, isMacOnline: isMacOnline, hasNetwork: hasNetwork, isUpToDate: isUpToDate) }
 }
 
 /// Leads to a new code when the Mac no longer accepts this phone.

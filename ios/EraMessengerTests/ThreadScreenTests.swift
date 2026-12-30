@@ -99,6 +99,50 @@ import UIKit
         #expect(m.store.thread("s").target == nil)
     }
 
+    /// The end of the chat stays in sight, whatever comes and goes below the last message, and nothing moves for somebody who reads further up.
+    @Test func dotsAndLinesDoNotMoveTheChat() async throws {
+        let (m, window) = try await open { state in
+            state.apply(.session(SessionInfo(id: "s", name: "Yedek", project: "", isEnabled: true, isOnline: true)))
+            for i in 0..<60 { state.add(message(i)) }
+            state.markRead("s")
+        }
+        defer { window.isHidden = true }
+        let t = m.store.thread("s")
+        var rev: Int64 = 0
+        func tell(_ phase: SessionActivity.Phase, _ text: String? = nil) {
+            rev += 1
+            m.store.receive(.activity(SessionActivity(sessionId: "s", phase: phase, text: text, since: .now, rev: rev)))
+        }
+        for i in 0..<3 {
+            tell(.writing)
+            #expect(t.showsDots)
+            try await Task.sleep(for: .seconds(1.8))
+            #expect(abs(try pointsBelow(window)) < 2)
+            m.store.receive(.chat(ChatMessage(id: "n\(i)", sessionId: "s", author: .agent, text: "Dosyaların çoğu değişmediği için ikincisi çok daha hızlı olacak.", createdAt: .now)))
+            #expect(!t.showsDots, "the bubble takes their place in the same update")
+            try await Task.sleep(for: .seconds(1.2))
+            #expect(t.showsDots, "more is being written, so they stand below it")
+            #expect(abs(try pointsBelow(window)) < 2)
+        }
+        tell(.working, "Şu an: Fatura testlerini çalıştırma")
+        m.store.receive(.chat(ChatMessage(id: "q", sessionId: "s", author: .user, text: "Bitince haber ver.", delivery: .queued, createdAt: .now - 60_000)))
+        try await Task.sleep(for: .seconds(3.5))
+        #expect(t.line == "Şu an: Fatura testlerini çalıştırma" && t.waiting != nil)
+        #expect(abs(try pointsBelow(window)) < 2)
+
+        t.target = "m5"
+        try await Task.sleep(for: .seconds(2))
+        let before = try offset(window)
+        tell(.writing)
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(abs(try offset(window) - before) < 1)
+    }
+
+    private func offset(_ window: UIWindow) throws -> CGFloat {
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        return try #require(scrolls(window).filter { !($0 is UICollectionView) && !($0 is UITextView) }.max { $0.contentSize.height < $1.contentSize.height }).contentOffset.y
+    }
+
     /// Before iOS 18 every place counts as the user's choice, but the list must not take that for a finger: it would stop on its way to the first unread message.
     @Test func withoutScrollPhasesOnlyThePlaceCounts() {
         let place = ListPlace()
@@ -200,6 +244,31 @@ import UIKit
             pager.delegate?.scrollViewDidEndDragging?(pager, willDecelerate: false)
             try await Task.sleep(for: .seconds(0.5))
         }
+    }
+
+    /// Saving and sharing act on the photo that `current` names, so another one on the screen would be the wrong one.
+    @Test(arguments: [(2, 1), (3, 0), (3, 1), (3, 2), (5, 1), (5, 3)]) func theViewerOpensAtTheTappedPhoto(count: Int, start: Int) async throws {
+        struct Chat: View {
+            @Namespace private var zoom
+            @State private var opened: EraCore.Attachment?
+            let photos: [EraCore.Attachment], start: Int
+            var body: some View {
+                Color.orange.frame(width: 100, height: 100).photoSource(photos[start].id, in: zoom)
+                    .fullScreenCover(item: $opened) { ImageViewer(photos: photos, start: $0.id, session: "s", zoom: zoom) }
+                    .task { opened = photos[start] }
+            }
+        }
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: ChatState(), demoImages: { _ in Self.picture() })
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: Chat(photos: (1...count).map(photo), start: start).environment(m))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(2))
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        let viewer = try #require(window.rootViewController?.presentedViewController)
+        let pager = try #require(scrolls(viewer.view).first { $0.isPagingEnabled })
+        #expect(pager.contentSize.width == CGFloat(count) * pager.bounds.width)
+        #expect(abs(pager.contentOffset.x - CGFloat(start) * pager.bounds.width) < 1, "page \(pager.contentOffset.x / pager.bounds.width) instead of \(start)")
     }
 
     @Observable final class Sent { var photos: [EraCore.Attachment] = [] }

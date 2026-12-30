@@ -15,6 +15,11 @@ extension View {
     }
 }
 
+extension View {
+    /// Behind the cards of a list: the same as behind the messages.
+    func onCanvas() -> some View { scrollContentBackground(.hidden).background { Color.canvas.ignoresSafeArea() } }
+}
+
 private struct TabTitle: ViewModifier {
     let title: LocalizedStringKey
     @State private var isScrolled = false

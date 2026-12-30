@@ -166,7 +166,7 @@ struct DecisionButtonStyle: ButtonStyle {
             .padding(.horizontal, Space.l)
             .padding(.vertical, Space.m)
             .frame(maxWidth: .infinity, minHeight: Hit.button)
-            .background(background, in: .rect(cornerRadius: Radius.bubble, style: .continuous))
+            .background(background, in: .rect(cornerRadius: Radius.button, style: .continuous))
             .opacity(configuration.isPressed ? 0.7 : isEnabled || isSending || isOff ? 1 : 0.4)
             .contentShape(.rect)
     }

@@ -15,6 +15,7 @@ struct ChatInfoView: View {
     @State private var edit: ChatEdit?
     @State private var problem: String?
     @State private var deleting: ChatRow?
+    @State private var isSearching = false
 
     var body: some View {
         let thread = model.store.thread(session)
@@ -26,15 +27,15 @@ struct ChatInfoView: View {
                 Section {} header: {
                     VStack(spacing: Space.xxl) {
                         ChatInfoHead(thread: thread)
-                        ChatInfoTiles(thread: thread, onMessage: showsMessage ? { open() } : nil)
+                        ChatInfoButtons(thread: thread, onMessage: showsMessage ? { open() } : nil) { isSearching = true }
                     }
                     .infoHeader()
                 }
-                PinnedSection(thread: thread, onOpen: open)
-                PhotoSection(thread: thread)
-                FileSection(thread: thread)
+                KeptSection(thread: thread, onOpen: open)
+                SoundSection(thread: thread)
                 Section {
-                    Button("Sohbeti sil", role: .destructive) { deleting = model.store.rows.first { $0.id == session } }
+                    PinRow(isPinned: model.store.state.settings(session).isPinned) { model.setPinned($0, chat: session) }
+                    Button { deleting = model.store.rows.first { $0.id == session } } label: { InfoLabel(title: "Sohbeti sil", symbol: "trash") }
                         .foregroundStyle(Color.danger)
                         .deleteChatDialog($deleting) { row in
                             if showsMessage { dismiss() }
@@ -44,11 +45,13 @@ struct ChatInfoView: View {
             }
         }
         .listSectionSpacing(Space.xxl)
+        .onCanvas()
         .navigationTitle("Bilgi")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(edit != nil)
         .interactiveDismissDisabled(edit != nil)
         .toolbar { buttons(thread) }
+        .navigationDestination(isPresented: $isSearching) { ChatSearchView(session: session, onOpen: open) }
         #if DEBUG
         .onAppear { if ["info-edit", "info-emoji", "info-crop"].contains(Demo.screen) { edit = ChatEdit(name: thread.name) } }
         #endif
@@ -82,65 +85,166 @@ struct ChatInfoView: View {
 private struct ChatInfoHead: View {
     @Environment(AppModel.self) private var model
     let thread: ThreadModel
+    @State private var hasFailed = false
 
     var body: some View {
         VStack(spacing: Space.s) {
-            Avatar(id: thread.id, name: thread.name, size: AvatarSize.info).padding(.bottom, Space.m)
-            Text(verbatim: thread.name).font(.title2.weight(.semibold)).lineLimit(2)
-            Text(verbatim: [thread.project, model.status(of: thread)].filter { !$0.isEmpty }.joined(separator: " · ")).font(.rowText).foregroundStyle(Color.meta)
+            AvatarEditor(session: thread.id, name: thread.name, picture: picture, hasCaption: false).padding(.bottom, Space.m)
+            VStack(spacing: Space.s) {
+                Text(verbatim: thread.name).font(.infoName).lineLimit(3)
+                if !line.isEmpty { Text(verbatim: line).font(.rowText).foregroundStyle(Color.meta) }
+            }
+            .accessibilityElement(children: .combine)
+            if hasFailed { Text(verbatim: AppModel.noRoom).font(.quoteText).foregroundStyle(Color.danger) }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
+    }
+
+    private var line: String { [thread.project, thread.status.header].filter { !$0.isEmpty }.joined(separator: " · ") }
+
+    /// Kept at once: here nothing else is being edited.
+    private var picture: Binding<ChatEdit.Picture> {
+        Binding { .kept } set: { hasFailed = !model.keep(ChatEdit(name: thread.name, picture: $0), of: thread.id) }
     }
 }
 
-private struct ChatInfoTiles: View {
+private struct ChatInfoButtons: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     let thread: ThreadModel
     let onMessage: (() -> Void)?
+    let onSearch: () -> Void
 
     var body: some View {
         let isLarge = typeSize.isAccessibilitySize
-        let layout = isLarge ? AnyLayout(VStackLayout(spacing: Space.m)) : AnyLayout(HStackLayout(spacing: Space.m))
-        layout {
-            if let onMessage { Button("Mesaj", systemImage: "message", action: onMessage) }
-            Button("Ara", systemImage: "phone") { model.call(thread.id) }.disabled(!thread.canCall && model.calls.call == nil)
-            MuteMenu(isMuted: thread.isMuted) { model.mute(thread.id, until: $0) }
+        let layout = isLarge ? AnyLayout(VStackLayout(spacing: Space.m)) : AnyLayout(HStackLayout(spacing: Space.xxl))
+        FloatingGroup {
+            layout {
+                if let onMessage { Button("Mesaj", systemImage: "message", action: onMessage) }
+                Button("Ara", systemImage: "phone") { model.call(thread.id) }.disabled(!thread.canCall && model.calls.call == nil)
+                Button("Bul", systemImage: "magnifyingglass", action: onSearch)
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(TileButtonStyle(isWide: isLarge))
+        .buttonStyle(InfoButtonStyle(isWide: isLarge))
     }
 }
 
-/// Symbol above its word; beside it when the letters are large.
-private struct TileButtonStyle: ButtonStyle {
+/// A floating symbol above its word; both in one capsule when the letters are large.
+private struct InfoButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     let isWide: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .labelStyle(TileLabelStyle(isWide: isWide))
-            .foregroundStyle(Color.accentColor)
-            .padding(.vertical, Space.m)
-            .frame(maxWidth: .infinity, minHeight: 60)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: Radius.bubble, style: .continuous))
+            .labelStyle(InfoButtonLabel(isWide: isWide))
             .opacity(configuration.isPressed ? 0.6 : isEnabled ? 1 : 0.4)
             .contentShape(.rect)
     }
 }
 
-private struct TileLabelStyle: LabelStyle {
-    @ScaledMetric(relativeTo: .title3) private var symbol = 24.0
+private struct InfoButtonLabel: LabelStyle {
     let isWide: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
-        let layout = isWide ? AnyLayout(HStackLayout(spacing: Space.l)) : AnyLayout(VStackLayout(spacing: Space.s))
-        layout {
-            configuration.icon.symbolVariant(.fill).font(.title3).frame(height: symbol)
-            configuration.title.font(.footnote.weight(.medium))
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if isWide {
+            HStack(spacing: Space.l) {
+                configuration.icon.foregroundStyle(Color.accentColor)
+                configuration.title
+            }
+            .font(.body)
+            .padding(.vertical, Space.m)
+            .frame(maxWidth: .infinity, minHeight: Hit.button)
+            .floating(in: .capsule)
+        } else {
+            VStack(spacing: 6) {
+                configuration.icon.font(.title3).foregroundStyle(Color.accentColor).frame(width: 76, height: Hit.button).floating(in: .capsule)
+                configuration.title.font(.footnote.weight(.medium))
+            }
         }
+    }
+}
+
+/// What was kept from the chat: its pictures and files, and what the user pinned.
+private struct KeptSection: View {
+    let thread: ThreadModel
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        let files = thread.kept.count
+        if files > 0 || !thread.pinned.isEmpty {
+            Section {
+                if files > 0 {
+                    NavigationLink { ChatMediaView(thread: thread) } label: { InfoRow(title: "Medya ve dosyalar", symbol: "photo", value: "\(files)") }
+                }
+                if !thread.pinned.isEmpty {
+                    NavigationLink { AllPinsView(thread: thread, onOpen: onOpen) } label: { InfoRow(title: "Sabitlenen mesajlar", symbol: "pin", value: "\(thread.pinned.count)") }
+                }
+            }
+        }
+    }
+}
+
+/// Whether the chat sounds, and the calls with it.
+private struct SoundSection: View {
+    @Environment(AppModel.self) private var model
+    let thread: ThreadModel
+
+    var body: some View {
+        let calls = model.store.calls.filter { $0.call.sessionId == thread.id }
+        Section {
+            Menu {
+                if thread.isMuted { Button("Sesi aç", systemImage: "bell") { model.mute(thread.id, until: nil) } } else { MuteChoices { model.mute(thread.id, until: $0) } }
+            } label: {
+                InfoRow(title: "Bildirimler", symbol: thread.isMuted ? "bell.slash" : "bell", value: thread.isMuted ? "Sessiz" : "Açık", hasMenu: true)
+            }
+            .foregroundStyle(Color(.label))
+            if !calls.isEmpty {
+                NavigationLink { ChatCallsView(session: thread.id) } label: {
+                    InfoRow(title: "Aramalar", symbol: "phone.arrow.up.right", value: "\(calls.reduce(0) { $0 + $1.count })")
+                }
+            }
+        }
+    }
+}
+
+private struct PinRow: View {
+    let isPinned: Bool
+    let set: (Bool) -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding { isPinned } set: { set($0) }) { InfoLabel(title: "Başa sabitle", symbol: "pin") }
+    }
+}
+
+private struct InfoRow: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let value: String
+    var hasMenu = false
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: Space.s) {
+                Text(verbatim: value)
+                if hasMenu { Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true) }
+            }
+            .foregroundStyle(Color.meta)
+        } label: {
+            InfoLabel(title: title, symbol: symbol)
+        }
+        .contentShape(.rect)
+    }
+}
+
+/// Its symbol has the colour of the words. Large letters need its room.
+private struct InfoLabel: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: LocalizedStringKey
+    let symbol: String
+
+    var body: some View {
+        if typeSize.isAccessibilitySize { Text(title) } else { Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(.foreground) } }
     }
 }
 

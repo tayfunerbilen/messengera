@@ -9,7 +9,7 @@ import UIKit
 /// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
 /// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
-/// pairing-refused, the chats of `ThreadDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
+/// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
 enum Demo {
     static let screen: String? = {
         guard let i = CommandLine.arguments.firstIndex(of: "-demo") else { return nil }
@@ -34,9 +34,10 @@ enum Demo {
 
     @MainActor static func modelFromLaunchArguments() -> AppModel? {
         guard let screen else { return nil }
-        let (state, requests) = content(), isRefused = screen.hasSuffix("refused")
+        let (state, requests) = content(), isRefused = screen.hasSuffix("refused") && !screen.hasPrefix("failure-")
+        let link = connection(of: screen)
         let m = AppModel(useCallKit: false, demo: screen == "empty" ? ChatState(macName: state.macName) : screen == "loading" ? ChatState() : state, demoImages: { try await blob($0) },
-                         permissions: Permissions(microphone: isRefused || screen == "settings-off" ? .denied : .granted, notifications: screen == "settings-off" ? .denied : .granted), demoStatus: isRefused ? .refused : ["offline", "call-connecting", "loading"].contains(screen) ? .connecting : .connected, demoIsMacOnline: !["mac-offline", "mac-away"].contains(screen))
+                         permissions: Permissions(microphone: isRefused || screen == "settings-off" ? .denied : .granted, notifications: screen == "settings-off" ? .denied : .granted), demoStatus: link?.status ?? (isRefused ? .refused : ["offline", "call-connecting", "loading"].contains(screen) ? .connecting : .connected), demoIsMacOnline: link?.isMacOnline ?? !["mac-offline", "mac-away"].contains(screen), demoHasNetwork: link?.hasNetwork ?? true)
         let pairing = Pairing(config: RelayConfig(relay: "https://relay.example", room: "demo", token: "", rootKey: ""), macName: "MacBook Pro")
         let isPairing = ["pairing", "paste", "scanner"].contains { screen.hasPrefix($0) } && screen != "pairing-refused"
         m.demo(pairing: isPairing ? nil : pairing, callRequest: nil)
@@ -82,7 +83,8 @@ enum Demo {
             if screen == "info-calls" { m.mute(site, until: .distantFuture) }
         case "settings", "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
         case "typing", "typing-list":
-            m.store.update { $0.apply(.session(SessionInfo(id: done, name: "Yedekleme betiği", project: "yedek", isEnabled: true, isOnline: true, isWorking: true))) }
+            m.store.update { $0.apply(.session(SessionInfo(id: done, name: "Yedekleme betiği", project: "yedek", isEnabled: true, isOnline: true))) }
+            act(done, "writing", in: m)
             if screen == "typing" { m.chat = done }
         case "unread":
             m.store.update { s in
@@ -140,7 +142,7 @@ enum Demo {
         case "in-call-chat":
             call(form, .listening)
             m.showChatDuringCall()
-        default: openThread(screen, in: m)
+        default: if !showStatus(screen, in: m) { openThread(screen, in: m) }
         }
         return m
     }

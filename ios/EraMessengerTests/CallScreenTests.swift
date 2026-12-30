@@ -218,7 +218,9 @@ import UIKit
         let picture = try #require(s.zoom)
         picture.onTap()
         try await Task.sleep(for: .seconds(0.5))
-        #expect(try s.white(in: buttons) == 0 && shown > 300)
+        let hidden = try s.white(in: buttons)
+        // Thin symbols: about 240 points.
+        #expect(hidden == 0 && shown > 150, "\(shown), then \(hidden)")
         picture.onTap()
         try await Task.sleep(for: .seconds(0.5))
         #expect(try s.white(in: buttons) == shown)

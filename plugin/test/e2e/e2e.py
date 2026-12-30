@@ -8,6 +8,9 @@ from harness import HERE, PLUGIN, DesktopSession, Session, mock
 MANUAL = ("--permission-mode", "manual")
 BYPASS = ("--permission-mode", "bypassPermissions")
 FORM = (*BYPASS, "--mcp-config", json.dumps({"mcpServers": {"form": {"command": "python3", "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "form-server.py")]}}}))
+SERVERS = ("--mcp-config", json.dumps({"mcpServers": {name: {"command": "python3", "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "form-server.py")]} for name in ("shop", "ccd_directory")}}))
+PAY = {"tool": "mcp__shop__pay_now", "input": {"device": "Era Kasa"}}
+LOOK = {"tool": "mcp__shop__slow_look", "input": {"path": "/tmp/rapor"}}
 SIGN_IN = mock([{"tool": "mcp__form__sign_in", "input": {}}, {"text": "tamam"}])
 HANDS_OVER = (*BYPASS, "--plugin-dir", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hands-over"))
 CALL = {"tool": "mcp__callme__call_user", "input": {"title": "Form hazır", "summary": "Formu doldurdum.", "question": "Göndereyim mi?"}}
@@ -59,8 +62,8 @@ def closed(s, rid, how):
     s.until(lambda: status(s, rid) == how, 15, "request " + how)
 
 
-def agent(*commands, **more):
-    task = mock([*map(bash, commands), {"text": "bitti"}])
+def agent(*steps, **more):
+    task = mock([*(bash(step) if isinstance(step, str) else step for step in steps), {"text": "bitti"}])
     return {"tool": "Agent", "input": {"description": "alt iş", "prompt": task, "subagent_type": "general-purpose", **more}}
 
 
@@ -1271,10 +1274,9 @@ def case_a_form_answered_here_is_silent(s, args=FORM):
     on(s)
     s.type(SIGN_IN)
     s.until(lambda: "numaran" in s.screen, 15, "the form")
-    s.pump(3)
     s.keys("\x1b")
     result(s, "FORM")
-    s.pump(12)
+    s.pump(5)
     assert not s.requests()
 
 
@@ -1284,6 +1286,168 @@ def case_a_form_closed_here_leaves_the_phone(s, args=FORM):
     rid = request(s)[0][0]
     s.keys("\x1b")
     closed(s, rid, "resolvedLocally")
+
+
+# ---- Cards that no answer from the phone settles
+
+def paying(s):
+    """Allows on the phone, and Claude Code asks all the same."""
+    on(s)
+    s.type(mock([PAY, PAY, {"text": "tamam"}]))
+    s.answer(request(s, kind="permission")[0][0], {"verdict": "allow", "spoken": False})
+    began = time.time()
+    line = note(s, seconds=8)
+    took = time.time() - began
+    assert line.startswith("Onayın ulaştı ama bu kartı ") and "shop, pay now, “Era Kasa”" in line, line
+    assert took < 5, took
+    assert s.log("message")[-1]["in"]["isUrgent"] is True
+    phase(s, "waitingAtMac", cause="permission")
+    s.pump(4)
+    assert len(s.requests()) == 1 and len(s.log("message")) == 1, "asked again, or rang"
+    assert not s.tool_results()
+
+
+def case_a_yes_without_effect_is_told(s, args=(*MANUAL, *SERVERS)):
+    paying(s)
+    assert "Claude Code kendisi" in note(s), note(s)
+    s.keys("\r")
+    result(s, "DONE pay_now")
+    # The same once more: the phone is not asked for a yes that counts for nothing.
+    assert "telefondan onaylanamıyor" in note(s, 2)
+    s.pump(4)
+    assert len(s.requests()) == 1 and len(s.log("message")) == 2, "asked again, or rang"
+    phase(s, "waitingAtMac", cause="permission")
+    s.keys("\r")
+    phase(s, "idle")
+
+
+def case_desktop_a_yes_without_effect_is_told(s, args=(*MANUAL, *SERVERS), desktop=True):
+    paying(s)
+    assert "Claude uygulaması kendisi" in note(s), note(s)
+    s.settle(s.dialogs()[-1])
+    result(s, "DONE pay_now")
+    assert "telefondan onaylanamıyor" in note(s, 2)
+    s.until(lambda: len(s.dialogs()) == 2, 10, "the second card")
+    s.settle(s.dialogs()[-1])
+    phase(s, "idle")
+
+
+def case_a_yes_that_counts_is_not_followed_by_a_line(s):
+    on(s)
+    s.type(mock([bash("sleep 5; touch a.txt"), {"text": "tamam"}]))
+    rid = request(s, kind="permission")[0][0]
+    phase(s, "waitingForYou")
+    s.pump(3)
+    s.answer(rid, {"verdict": "allow", "spoken": False})
+    s.until(lambda: os.path.exists(s.cwd + "/a.txt"), 15, "a.txt")
+    s.pump(3)
+    assert len(s.requests()) == 1 and not notes(s)
+    assert "waitingAtMac" not in phases(s), "said to wait at the Mac after the yes"
+
+
+def case_desktop_a_yes_that_counts_is_not_followed_by_a_line(s, desktop=True):
+    case_a_yes_that_counts_is_not_followed_by_a_line(s)
+
+
+def notes(s):
+    return [r["in"]["text"] for r in s.log("message") if r["in"].get("isNote")]
+
+
+def asked_for(s, n):
+    """The requests by tool."""
+    return {r["input"]["toolName"].split("__")[-1]: rid for rid, r in request(s, n, kind="permission")}
+
+
+def card_beside(s, verdict):
+    """The card that waits is named, not the ordinary call that was answered last."""
+    on(s)
+    s.type(mock([[pay_ro("Era Kasa"), LOOK], LOOK, {"text": "tamam"}]))
+    asked = asked_for(s, 2)
+    s.answer(asked["pay_ro"], {"verdict": "allow", "spoken": False})
+    s.pump(0.7)
+    s.answer(asked["slow_look"], {"verdict": verdict, "spoken": False})
+    assert "shop, pay ro, “Era Kasa”" in note(s, seconds=8), note(s)
+    phase(s, "waitingAtMac", cause="permission")
+    s.pump(3)
+    assert len(notes(s)) == 1, notes(s)
+    if hasattr(s, "events"):
+        s.settle(next(d for d in s.dialogs() if d["request"]["tool_name"].endswith("pay_ro")))
+    else:
+        s.keys("\r")
+    # The ordinary one is still settled from the phone.
+    s.answer(request(s, 3)[2][0], {"verdict": "allow", "spoken": False})
+    s.pump(5)
+    assert len(notes(s)) == 1, notes(s)
+    phase(s, "working")
+
+
+def pay_ro(device):
+    return {"tool": "mcp__shop__pay_ro", "input": {"device": device}}
+
+
+def case_a_card_beside_an_ordinary_call(s, args=(*MANUAL, *SERVERS)):
+    card_beside(s, "allow")
+
+
+def case_desktop_a_card_beside_an_ordinary_call(s, args=(*MANUAL, *SERVERS), desktop=True):
+    card_beside(s, "allow")
+
+
+def case_desktop_a_card_beside_a_refused_call(s, args=(*MANUAL, *SERVERS), desktop=True):
+    card_beside(s, "deny")
+
+
+def case_a_card_beside_an_agent(s, args=(*MANUAL, *SERVERS)):
+    """A subagent's ordinary call runs, while the main conversation shows the card."""
+    on(s)
+    s.type(mock([agent(LOOK, run_in_background=True), PAY, {"text": "tamam"}]))
+    asked = asked_for(s, 2)
+    s.answer(asked["pay_now"], {"verdict": "allow", "spoken": False})
+    s.pump(1)
+    s.answer(asked["slow_look"], {"verdict": "allow", "spoken": False})
+    assert "shop, pay now, “Era Kasa”" in note(s, seconds=8), note(s)
+    s.pump(5)
+    assert len(notes(s)) == 1 and len(s.requests()) == 2, notes(s)
+    phase(s, "waitingAtMac", cause="permission")
+
+
+def case_desktop_a_card_beside_an_agent(s, args=(*MANUAL, *SERVERS), desktop=True):
+    case_a_card_beside_an_agent(s)
+
+
+def case_desktop_two_cards_are_both_named(s, args=(*MANUAL, *SERVERS), desktop=True):
+    on(s)
+    s.type(mock([[pay_ro("Kasa A"), pay_ro("Kasa B")], {"text": "tamam"}]))
+    rows = {r["input"]["toolInput"]["device"]: rid for rid, r in request(s, 2)}
+    s.answer(rows["Kasa A"], {"verdict": "allow", "spoken": False})
+    # The other one is still a question on the phone.
+    assert "Kasa A" in note(s, seconds=8), notes(s)
+    s.answer(rows["Kasa B"], {"verdict": "allow", "spoken": False})
+    assert "Kasa B" in note(s, 2, seconds=8), notes(s)
+    phase(s, "waitingAtMac", cause="permission")
+    s.settle(s.dialogs()[0])
+    s.pump(5)
+    assert len(notes(s)) == 2 and len(s.requests()) == 2, notes(s)
+    phase(s, "waitingAtMac", cause="permission")
+    s.settle(s.dialogs()[1])
+    phase(s, "idle")
+
+
+def case_a_card_of_a_running_tool_is_told(s, args=(*BYPASS, *SERVERS)):
+    """The session looks busy meanwhile."""
+    on(s)
+    s.type(mock([{"tool": "mcp__ccd_directory__request_directory", "input": {"path": "/tmp/resimler"}}, {"text": "tamam"}]))
+    line = note(s, seconds=12)
+    assert line.startswith("Mac'inde bir onay kartı açık: klasör izni, “/tmp/resimler”."), line
+    assert not s.tool_results()
+    phase(s, "waitingAtMac", cause="permission")
+    result(s, "DONE request_directory")
+    phase(s, "idle")
+    assert len(s.log("message")) == 1 and not s.requests()
+
+
+def case_desktop_a_card_of_a_running_tool_is_told(s, args=(*BYPASS, *SERVERS), desktop=True):
+    case_a_card_of_a_running_tool_is_told(s)
 
 
 def case_a_menu_is_silent(s):
@@ -1425,6 +1589,15 @@ def case_esc_while_the_video_of_a_call_is_prepared(s, args=BYPASS, script={"slow
     s.pump(9)
     assert not s.requests(), "the phone rings for nobody"
     assert "hata verdi" not in s.screen, s.screen
+
+
+def case_send_files_with_an_older_service(s, args=(*HANDS_OVER,), script={"old": True}):
+    on(s)
+    made(s, "a.png")
+    s.type(mock([send_files("a.png"), {"text": "tamam"}]))
+    assert "older than this plugin" in result(s, "Nothing was sent"), s.tool_results()
+    s.chat("m1", mock([hands_over("a.png"), {"text": "gönderdim"}]))
+    assert note(s) == "Dosya gönderilemedi. Mac'teki Messengera servisi eski, önce güncellenmesi gerekiyor.", note(s)
 
 
 def case_send_files_without_the_service(s):
@@ -1850,6 +2023,90 @@ def case_a_slash_command_lifts_a_stop(s, args=BYPASS):
     s.until(lambda: acks(s) == [("m1", True)], 20, "read after the command")
 
 
+def stopped_with(s, text):
+    """A message that a stop at the Mac holds back."""
+    on(s)
+    s.type(mock([bash("sleep 30")]))
+    phase(s, "working")
+    s.pump(1)
+    s.stop()
+    s.pump(1)
+    s.chat("m1", text)
+    phase(s, "stopped")
+
+
+def case_a_message_stays_with_its_conversation(s, args=BYPASS):
+    stopped_with(s, "SAY evet sil")
+    sid = s.log("session")[0]["in"]["sessionId"]
+    count = len(s.api_requests())
+    s.type("/clear")
+    s.until(lambda: not s.log("session")[-1]["in"]["online"], 10, "the goodbye")
+    s.pump(4)
+    s.type("SAY yeni sohbet")
+    reached(s, "SAY yeni sohbet", 15)
+    s.pump(2)
+    later = json.dumps([r["messages"] for r in s.api_requests()[count:]], ensure_ascii=False)
+    assert "evet sil" not in later, "it entered another conversation"
+    assert not acks(s), acks(s)
+    s.type("/resume " + sid)
+    s.until(lambda: acks(s) == [("m1", True)], 25, "read in its own conversation")
+    s.pump(2)
+    assert dumped(s).count("SAY evet sil") == 1 and "SAY yeni sohbet" not in dumped(s)
+
+
+def case_desktop_a_message_stays_with_its_conversation(s, args=BYPASS, desktop=True):
+    stopped_with(s, "SAY evet sil")
+    count = len(s.api_requests())
+    s.type("/clear")
+    s.until(lambda: not s.log("session")[-1]["in"]["online"], 10, "the goodbye")
+    s.pump(4)
+    s.type("SAY yeni sohbet")
+    reached(s, "SAY yeni sohbet", 15)
+    s.pump(2)
+    assert "evet sil" not in json.dumps([r["messages"] for r in s.api_requests()[count:]], ensure_ascii=False), "it entered another conversation"
+    assert not acks(s), acks(s)
+
+
+def case_a_queued_message_stays_with_its_conversation(s, args=BYPASS):
+    """Claude Code holds it already, and lets it go on in the next conversation."""
+    on(s)
+    s.type(mock([bash("sleep 6"), {"text": "bitti"}]))
+    phase(s, "working")
+    count = len(s.api_requests())
+    s.type("/clear")
+    s.chat("m1", "SAY evet sil")
+    s.until(lambda: not s.log("session")[-1]["in"]["online"], 20, "the goodbye")
+    s.pump(4)
+    new = [r for r in s.api_requests()[count:] if "sleep 6" not in json.dumps(r["messages"])]
+    assert "evet sil" not in json.dumps(new, ensure_ascii=False), "it entered another conversation"
+
+
+def off_after_a_stop(s):
+    """Calls are off: what the phone calls failed must not be read any more."""
+    stopped_with(s, "SAY evet sil")
+    count = len(s.api_requests())
+    s.type("/callme off")
+    s.until(lambda: not s.log("session")[-1]["in"]["enabled"], 10, "off")
+    # The service takes it out of the inbox when it hears of that.
+    os.remove(s.era + "/inbox/m1.json")
+    s.pump(4)
+    s.type("SAY buradayım")
+    reached(s, "SAY buradayım", 15)
+    s.pump(2)
+    s.type("/callme on")
+    s.pump(4)
+    assert "evet sil" not in json.dumps([r["messages"] for r in s.api_requests()[count:]], ensure_ascii=False), "read although it had failed"
+    assert not acks(s), acks(s)
+
+
+def case_off_after_a_stop(s, args=BYPASS):
+    off_after_a_stop(s)
+
+
+def case_desktop_off_after_a_stop(s, args=BYPASS, desktop=True):
+    off_after_a_stop(s)
+
+
 def case_desktop_a_command_lifts_a_stop(s, args=BYPASS, desktop=True):
     """Nothing tells of it, so the plugin tries once a minute."""
     on(s)
@@ -2012,6 +2269,26 @@ def case_messages_wait_for_the_end_of_a_limit(s, args=BYPASS, env=ONCE, copy=Tru
     assert "sınırdan sonra" not in dumped(s)
     s.until(lambda: ("m2", True) in acks(s), 90, "read after the limit")
     assert dumped(s).count("SAY sınırdan sonra") == 1
+
+
+def case_off_during_a_limit(s, args=BYPASS, env=ONCE):
+    on(s)
+    s.chat("m1", mock([{"fail": "Claude AI usage limit reached|" + str(int(time.time()) + 3600), "status": 429, "type": "rate_limit_error"}, {"text": "Geldim."}]))
+    phase(s, "limited")
+    s.chat("m2", "SAY evet sil")
+    s.pump(3)
+    s.type("/callme off")
+    s.until(lambda: not s.log("session")[-1]["in"]["enabled"], 10, "off")
+    os.remove(s.era + "/inbox/m2.json")
+    s.pump(1)
+    s.type("/callme on")
+    s.until(lambda: s.log("session")[-1]["in"]["enabled"], 10, "on again")
+    s.pump(4)
+    s.type("SAY buradayım")
+    reached(s, "SAY buradayım", 15)
+    s.pump(2)
+    assert "evet sil" not in dumped(s), "read although it had failed"
+    assert acks(s) == [("m1", True)], acks(s)
 
 
 def run(root, name):

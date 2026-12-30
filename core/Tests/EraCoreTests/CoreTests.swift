@@ -213,6 +213,23 @@ import Testing
         await #expect(throws: RelayError.http(413)) { try await c.send(message(not)) }
     }
 
+    @Test func whatIsWithdrawnIsGoneAndTheRestWaits() async throws {
+        let f = newFile()
+        defer { try? FileManager.default.removeItem(at: f) }
+        let c = try client(f), m = Message.callAnswer(CallRef(callId: "c"))
+        for _ in 0..<3 { try await c.send(m, group: "a") }
+        await c.withdraw("b")
+        #expect(await !c.waitUntilSent(timeoutSeconds: 0))
+        await c.withdraw("a")
+        #expect(await c.waitUntilSent(timeoutSeconds: 0))
+        // Not even after a restart.
+        #expect(try await client(f).waitUntilSent(timeoutSeconds: 0))
+        try await c.send(m)
+        try await c.send(m, group: "a")
+        await c.withdraw("a")
+        #expect(await !c.waitUntilSent(timeoutSeconds: 0))
+    }
+
     @Test func tooLargeMessagesAreRefusedAndTheRestWaits() async throws {
         let f = newFile()
         defer { try? FileManager.default.removeItem(at: f) }

@@ -19,7 +19,7 @@ struct CallsView: View {
                 if let info, exists(info) {
                     ChatInfoView(session: info, showsMessage: true).id(info)
                 } else {
-                    Color(.systemGroupedBackground).ignoresSafeArea()
+                    Color.canvas.ignoresSafeArea()
                 }
             }
         }
@@ -92,7 +92,7 @@ private struct CallListRow: View {
             .listRowBackground(isInfoOpen ? Color(.tertiarySystemFill) : nil)
             .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
             .alignmentGuide(.listRowSeparatorLeading) { _ in AvatarSize.call + Space.l }
-            .swipeActions { Button("Sil", systemImage: "trash.fill", role: .destructive, action: remove) }
+            .swipeActions { Button("Sil", systemImage: "trash", role: .destructive, action: remove) }
             .contextMenu {
                 if row.canCall { Button("Ara", systemImage: "phone", action: call) }
                 Button("Mesaj", systemImage: "message") { model.open(session: row.call.sessionId) }
@@ -133,7 +133,7 @@ private struct CallRowView: View {
                         .font(.rowTitle).lineLimit(isLarge ? 3 : 1)
                         .foregroundStyle(row.call.isMissed ? Color.danger : Color(.label))
                     HStack(spacing: 5) {
-                        Image(systemName: row.call.isOutgoing ? "phone.arrow.up.right.fill" : "phone.arrow.down.left.fill").imageScale(.small).accessibilityHidden(true)
+                        Image(systemName: row.call.isOutgoing ? "phone.arrow.up.right" : "phone.arrow.down.left").imageScale(.small).accessibilityHidden(true)
                         Text(verbatim: row.call.detail)
                     }
                     .font(.rowText).foregroundStyle(color)

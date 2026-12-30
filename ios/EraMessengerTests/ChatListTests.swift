@@ -29,9 +29,9 @@ private extension Date { var millis: Millis { Millis(timeIntervalSince1970 * 100
         say("1", .agent, "**Bitti**,\nbakar mısın?", 1)
         #expect(row?.preview == ChatPreview(kind: .message, text: "Bitti, bakar mısın?"))
         say("2", .user, "Tamam", 2, delivery: .queued)
-        #expect(row?.preview == ChatPreview(kind: .own(.queued), text: "Tamam"))
+        #expect(row?.preview == ChatPreview(kind: .own(.onMac), text: "Tamam"))
         say("3", .agent, "", 3, pictures: 3)
-        #expect(row?.preview == ChatPreview(kind: .files(word: "fotoğraf"), text: "3 fotoğraf", symbol: "camera.fill"))
+        #expect(row?.preview == ChatPreview(kind: .files(word: "fotoğraf"), text: "3 fotoğraf", symbol: "camera"))
         store.update { $0.add(record("c", at: start + 4)) }
         #expect(row?.preview == ChatPreview(kind: .missedCall, text: "Cevapsız arama") && row?.at == start + 4)
         store.update { $0.apply(.request(request(kind: .call, created: start, prompt: "**Göndereyim mi?**"))) }
@@ -64,7 +64,7 @@ private extension Date { var millis: Millis { Millis(timeIntervalSince1970 * 100
     @Test func aTapIsPreviewedAsTheUsersOwnMessage() {
         let r = request(choices: [Choice(id: "1", label: "Mavi")], created: start)
         store.update { $0.apply(.request(r)); $0.decided(r.decision(.choice(r.choices[0]), now: start + 5)) }
-        #expect(row?.preview == ChatPreview(kind: .own(.sending), text: "Mavi") && row?.canCall == false)
+        #expect(row?.preview == ChatPreview(kind: .own(.onPhone), text: "Mavi") && row?.canCall == false)
     }
 
     @Test func theBadgeCountsChatsWithSomethingNew() {
@@ -80,20 +80,21 @@ private extension Date { var millis: Millis { Millis(timeIntervalSince1970 * 100
     }
 
     @Test func thePreviewTellsWhatWentWrongOrIsGoingOn() {
-        func session(working: Bool) { store.update { $0.apply(.session(SessionInfo(id: "s", name: "Kargo", project: "kargo-bot", isEnabled: true, isOnline: true, isWorking: working))) } }
-        session(working: false)
+        func write(_ rev: Int64) { store.receive(.activity(SessionActivity(sessionId: "s", phase: .writing, since: .now, rev: rev))) }
+        store.receive(.session(SessionInfo(id: "s", name: "Kargo", project: "kargo-bot", isEnabled: true, isOnline: true)))
         say("1", .user, "Dur", 1, delivery: .failed)
-        #expect(row?.preview == ChatPreview(kind: .failed, text: "Dur") && row?.canCall == true && row?.isTyping == false)
-        session(working: true)
-        #expect(row?.preview.kind == .typing && row?.isTyping == true)
+        #expect(row?.preview == ChatPreview(kind: .failed, text: "Dur") && row?.canCall == true && row?.word == nil)
+        say("2", .agent, "Tamam", 2)
+        write(1)
+        #expect(row?.preview.kind == .typing)
         store.setDraft("yarım", in: "s")
-        session(working: true)
+        write(2)
         store.update { $0.markUnread("s") }
         #expect(row?.preview.kind == .draft)
         func voice(_ text: String, unclear: Bool? = nil) -> ChatPreview {
             ChatPreview(ChatMessage(sessionId: "s", author: .user, text: text, voice: VoiceNote(durationMs: 12_400, levels: [], isUnclear: unclear)))
         }
-        #expect(voice("").text == "0:12" && voice("").symbol == "mic.fill" && voice("Tamam").text == "Tamam" && voice("", unclear: true).kind == .failed)
+        #expect(voice("").text == "0:12" && voice("").symbol == "mic" && voice("Tamam").text == "Tamam" && voice("", unclear: true).kind == .failed)
     }
 
     @Test func aQuoteIsPartOfTheDraft() {
@@ -169,20 +170,6 @@ private extension Date { var millis: Millis { Millis(timeIntervalSince1970 * 100
         #expect(ChatStore(url: url).draft("s") == "yarım kal")
         store.setDraft("  ", in: "s")
         #expect(store.draft("s").isEmpty)
-    }
-
-    @Test func typingShowsWhileClaudeWorksAndNothingIsAsked() {
-        func session(online: Bool = true, working: Bool?) { store.update { $0.apply(.session(SessionInfo(id: "s", name: "Kargo", project: "", isEnabled: true, isOnline: online, isWorking: working))) } }
-        let thread = store.thread("s")
-        session(working: nil)
-        #expect(!thread.isTyping)
-        session(working: true)
-        #expect(thread.isTyping)
-        store.update { $0.apply(.request(request(created: .now))) }
-        #expect(!thread.isTyping, "the user is asked")
-        store.update { $0.apply(.request(request(status: .resolvedLocally, created: .now))) }
-        session(online: false, working: true)
-        #expect(!thread.isTyping)
     }
 
     @Test func searchFindsChatsAndEveryMessage() async {

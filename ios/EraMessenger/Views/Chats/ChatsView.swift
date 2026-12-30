@@ -10,6 +10,7 @@ struct ChatsView: View {
     @State private var problem: ConnectionProblem?
     /// Here and not in the row: with the keyboard open the row may be gone.
     @State private var renaming: ChatRow?
+    @State private var chosen = ChatFilter.all
 
     private struct Found { var query: String, chats: Set<String>, messages: [SearchHit] }
     private struct Query: Equatable { var text: String, chats: Int }
@@ -20,8 +21,12 @@ struct ChatsView: View {
         List(selection: $model.chat) {
             if query.isEmpty {
                 if model.link.problem == .refused { RefusedRow() }
-                if let line { ConnectionLine(isConnecting: line == .connecting).listRowSeparator(.hidden) }
-                chats(model.store.rows)
+                if let line { ConnectionLine(problem: line).listRowSeparator(.hidden) }
+                if hasChips {
+                    FilterChips(filter: $chosen, unread: model.store.unreadChats.count)
+                        .rowInsets(vertical: Space.s).listRowSeparator(.hidden).selectionDisabled()
+                }
+                chats(filter.rows(model.store.rows, open: model.chat))
             } else if let found {
                 // The rows themselves are today's: a chat that was read meanwhile has no number any more.
                 let rows = model.store.rows.filter { found.chats.contains($0.id) }
@@ -40,6 +45,7 @@ struct ChatsView: View {
         }
         // A chat with a new message moves up, a pinned one to the top.
         .animation(reduceMotion ? nil : .default, value: model.store.rows.map(\.id))
+        .animation(reduceMotion ? nil : .default, value: filter)
         .listStyle(.plain)
         // Beside a chat the list is transparent, and in the dark that is a murky grey.
         .background { Color(.systemBackground).ignoresSafeArea() }
@@ -70,6 +76,10 @@ struct ChatsView: View {
         ForEach(rows) { ChatListRow(row: $0, isFirst: $0.id == rows.first?.id, renaming: $renaming) }
     }
 
+    private var hasChips: Bool { model.store.rows.count >= ChatFilter.fewest }
+    /// Without its chips nobody could leave a filter.
+    private var filter: ChatFilter { hasChips ? chosen : .all }
+
     /// The Mac has not told yet which chats there are.
     private var isLoading: Bool { model.store.rows.isEmpty && model.store.macName.isEmpty }
 
@@ -86,6 +96,8 @@ struct ChatsView: View {
             if model.link.problem == nil || model.link.problem == .connecting { ProgressView() }
         } else if model.store.rows.isEmpty, model.link.problem != .refused {
             EmptyChats()
+        } else if filter.rows(model.store.rows, open: model.chat).isEmpty {
+            Text(filter.nothing).font(.rowText).foregroundStyle(Color.meta)
         }
     }
 }
@@ -102,7 +114,7 @@ private struct ChatListRow: View {
     var body: some View {
         let textStart = (typeSize.isAccessibilitySize ? AvatarSize.call : AvatarSize.row) + Space.l
         ChatRowView(row: row)
-            .rowInsets(vertical: Space.l)
+            .rowInsets(vertical: 10)
             .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
             .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
             // On an iPhone Duo it would go on to the bar at the side.

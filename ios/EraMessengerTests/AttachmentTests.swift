@@ -40,11 +40,11 @@ private func file(_ name: String, _ mime: String, id: String = UUID().uuidString
 
     @Test func everyKindHasItsWordAndItsSign() {
         #expect([photo, video, sound, paper].map(\.word) == ["Fotoğraf", "Video", "Ses kaydı", "Dosya"])
-        #expect([photo, video, sound].map(\.symbol) == ["camera.fill", "video.fill", "music.note"])
-        #expect(file("a.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").symbol == "tablecells.fill")
-        #expect(file("a.zip", "application/zip").symbol == "archivebox.fill")
-        #expect(file("a.bilinmez", "application/octet-stream").symbol == "doc.fill")
-        #expect([photo].symbol == "camera.fill" && [photo, video].symbol == "paperclip" && [paper].symbol == "doc.fill" && [paper, paper].symbol == "doc.on.doc.fill" && [EraCore.Attachment]().symbol == nil)
+        #expect([photo, video, sound].map(\.symbol) == ["camera", "video", "music.note"])
+        #expect(file("a.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").symbol == "tablecells")
+        #expect(file("a.zip", "application/zip").symbol == "archivebox")
+        #expect(file("a.bilinmez", "application/octet-stream").symbol == "doc")
+        #expect([photo].symbol == "camera" && [photo, video].symbol == "paperclip" && [paper].symbol == "doc" && [paper, paper].symbol == "doc.on.doc" && [EraCore.Attachment]().symbol == nil)
         #expect([video, video].word == "video" && [video, paper].word == "dosya")
         #expect([photo, video, sound, paper].map(\.picture) == [photo.id, "p", nil, nil])
         #expect(video.text(for: .gone) == "Videonun süresi dolmuş" && sound.text(for: .offline) == "Ses kaydı indirilemedi")
@@ -61,15 +61,15 @@ private func file(_ name: String, _ mime: String, id: String = UUID().uuidString
         func message(_ text: String, _ files: [EraCore.Attachment], by author: ChatMessage.Author = .agent) -> ChatMessage {
             ChatMessage(id: "1", sessionId: "s", author: author, text: text, attachments: files, createdAt: 1)
         }
-        for (files, text, symbol) in [([video], "Video", "video.fill"), ([video, video], "2 video", "video.fill"), ([sound], "Ses kaydı", "music.note"),
-                                      ([paper], "rapor.pdf", "doc.fill"), ([paper, paper], "2 dosya", "doc.on.doc.fill"), ([photo, video, paper], "3 dosya", "paperclip")] {
+        for (files, text, symbol) in [([video], "Video", "video"), ([video, video], "2 video", "video"), ([sound], "Ses kaydı", "music.note"),
+                                      ([paper], "rapor.pdf", "doc"), ([paper, paper], "2 dosya", "doc.on.doc"), ([photo, video, paper], "3 dosya", "paperclip")] {
             #expect(message("", files).summary == text)
             let preview = ChatPreview(message("", files))
             #expect(preview.text == text && preview.symbol == symbol && preview.kind == .files(word: files.word))
         }
         #expect(message("", [file("../x/plan.pdf", "application/pdf")]).summary == "plan.pdf")
         #expect(message("**Bitti**", [video]).summary == "Bitti")
-        #expect(ChatPreview(message("Bak", [photo], by: .user)).symbol == "camera.fill")
+        #expect(ChatPreview(message("Bak", [photo], by: .user)).symbol == "camera")
     }
 }
 
@@ -84,7 +84,7 @@ private func file(_ name: String, _ mime: String, id: String = UUID().uuidString
         store.update { [state] in $0 = state }
         let hits = await store.search("senaryosu").messages
         #expect(hits.map(\.id) == ["2", "1"], "the names of pictures are nowhere on the screen")
-        #expect(hits.last?.symbol == "doc.richtext.fill" && hits.last?.text.contains("senaryosu.pdf") == true)
+        #expect(hits.last?.symbol == "doc.richtext" && hits.last?.text.contains("senaryosu.pdf") == true)
         #expect(hits.first?.symbol == nil)
     }
 }

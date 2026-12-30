@@ -2,6 +2,7 @@ import type { EngineInterface, PluginState, Register, SessionState, TurnComplete
 
 import type { Activity } from './activity'
 import { Bubbles, StepText } from './bubbles'
+import { CARD_TOOLS, cardNote, deviceId, offersToKeep, type Card } from './cards'
 import { failedNote, FINISHED, limitEnd, NOT_TAKEN, REFUSED, STOPPED_ON_MAC } from './endings'
 import { cancelRequest, era, isOpen, newId, rest, runLong, sendFiles, sendMessage, service, waitUntilClosed, WAIT_MS, type Closed, type Commands, type Draft, type Failure, type InboxMessage, type Reply } from './era'
 import { Live } from './live'
@@ -14,12 +15,14 @@ import {
   CALL_USER,
   callResult,
   FILES_INTERRUPTED,
+  FILES_UNKNOWN,
   filesResult,
   fromPhone,
   isSaidInCall,
   LIMIT_IS_OVER,
   missingImages,
   noFilesSent,
+  NOT_HERE,
   NOW_ON_PHONE,
   refusedByService,
   RULE,
@@ -58,13 +61,22 @@ type Dialog = {
 }
 const openDialogs = new Set<Dialog>()
 
-/** `isClear`: no dialog was open beside it for a whole grace period. */
-type OpenWindow = { requestId?: string; isClear: boolean }
-/** A window here that only the Mac can answer. It is put on the phone once it has been open for a while. */
+/** `isTold`: the phone knows about it. */
+type OpenWindow = { requestId?: string; isTold?: true }
+/** A window here that only the Mac can answer. It is put on the phone once it has been open for a moment. */
 let openWindow: OpenWindow | undefined
+/** Allowed on the phone at `at`, and not started since. After a moment that means: Claude Code or the app wants the answer here all the same. `isTold`: the phone knows. */
+let answered: (Card & { agentId?: string; at: number; isTold?: true })[] = []
+let dialogsEndedAt = 0
+/** Calls whose yes from the phone had no effect. Asking for it again would be a promise that cannot be kept. */
+const onlyHere = new Set<string>()
+/** Cards of running tools that the phone has been told about. */
+const openCards = new Set<{ isMain: boolean }>()
 /** The form or sign-in of an MCP server that is open now. */
 let openForm: { server: string; message: string } | undefined
-const WINDOW_GRACE_MS = 10_000
+const WINDOW_GRACE_MS = 2_000
+/** A command that ends the conversation or the calls lifts a stop too, and has to come before what the stop held back. */
+const COMMAND_MS = 400
 
 let isBound = false
 /** A person sits at a terminal; false in the desktop app. */
@@ -97,7 +109,7 @@ let isLeaving = false
 let isToldAboutPhone = false
 /** Messages leave one after the other, in the order they were written. */
 let outbox: Promise<void> = Promise.resolve()
-type Message = Pick<Commands['message'][0], 'text' | 'isLast' | 'isNote' | 'messageId'>
+type Message = Pick<Commands['message'][0], 'text' | 'isLast' | 'isNote' | 'isUrgent' | 'messageId'>
 
 /** What this plugin does beside the hooks. `messages` are texts for the phone, `isNote` one about the session. */
 let session: (Session & {
@@ -105,6 +117,7 @@ let session: (Session & {
   send: (messages: Message[]) => void
   takeBack: (requestId: string) => void
   listen: () => void
+  lookAtWindow: () => void
   lookAtBackground: () => void
   takeUpTurn: () => void
 }) | undefined
@@ -258,6 +271,7 @@ async function start($: EngineInterface) {
   if (isNew && session) {
     await restoreLimit()
     await prompts.restore(session)
+    lookForOrphans()
     live.reporter.start(session.after)
   }
   session?.listen()
@@ -276,6 +290,7 @@ async function stop($: EngineInterface) {
   inBackground = []
   live.doing.end('limited', 'stopped', 'background')
   openWindow = undefined
+  answered = []
   unanswered = undefined
   held = ''
   // Nothing that is still being found out about the old conversation may reach the new one.
@@ -297,6 +312,9 @@ async function turnOn($: EngineInterface) {
 }
 
 async function turnOff($: EngineInterface) {
+  // Before the service hears of it: that moment it tells the phone that the waiting messages have failed.
+  stopListening()
+  await prompts.giveUp()
   await $.state.set(IS_ON, false, { lasts: 'transcript' })
   await $.state.set(STOPPED, null)
   await $.state.set(ENDED, null)
@@ -330,7 +348,8 @@ async function bringFiles($: EngineInterface, handed: HandedOver) {
   if (tools === undefined || (await hasNoPhone($))) return
   const { value, failure, reason } = await sendFiles($, { ...handed, isHere: isPhoneHere })
   if (failure && !reason) return $.ui.log(`Dosya telefonuna gönderilemedi. ${SETUP[failure]}`)
-  const note = value ? refusedNote(value.refused) : `Dosya gönderilemedi. ${sentence(reason ?? '')}`
+  const why = isUnknownCommand(reason) ? 'Mac\'teki Messengera servisi eski, önce güncellenmesi gerekiyor.' : sentence(reason ?? '')
+  const note = value ? refusedNote(value.refused) : `Dosya gönderilemedi. ${why}`
   if (!note) return
   if (!isPhoneHere) return $.ui.log(note)
   const { sessionId, cwd } = handed
@@ -377,7 +396,7 @@ async function listen($: EngineInterface) {
       }
       try {
         let isNew = false
-        for (const message of value.messages) isNew = (await receive($, message)) || isNew
+        for (const message of value.messages) isNew = (await receive($, message, signal)) || isNew
         readNow(value.urgent)
         pause = 2_000
         // Messages stay in the inbox until they are read: do not spin on them.
@@ -393,7 +412,7 @@ async function listen($: EngineInterface) {
 }
 
 /** Tells whether there was anything new to do. */
-async function receive($: EngineInterface, message: InboxMessage) {
+async function receive($: EngineInterface, message: InboxMessage, signal: AbortSignal) {
   const known = await prompts.known(message.id)
   if (known.isOnItsWay) return false
   if (known.delivered !== undefined) {
@@ -418,6 +437,8 @@ async function receive($: EngineInterface, message: InboxMessage) {
     at: message.at ?? known.at ?? Date.now(),
   }
 
+  // Switched off or in another conversation by now: it was not meant for that one.
+  if (signal.aborted) return false
   await nowOnPhone($)
   // The last copy of an older question may still be open while Claude works.
   const isStoppedOpen = Boolean(open)
@@ -443,6 +464,7 @@ async function receive($: EngineInterface, message: InboxMessage) {
     unanswered = undefined
     await dropStopped($, 'resolvedLocally', 'chat')
   }
+  if (signal.aborted) return false
   await prompts.add({ ...prompt, ...(isSaid && { isAlone: true as const }) })
   return true
 }
@@ -504,7 +526,11 @@ function showWaiting() {
   const isAsking = [...openCalls.values()].some(call => !call.isPreparing && isBlocking(call.isMain)) || [...openDialogs].some(dialog => isBlocking(dialog.agentId === undefined))
   if (isAsking) live.doing.begin('waitingForYou')
   else live.doing.end('waitingForYou')
-  if (macWaits && openDialogs.size === 0) live.doing.begin('waitingAtMac', { cause: macWaits })
+  // Right after an answer from the phone the session still says that it waits, until the call has begun.
+  const left = macWaits && !openWindow?.isTold ? dialogsEndedAt + WINDOW_GRACE_MS - Date.now() : 0
+  if (left > 0) session?.after(left, showWaiting)
+  const cause = [...openCards].some(card => isBlocking(card.isMain)) ? 'permission' : left > 0 ? undefined : macWaits
+  if (cause && openDialogs.size === 0) live.doing.begin('waitingAtMac', { cause })
   else live.doing.end('waitingAtMac')
 }
 
@@ -541,6 +567,11 @@ function settleIdle() {
     if (inBackground.length > 0 && inBackground.every(isAgent)) session?.lookAtBackground()
     if (live.doing.has('working')) void live.turnEnded(held !== '', () => !isTurnRunning)
   })
+  lookForOrphans()
+}
+
+/** By then a session that works has said so, also after a reload. */
+function lookForOrphans() {
   session?.after(5_000, () => {
     if (sessionState === 'idle' && !isTurnRunning) void prompts.findOrphans().catch(() => undefined)
   })
@@ -731,24 +762,30 @@ function openAgentDialogsHere() {
 
 // ---- Windows that only the Mac can answer
 
-function watchWindow($: EngineInterface) {
+function watchWindow() {
   if (openWindow) return
-  const watched: OpenWindow = { isClear: true }
-  openWindow = watched
-  lookAgain($, watched)
+  openWindow = {}
+  lookAtWindow(WINDOW_GRACE_MS)
 }
 
-const lookAgain = ($: EngineInterface, watched: OpenWindow) =>
-  $.clock.after(WINDOW_GRACE_MS, () => void tellAboutWindow($, watched))
+const lookAtWindow = (ms: number) => void session?.after(ms, () => session?.lookAtWindow())
 
-async function tellAboutWindow($: EngineInterface, watched: OpenWindow) {
-  if (openWindow !== watched || !(await isOn($))) return
-  // A dialog that is on the phone has a request of its own. Another window may be open beside it, or come right after it.
-  const isClear = openDialogs.size === 0
-  if (!isClear || !watched.isClear) {
-    watched.isClear = isClear
-    return void lookAgain($, watched)
+async function tellAboutWindow($: EngineInterface) {
+  const watched = openWindow
+  if (!watched || !(await isOn($)) || openWindow !== watched) return
+  // Whatever else is open: each call that was allowed and has not begun has a card here. Several can wait side by side.
+  for (const card of answered) {
+    if (card.isTold || Date.now() < card.at + WINDOW_GRACE_MS) continue
+    card.isTold = watched.isTold = true
+    if (isOfServer(card.tool)) onlyHere.add(callKey(card))
+    void tellAboutCard($, card, 'allowed').catch(() => undefined)
   }
+  const left = dialogsEndedAt + WINDOW_GRACE_MS - Date.now()
+  if (left > 0) return lookAtWindow(left)
+  // A dialog that is on the phone has a request of its own. When the last one ends, this is called again:
+  // another window may have been open beside it, or come right after it.
+  if (watched.isTold || openDialogs.size > 0) return
+  watched.isTold = true
   const draft = windowDraft(openForm)
   const requestId = (await createRequest($, draft, () => openWindow !== watched)).value?.requestId
   if (requestId === undefined) return
@@ -764,9 +801,26 @@ async function tellAboutWindow($: EngineInterface, watched: OpenWindow) {
   await prompts.add({ id: `window:${requestId}`, now: words, later: words, at: Date.now(), isOwn: true })
 }
 
+const isOfServer = (tool: string) => tool.startsWith('mcp__')
+/** `tool.run` has these beside the arguments of the tool. */
+const ENVELOPE = ['tool', 'tool_use_id', 'agentId', 'requestMeta']
+/** The same for a call when it asks and when it begins. */
+const callKey = ({ tool, input }: Card) =>
+  JSON.stringify([tool, tool === 'Bash' ? input.command : Object.entries(input).filter(([key]) => !ENVELOPE.includes(key)).sort(([a], [b]) => (a < b ? -1 : 1))])
+
+/** One line in the chat, with a sound. It does not ring: there is nothing to answer on the phone. What waits, the phone shows until it is over. */
+async function tellAboutCard($: EngineInterface, card: Card, how: Parameters<typeof cardNote>[1]) {
+  const id = deviceId(card.input)
+  const plist = id && `${await $.env.get('HOME')}/Library/Developer/CoreSimulator/Devices/${id.toUpperCase()}/device.plist`
+  const found = plist ? await $.process.run(['/usr/bin/plutil', '-extract', 'name', 'raw', plist], { timeoutMs: 1_000 }).catch(() => undefined) : undefined
+  const device = found?.exitCode === 0 ? found.stdout.trim() : undefined
+  session?.send([{ text: cardNote(device ? { ...card, input: { ...card.input, device } } : card, how, isTerminal), isNote: true, isUrgent: true }])
+}
+
 function closeWindow($: EngineInterface) {
   const requestId = openWindow?.requestId
   openWindow = undefined
+  answered = []
   if (requestId !== undefined) void cancelRequest($, requestId, 'resolvedLocally')
 }
 
@@ -782,6 +836,7 @@ export const register: Register = on => {
       send: messages => send($, messages),
       takeBack: requestId => void cancelRequest($, requestId, 'cancelled'),
       listen: () => void listen($).catch(() => undefined),
+      lookAtWindow: () => void tellAboutWindow($).catch(() => undefined),
       lookAtBackground: () => void lookAtBackground($),
       takeUpTurn: () => void takeUpTurn($).catch(() => undefined),
     }
@@ -804,7 +859,7 @@ export const register: Register = on => {
         const again = { ...ended, turn: turnCount }
         await $.state.set(ENDED, again)
         held = ended.held ?? ''
-        if (ended.last && isPhoneHere) session.send([{ ...ended.last, isLast: true }])
+        if (ended.last && isPhoneHere) session.send([{ ...(typeof ended.last === 'string' ? { text: ended.last } : ended.last), isLast: true }])
         void afterTurn($, again)
       }
     }
@@ -970,7 +1025,7 @@ export const register: Register = on => {
     }
     const sent = await Promise.race([send(), whenAborted(next.signal)])
     if (sent === 'aborted') return { result: FILES_INTERRUPTED }
-    return sent?.value ? { result: filesResult(files, sent.value.refused) } : { deny: noFilesSent(sent?.reason) }
+    return sent?.value ? { result: filesResult(files, sent.value.refused) } : { deny: isUnknownCommand(sent?.reason) ? FILES_UNKNOWN : noFilesSent(sent?.reason) }
   }).catch(() => ({ deny: noFilesSent() }))
 
   on('classic.PermissionRequest', async ($, e, next) => {
@@ -978,6 +1033,13 @@ export const register: Register = on => {
     if (beneath.decision !== undefined || !(await isOn($))) return beneath
     const input = (e.tool_input ?? {}) as Record<string, unknown>
     if (isPhonePicture(e.tool_name, input, await $.env.get('HOME'))) return { ...beneath, decision: { behavior: 'allow' } }
+    const card: Card = { tool: e.tool_name, input, isKept: offersToKeep(e.tool_name, e.permission_suggestions) }
+    if (onlyHere.has(callKey(card))) {
+      openWindow ??= {}
+      openWindow.isTold = true
+      void tellAboutCard($, card, 'known').catch(() => undefined)
+      return beneath
+    }
     // An answer in the dialog does not abort this hook: the hooks below tell of it, maybe before the request exists.
     let isEndedHere = false
     let endedBy: 'chat' | undefined
@@ -1008,9 +1070,14 @@ export const register: Register = on => {
       if (closed === 'aborted' || closed.status !== 'decided') return beneath
       await nowOnPhone($)
       const decision = permissionDecision(e.tool_name, input, closed.outcome)
-      return decision ? { ...beneath, decision } : beneath
+      if (!decision) return beneath
+      // A no always counts.
+      if (decision.behavior === 'allow' && (card.tool === 'Bash' || isOfServer(card.tool))) answered.push({ ...card, agentId: e.agent_id, at: Date.now() })
+      return { ...beneath, decision }
     } finally {
       openDialogs.delete(dialog)
+      dialogsEndedAt = Date.now()
+      lookAtWindow(WINDOW_GRACE_MS)
       showWaiting()
     }
   })
@@ -1032,14 +1099,14 @@ export const register: Register = on => {
         })
       }
       // Whatever a stop held back may enter now.
-      prompts.flush()
+      prompts.flush(COMMAND_MS)
     }
     if (e.status !== 'waiting') {
       endDialogs(undefined)
       closeWindow($)
     } else if (e.waitingFor !== 'dialog open' && (await isOn($))) {
       // `dialog open` is a menu the user opened, so they are here.
-      watchWindow($)
+      watchWindow()
     }
     return next(e)
   })
@@ -1048,7 +1115,7 @@ export const register: Register = on => {
     const beneath = await next(e)
     if (await isOn($)) {
       openForm = { server: e.mcp_server_name, message: e.message }
-      watchWindow($)
+      watchWindow()
     }
     return beneath
   })
@@ -1060,9 +1127,31 @@ export const register: Register = on => {
   })
 
   // While one dialog stays open, session.state does not tell that another one was answered.
-  on('tool.run', { tool: 'Bash' }, async ($, e, next) => {
-    endDialogs(e.agentId, dialog => dialog.tool === 'Bash' && dialog.input.command === e.command)
+  on('tool.run', { tool: /^(Bash|mcp__.+)$/ }, async ($, e, next) => {
+    const key = callKey({ tool: e.tool, input: e as unknown as Card['input'] })
+    const begun = answered.find(a => a.agentId === e.agentId && callKey(a) === key)
+    if (begun) answered = answered.filter(a => a !== begun)
+    else endDialogs(e.agentId, dialog => callKey(dialog) === key)
     return next(e)
+  })
+
+  // These ask with a card of their own while they run, and the session only looks busy.
+  on('tool.run', { tool: CARD_TOOLS }, async ($, e, next) => {
+    if (tools === undefined) return next(e)
+    const card = { isMain: e.agentId === undefined }
+    const timer = session?.after(WINDOW_GRACE_MS, () => {
+      if (tools === undefined) return
+      openCards.add(card)
+      void tellAboutCard($, { tool: e.tool, input: e as unknown as Record<string, unknown> }, 'running').catch(() => undefined)
+      showWaiting()
+    })
+    try {
+      return await next(e)
+    } finally {
+      timer?.cancel()
+      openCards.delete(card)
+      showWaiting()
+    }
   })
 
   on('classic.PostToolUse', async ($, e, next) => {
@@ -1110,11 +1199,13 @@ export const register: Register = on => {
 
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const prompt = prompts.find(e.prompt)
+    // Taken back while Claude Code held it: it belongs to the conversation before this one, or calls were switched off since.
+    if (!prompt && prompts.isStray(e.prompt)) return { block: NOT_HERE, suppressOriginalPrompt: true }
     const beneath = await next(e)
     if (!prompt || beneath.block !== undefined) return beneath
     prompts.enter(prompt)
     wasStopped = false
-    if (prompt.isFromPlugin) return beneath
+    if (prompt.isFromPlugin || tools === undefined) return beneath
     isUnanswered = true
     await nowOnPhone($)
     isToldAboutPhone = true

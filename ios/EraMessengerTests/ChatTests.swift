@@ -69,7 +69,7 @@ private func request(_ id: String = "r", session: String = "s", name: String = "
                 $0.decided(r.decision(.allow))
             }
             #expect(store.thread("s").items.map(\.id).suffix(2) == [hasMessage ? "q" : "request-r", "answer-r"])
-            #expect(store.rows.first?.preview.kind == .own(.sending))
+            #expect(store.rows.first?.preview.kind == .own(.onPhone))
         }
     }
 

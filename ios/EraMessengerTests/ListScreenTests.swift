@@ -51,6 +51,31 @@ private extension UIView {
         #expect(m.tab == .calls && m.tabTaps == 1)
     }
 
+    @Test func theFiltersShowWhatChatsAre() {
+        func row(_ id: String, unread: Int = 0, marked: Bool = false, online: Bool = false) -> ChatRow {
+            ChatRow(id: id, name: id, preview: ChatPreview(kind: .message, text: ""), at: 0, unread: unread, isMarkedUnread: marked, isOnline: online, status: "", canCall: true, project: "")
+        }
+        let rows = [row("a", unread: 2), row("b", online: true), row("c", marked: true), row("d")]
+        #expect(ChatFilter.all.rows(rows, open: nil) == rows)
+        #expect(ChatFilter.unread.rows(rows, open: nil).map(\.id) == ["a", "c"] && ChatFilter.online.rows(rows, open: nil).map(\.id) == ["b"])
+        // Beside its chat a row does not vanish by being read.
+        #expect(ChatFilter.unread.rows(rows, open: "d").map(\.id) == ["a", "c", "d"])
+    }
+
+    @Test func aSearchInOneChatFindsOnlyItsMessagesAndSaysWhoWroteThem() async {
+        let store = ChatStore(url: nil)
+        store.update { $0.apply(.session(SessionInfo(id: "a", name: "Kargo", project: "", isEnabled: true, isOnline: true))) }
+        say(store, "a", "Rapor hazır", 1)
+        say(store, "b", "Rapor bitti", 2)
+        store.update { $0.add(ChatMessage(id: "own", sessionId: "a", author: .user, text: "Raporu yolla", createdAt: 3)) }
+        let hits = await store.search("rapor", in: "a")
+        #expect(hits.map(\.name) == ["Sen", "Kargo"] && hits.allSatisfy { $0.chat == "a" })
+        let none = await store.search(" ", in: "a"), other = await store.search("rapor", in: "yok")
+        #expect(none.isEmpty && other.isEmpty)
+        // Over all chats the name of the chat stays.
+        #expect(await store.search("yolla").messages.first?.name == "Kargo")
+    }
+
     @Test func searchIgnoresCaseAndAccents() async {
         let store = ChatStore(url: nil)
         say(store, "a", "Rapor hazır, kasım verisinde üç gün eksik", 1)
@@ -72,6 +97,7 @@ private extension UIView {
     @Test func onlyARefusedPhoneIsAskedToPairAgain() {
         #expect(ConnectionProblem(status: .connected, isMacOnline: true) == nil)
         #expect(ConnectionProblem(status: .connected, isMacOnline: false) == .macOffline)
+        #expect(ConnectionProblem(status: .connected, isMacOnline: true, isUpToDate: false) == .connecting)
         #expect(ConnectionProblem(status: .offline, isMacOnline: false) == .connecting)
         #expect(ConnectionProblem(status: .refused, isMacOnline: false) == .refused)
     }

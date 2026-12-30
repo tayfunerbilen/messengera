@@ -3,8 +3,10 @@ import SwiftUI
 /// Every colour, size, letter and movement of the app stands here and nowhere else.
 extension Color {
     // Color.accentColor: what can be tapped, and what is unread.
+    /// The same as small text, which needs more contrast on the canvas and in an own bubble.
+    static let accentText = Color("AccentText")
     static let onAccent = Color("OnAccent")
-    /// Behind the bubbles, and the header of a chat.
+    /// Behind the bubbles.
     static let canvas = Color("Canvas")
     /// An incoming bubble, a neutral button.
     static let card = Color("Card")
@@ -13,6 +15,8 @@ extension Color {
     static let hairline = Color("Hairline")
     /// Small grey text. The system's own grey is too pale on these backgrounds.
     static let meta = Color("Meta")
+    /// Two ticks of a message that was read.
+    static let tickRead = Color("TickRead")
     /// Failed, missed, or it destroys something.
     static let danger = Color("Danger")
     /// A session that can be reached.
@@ -23,10 +27,10 @@ extension Color {
     static let waveTheirs = Color("WaveTheirs")
 
     static func quoteFill(isOwn: Bool) -> Color { Color(isOwn ? "QuoteOwn" : "QuoteTheirs") }
-    static func quoteAccent(isOwn: Bool) -> Color { isOwn ? Color("QuoteAccentOwn") : .accentColor }
+    static func quoteAccent(isOwn: Bool) -> Color { isOwn ? Color("QuoteAccentOwn") : .accentText }
 
     // The same in light and dark, because white stands on them.
-    static let brand = Color(hex: 0x0A7566)
+    static let brand = Color(hex: 0x0866FF)
     static let callGreen = Color(hex: 0x157A3E)
     static let swipeOrange = Color(hex: 0xB25000)
     static let swipeIndigo = Color(hex: 0x5856D6)
@@ -39,7 +43,7 @@ extension Color {
 /// Every chat keeps one colour, so that a caller is recognised before the name is read.
 enum AvatarColor {
     static let all = AvatarPicture.colors.map { Color(hex: $0) }
-    static let names = ["turkuaz", "mavi mor", "mor", "turuncu", "yeşil", "mavi", "pembe", "gri"]
+    static let names = ["mavi", "mavi mor", "mor", "turuncu", "yeşil", "lacivert", "pembe", "gri"]
 
     static func index(of id: String) -> Int { AvatarPicture.color(of: id) }
     static func of(_ id: String) -> Color { all[index(of: id)] }
@@ -52,6 +56,8 @@ extension Font {
     static let rowTitle = Font.body.weight(.semibold)
     /// Preview and time in a list.
     static let rowText = Font.subheadline
+    static let infoName = Font.title.weight(.bold)
+    static let chip = Font.subheadline.weight(.medium)
     static let badge = Font.footnote.weight(.semibold).monospacedDigit()
     static let bubble = Font.body
     /// Time and ticks in a bubble.
@@ -72,8 +78,8 @@ extension Font {
 }
 
 enum Space { static let xs: CGFloat = 2, s: CGFloat = 4, m: CGFloat = 8, l: CGFloat = 12, xl: CGFloat = 16, xxl: CGFloat = 24 }
-enum Radius { static let small: CGFloat = 8, photo: CGFloat = 14, bubble: CGFloat = 18, field: CGFloat = 22, card: CGFloat = 26 }
-enum AvatarSize { static let row: CGFloat = 52, call: CGFloat = 44, header: CGFloat = 34, info: CGFloat = 112, callScreen: CGFloat = 170 }
+enum Radius { static let small: CGFloat = 8, photo: CGFloat = 16, bubble: CGFloat = 20, field: CGFloat = 22, button: CGFloat = 24, card: CGFloat = 26 }
+enum AvatarSize { static let row: CGFloat = 56, call: CGFloat = 44, header: CGFloat = 36, info: CGFloat = 120, callScreen: CGFloat = 170 }
 enum Hit { static let min: CGFloat = 44, button: CGFloat = 48 }
 
 extension Animation {

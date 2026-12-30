@@ -63,9 +63,9 @@ export type Commands = {
   /**
    * Claude's own words for the chat on the phone. They ask nothing and never ring. `isLast`: the end of a turn.
    * `isNote`: not Claude's words but something about the session, shown between the messages. An older service shows it as a message.
-   * `messageId` works like `requestId`.
+   * `isUrgent`: a note that something waits for the user now, so it always makes a sound. `messageId` works like `requestId`.
    */
-  message: [{ sessionId: string; cwd: string; text: string; isLast?: boolean; isNote?: boolean; messageId?: string }, { messageId: string }]
+  message: [{ sessionId: string; cwd: string; text: string; isLast?: boolean; isNote?: boolean; isUrgent?: boolean; messageId?: string }, { messageId: string }]
   /** Files for the chat on the phone. Answered once they are prepared, which takes a minute or more for a video. `isHere`: the user reads there now. */
   files: [{ sessionId: string; cwd: string; files: string[]; text?: string; isHere: boolean }, { messageIds: string[]; refused: RefusedFile[] }]
   /** `delivered: true`: Claude has read it. */

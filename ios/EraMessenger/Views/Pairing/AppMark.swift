@@ -12,7 +12,7 @@ struct AppMark: View {
     }
 
     /// The colours of AppIcon.icon.
-    private static let ground = LinearGradient(colors: [Color(red: 0.0549, green: 0.56863, blue: 0.49804), Color(red: 0.02353, green: 0.36078, blue: 0.31373)], startPoint: .top, endPoint: .bottom)
+    private static let ground = LinearGradient(colors: [Color(red: 0.09804, green: 0.65882, blue: 1), Color(red: 0.03922, green: 0.33333, blue: 0.96078)], startPoint: .top, endPoint: .bottom)
 }
 
 /// A speech bubble with a voice waveform cut out of it. The same numbers as in Tools/make-icon.swift, where y counts from the bottom.

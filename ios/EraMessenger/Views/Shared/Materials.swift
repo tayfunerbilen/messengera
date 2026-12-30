@@ -1,14 +1,11 @@
 import SwiftUI
 
 extension View {
-    /// Field, plus, microphone, down button, buttons of the call screen: glass, or a card before iOS 26.
+    /// Header, field, plus, microphone, down button, buttons of the call screen: glass, or a card before iOS 26.
     func floating<S: Shape>(in shape: S) -> some View { modifier(Floating(shape: shape)) }
 
     /// The same over photographs. Give the content a white colour.
     func floatingOverPhoto<S: Shape>(in shape: S) -> some View { modifier(FloatingOverPhoto(shape: shape)) }
-
-    /// The header of a chat, also behind the status bar. No message shines through.
-    func solidHeader() -> some View { modifier(SolidHeader()) }
 }
 
 /// Glass elements next to each other are drawn together, otherwise each one would mirror its neighbour.
@@ -30,7 +27,7 @@ private struct Floating<S: Shape>: ViewModifier {
             content.background { card }
         } else if #available(iOS 26, *) {
             // Clear glass over a photo leaves nothing to read the text against.
-            content.glassEffect(.regular.tint(Color.card.opacity(0.65)).interactive(), in: shape)
+            content.glassEffect(.regular.tint(Color.card.opacity(0.75)).interactive(), in: shape)
         } else {
             content.background { card.shadow(color: .black.opacity(0.08), radius: 6, y: 1) }
         }
@@ -51,15 +48,5 @@ private struct FloatingOverPhoto<S: Shape>: ViewModifier {
         } else {
             content.background { shape.fill(.ultraThinMaterial).environment(\.colorScheme, .dark) }
         }
-    }
-}
-
-private struct SolidHeader: ViewModifier {
-    func body(content: Content) -> some View {
-        let solid = content
-            // The bar of a folded iPhone Duo ends below the edge of the screen, where messages would show.
-            .overlay(alignment: .top) { Color.clear.frame(height: 0).background(Color.canvas, ignoresSafeAreaEdges: [.top, .horizontal]) }
-            .toolbarBackground(Color.canvas, for: .navigationBar).toolbarBackground(.visible, for: .navigationBar)
-        if #available(iOS 26, *) { solid.scrollEdgeEffectStyle(.hard, for: .top) } else { solid }
     }
 }

@@ -36,7 +36,8 @@ struct ImageViewer: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(photos.indices, id: \.self) { i in
-                    page(i)
+                    // One view for each place, whatever is in it: with the choice of `page` itself here it opened at the first photo instead of the second.
+                    ZStack { page(i) }
                         .containerRelativeFrame([.horizontal, .vertical])
                         .accessibilityLabel(Text(verbatim: photos.spoken(i)))
                 }

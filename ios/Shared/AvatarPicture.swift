@@ -11,7 +11,7 @@ enum Initials {
 /// The picture of a chat for the system. The app draws the same in its `Avatar`.
 enum AvatarPicture {
     /// `ChatAvatar.color` is an index into it, so the order never changes. White is readable on each of them.
-    static let colors: [UInt32] = [0x0B7A7A, 0x4A58C4, 0x8A46A2, 0xB54E28, 0x3B7A35, 0x246CA6, 0xBD3C64, 0x5F677A]
+    static let colors: [UInt32] = [0x0866FF, 0x4A58C4, 0x8A46A2, 0xB54E28, 0x3B7A35, 0x1F4E8C, 0xBD3C64, 0x5F677A]
 
     /// The colour a chat has by itself.
     static func color(of id: String) -> Int {

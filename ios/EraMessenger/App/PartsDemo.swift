@@ -66,8 +66,7 @@ private struct SmallParts: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.l) {
             HStack(spacing: Space.l) { ForEach([0, 1, 12, 120], id: \.self) { UnreadBadge(count: $0) } }
-            ConnectionLine(isConnecting: true)
-            ConnectionLine(isConnecting: false)
+            ForEach([ConnectionProblem.connecting, .macOffline, .noNetwork], id: \.self) { ConnectionLine(problem: $0) }
             FloatingGroup {
                 HStack(spacing: Space.m) {
                     Image(systemName: "plus").frame(width: 44, height: 44).floating(in: .circle)
@@ -82,7 +81,7 @@ private struct SmallParts: View {
                 Menu("Sesi aç") { MuteMenu(isMuted: true) { _ in } }
             }
             HStack(spacing: Space.l) {
-                ForEach([ChatMessage.Delivery.sending, .queued, .delivered, .failed], id: \.self) { Ticks(delivery: $0) }
+                ForEach(Tick.allCases, id: \.self) { Ticks(tick: $0) }
                 Image(systemName: Biometry.symbol)
                 Text(verbatim: Biometry.name)
             }
@@ -163,7 +162,7 @@ private struct ChatParts: View {
     }
 
     private func message(_ text: String, _ author: ChatMessage.Author, _ quote: Quote?) -> some View {
-        MessageBubble(message: ChatMessage(id: text, sessionId: "s-fatura", author: author, text: text, quote: quote), hasTail: true)
+        MessageBubble(message: ChatMessage(id: text, sessionId: "s-fatura", author: author, text: text, quote: quote), tick: author == .user ? .read : nil, hasTail: true)
     }
 }
 
@@ -211,7 +210,6 @@ private struct HeaderPart: View {
                 PinnedBar(messages: [PinnedMessage(id: "1", isMine: true, text: "Yedeği almadan hiçbir tabloya dokunma.")], shown: $shown) { _ in } onUnpin: { _ in }
             }
             .background(Color.canvas)
-            .solidHeader()
             .navigationTitle("Fatura servisi")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Ara", systemImage: "phone") {} } }

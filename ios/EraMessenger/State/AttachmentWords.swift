@@ -50,10 +50,10 @@ extension Attachment {
     /// For lists and rows.
     var symbol: String {
         switch kind {
-        case .image: "camera.fill"
-        case .video: "video.fill"
+        case .image: "camera"
+        case .video: "video"
         case .audio: "music.note"
-        case .file: Self.symbols.first { type?.conforms(to: $0.0) == true }?.1 ?? "doc.fill"
+        case .file: Self.symbols.first { type?.conforms(to: $0.0) == true }?.1 ?? "doc"
         }
     }
 
@@ -61,9 +61,9 @@ extension Attachment {
 
     /// The first that fits: a table is also a composite document, and program code is also text.
     private static let symbols: [(UTType, String)] = [
-        (.pdf, "doc.richtext.fill"), (.spreadsheet, "tablecells.fill"), (.commaSeparatedText, "tablecells.fill"), (.presentation, "chart.bar.doc.horizontal.fill"),
-        (.image, "photo.fill"), (.audio, "music.note"), (.movie, "film.fill"), (.archive, "archivebox.fill"),
-        (.sourceCode, "curlybraces"), (.json, "curlybraces"), (.html, "globe"), (.text, "doc.text.fill"), (.compositeContent, "doc.text.fill"),
+        (.pdf, "doc.richtext"), (.spreadsheet, "tablecells"), (.commaSeparatedText, "tablecells"), (.presentation, "chart.bar.doc.horizontal"),
+        (.image, "photo"), (.audio, "music.note"), (.movie, "film"), (.archive, "archivebox"),
+        (.sourceCode, "curlybraces"), (.json, "curlybraces"), (.html, "globe"), (.text, "doc.text"), (.compositeContent, "doc.text"),
     ]
 
     var word: String {
@@ -101,7 +101,7 @@ extension [Attachment] {
     var symbol: String? {
         guard let first else { return nil }
         // The signs of single types cannot be told apart at this size.
-        return Set(map(\.kind)).count > 1 ? "paperclip" : first.kind != .file ? first.symbol : count > 1 ? "doc.on.doc.fill" : "doc.fill"
+        return Set(map(\.kind)).count > 1 ? "paperclip" : first.kind != .file ? first.symbol : count > 1 ? "doc.on.doc" : "doc"
     }
 
     /// One of several, for VoiceOver: "Video 2 / 3, 42 saniye".

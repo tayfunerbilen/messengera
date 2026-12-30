@@ -16,18 +16,19 @@ struct EndToEndTests {
             self.client = client
             Task { for await e in client.events { if case .message(let m) = e { got.append(m) } } }
         }
-        func first<T>(_ pick: (Message) -> T?) async throws -> T {
+        func first<T>(sourceLocation: SourceLocation = #_sourceLocation, _ pick: (Message) -> T?) async throws -> T {
             for _ in 0..<200 {
                 if let v = got.lazy.compactMap(pick).first { return v }
                 try await Task.sleep(for: .milliseconds(50))
             }
+            Issue.record("the phone never sent it", sourceLocation: sourceLocation)
             throw Timeout()
         }
     }
     struct Timeout: Error {}
-    func until(_ what: Comment, _ ok: () -> Bool) async throws {
+    func until(_ what: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ ok: () -> Bool) async throws {
         for _ in 0..<200 { if ok() { return }; try await Task.sleep(for: .milliseconds(50)) }
-        Issue.record("timed out: \(what)")
+        Issue.record("timed out: \(what)", sourceLocation: sourceLocation)
         throw Timeout()
     }
 
@@ -125,6 +126,65 @@ struct EndToEndTests {
         try await until("the goodbye") { hellos().count == before + 1 }
         #expect(hellos().last?.voipToken == nil && hellos().last?.alertToken == nil && hellos().last?.tapKey == hello.tapKey)
         #expect(Pairing.load() == nil && DeviceKeys.load() == nil && model.store.rows.isEmpty)
+        await mac.client.stop()
+    }
+
+    /// Ticks, live states, [Hemen okusun], and what the Mac has lost.
+    @Test func theChatShowsWhatTheMacKnows() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let relay = try #require(env["ERA_E2E_RELAY"]), secret = try #require(env["ERA_E2E_SECRET"])
+        let folder = FileManager.default.temporaryDirectory.appending(path: "e2e-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let room = try await RelayClient.createRoom(relay: relay, secret: secret), key = SecureChannel.newRootKey().base64url
+        let mac = FakeMac(try RelayClient(config: RelayConfig(relay: relay, room: room.room, token: room.macToken, rootKey: key), role: .mac, stateURL: folder.appending(path: "mac.json")))
+        await mac.client.start()
+        let model = AppModel(folder: folder, audio: ScriptedAudio(), useCallKit: false)
+        #expect(await model.pair(PairingCode(relay: relay, room: room.room, code: room.code, key: key, macName: "Test Mac")) == nil)
+        let t = model.store.thread("s1")
+        func snapshot(_ messages: [ChatMessage] = [], _ activity: SessionActivity? = nil) -> Message {
+            .snapshot(Snapshot(macName: "Test Mac", sessions: [SessionInfo(id: "s1", name: "Fatura", project: "", isEnabled: true, isOnline: true, activity: activity)], requests: [], messages: messages))
+        }
+        func chats() -> [ChatMessage] { mac.got.compactMap { if case .chat(let m) = $0 { m } else { nil } } }
+        try await until("the Mac is there") { model.link.isMacOnline }
+        #expect(model.link.problem == .connecting && t.status.header == "bağlanıyor…", "nothing is known yet")
+        _ = try await mac.first { if case .hello = $0 { true } else { nil } }
+        try await mac.client.send(snapshot([], SessionActivity(sessionId: "s1", phase: .working, text: "Düşünüyor", since: .now - 60_000, rev: 1)))
+        try await until("the state of the Mac") { t.status.header == "çalışıyor" && t.line == "Düşünüyor · 1 dk" }
+
+        // The relay has it, the Mac has it, Claude has read it.
+        #expect(await model.send("Dur", to: "s1") == nil)
+        try await until("one tick") { t.items.last?.tick == .sent }
+        var m = try await mac.first { if case .chat(let m) = $0 { m } else { nil } }
+        m.delivery = .queued
+        try await mac.client.send(.chat(m))
+        try await until("why it waits") { t.items.last?.tick == .onMac && t.waiting?.text == "Bu adım bitince okuyacak." }
+        model.readNow(m.id, in: "s1")
+        #expect(t.waiting?.text == "Mesajın iletiliyor…")
+        let urgent = try await mac.first { if case .chatUrgent(let u) = $0 { u } else { nil } }
+        #expect(urgent.sessionId == "s1" && urgent.messageId == m.id)
+        m.delivery = .delivered
+        try await mac.client.send(.chat(m))
+        try await mac.client.send(.activity(SessionActivity(sessionId: "s1", phase: .writing, since: .now, rev: 2)))
+        try await until("read") { t.items.last?.tick == .read && t.waiting == nil && t.showsDots }
+
+        // The Mac forgot a message before it wrote it down: the same one goes out again, once.
+        #expect(await model.send("Sonra test et", to: "s1") == nil)
+        try await until("the second message") { chats().count == 2 }
+        try await Task.sleep(for: .seconds(10.5))
+        try await mac.client.send(snapshot([m]))
+        try await until("the second message again") { chats().count == 3 }
+        #expect(chats()[2].id == chats()[1].id && t.items.count { $0.side == .mine } == 2)
+        #expect(!t.showsDots && t.status.header == "çevrimiçi")
+
+        // Without the Mac nothing is claimed, and when it is back only a new snapshot counts.
+        await mac.client.stop()
+        try await until("the Mac is away") { t.status.header == "Mac çevrimdışı" }
+        await mac.client.start()
+        try await until("the Mac is back") { model.link.problem == .connecting }
+        _ = try await mac.first { if case .syncRequest = $0 { true } else { nil } }
+        try await mac.client.send(snapshot([m, chats()[1]]))
+        try await until("up to date") { t.status.header == "çevrimiçi" }
+        await model.unpair()
         await mac.client.stop()
     }
 

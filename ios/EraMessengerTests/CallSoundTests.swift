@@ -27,7 +27,7 @@ final class TestCall {
     var mic: [Int16] = []
     /// How much of the loudspeaker is left in the microphone.
     var leak: Float = 0
-    var isMuted = false
+    var isMuted = false { didSet { if isMuted { sound.mute() } } }
     /// What the Mac says to a pause, and how many seconds later.
     var hint: (CallVoice) -> (isComplete: Bool, after: Double)? = { _ in nil }
     private var plans: [(at: Double, what: () -> Void)] = []
@@ -135,21 +135,22 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         #expect(p.last?.isPause == true && last.isLast && last.audio.isEmpty && last.isCancelled == nil && last.durationMs == p.last?.durationMs)
         // While the user speaks, not afterwards.
         let first = try #require(c.time { if case .piece = $0 { true } else { false } }), paused = try #require(c.time { if case .piece(let p) = $0 { p.isPause && p.seq + 1 == last.seq } else { false } })
-        #expect(first < 1.0 && abs(paused - end - 0.25) < 0.08, "first \(first), pause \(paused), end \(end)")
-        #expect(abs(u.at - end - 0.8) < 0.08, "ended \(u.at) for \(end)")
+        #expect(first < 1.0 && abs(paused - end - 0.15) < 0.08, "first \(first), pause \(paused), end \(end)")
+        #expect(abs(u.at - end - 1.2) < 0.08, "ended \(u.at) for \(end)")
         for (a, b) in zip(p, p.dropFirst()) where !a.isPause && !b.isPause { #expect(b.durationMs - a.durationMs >= 200 && b.durationMs - a.durationMs < 700) }
         let heard = whole(p)
         #expect(abs(heard.count / 16 - last.durationMs) <= 60, "\(heard.count / 16) of \(last.durationMs) ms")
-        #expect(abs(u.ms - last.durationMs) < 120, "the recording for the old way is the same")
+        // It keeps 0.15 s more of the silence.
+        #expect(abs(u.ms - last.durationMs) < 180, "the recording for the old way is the same")
     }
 
     @Test func theMacSaysHowLongToWait() throws {
         let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?"), end = 0.5 + Double(voice.count) / 16_000
         func silence(_ hint: @escaping (CallVoice) -> (isComplete: Bool, after: Double)?) throws -> Double { try #require(call([voice], hint: hint).utterance).at - end }
         #expect(abs(try silence { _ in (true, 0.1) } - 0.5) < 0.08)
-        #expect(abs(try silence { _ in (false, 0.1) } - 1.2) < 0.08)
-        #expect(abs(try silence { _ in (true, 0.4) } - 0.66) < 0.08, "over already, so at once")
-        #expect(abs(try silence { _ in nil } - 0.8) < 0.08)
+        #expect(abs(try silence { _ in (false, 0.1) } - 1.5) < 0.08)
+        #expect(abs(try silence { _ in (true, 0.5) } - 0.66) < 0.08, "over already, so at once")
+        #expect(abs(try silence { _ in nil } - 1.2) < 0.08)
     }
 
     @Test func hintsAboutSomethingElseDoNotCount() throws {
@@ -171,7 +172,7 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
 
     @Test func aThoughtInTheMiddleOfASentenceDoesNotEndIt() throws {
         let a = try TestCall.sentence("Ses kesildi, tekrar söyler misin?"), b = try TestCall.sentence("Mac'ten yanıt alamıyorum. Biraz daha bekliyorum.")
-        for (gap, hint) in [(0.7, nil as Bool?), (1.05, false)] {
+        for (gap, hint) in [(1.0, nil as Bool?), (1.3, false)] {
             let c = call([a, TestCall.room(gap), b]) { p in hint.map { ($0, 0.1) } }
             let u = try #require(c.utterance), spoken = (a.count + b.count) / 16 + Int(gap * 1000)
             #expect(abs(u.ms - spoken - 650) < 150, "\(u.ms) of \(spoken)")
@@ -197,7 +198,7 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         let click = (0..<640).map { Int16(9000 * sin(Double($0) * 0.9)) }
         let c = call([a, TestCall.room(0.4), click])
         let u = try #require(c.utterance)
-        #expect(abs(u.at - end - 0.8) < 0.08 && u.last?.audio.isEmpty == true && c.pieces.last?.isPause == true, "\(u.at - end)")
+        #expect(abs(u.at - end - 1.2) < 0.08 && u.last?.audio.isEmpty == true && c.pieces.last?.isPause == true, "\(u.at - end)")
     }
 
     @Test func mutedInTheMiddleItGoesOnWithTheSameTake() throws {
@@ -233,6 +234,20 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         c.sound.listen(noSpeechSeconds: 12, live: CallTurn(callId: "c", turn: 2))
         c.run(until: 4.5)
         #expect(c.pieces.last?.take == 1 && c.pieces.last?.turn == 2)
+    }
+
+    /// The system takes the sound away for a while: the Mac is done with take 1 of this turn.
+    @Test func afterABreakTheTakesCountOn() throws {
+        let c = TestCall(), voice = try TestCall.sentence(TestCall.answer)
+        c.mic = TestCall.room(0.5) + voice + TestCall.room(0.5) + voice
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 1.6)
+        c.sound.interrupt()
+        c.sound.end()
+        c.run(until: 0.9 + Double(voice.count) / 16_000)
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 2 + Double(voice.count) / 16_000)
+        #expect(c.pieces.first?.take == 1 && c.pieces.last?.take == 2, "\(c.pieces.map { [$0.take, $0.seq] })")
     }
 
     @Test func lastWords() throws {
@@ -272,7 +287,7 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
         c.run(until: Double(c.mic.count) / 16_000)
         let end = 1.5 + Double(voice.count) / 16_000, u = try #require(c.utterance)
-        #expect(u.at - end < 0.95 && u.at - end > 0.55 && c.pieces.first?.take == 1, "level \(level): \(u.at - end)")
+        #expect(u.at - end < 1.35 && u.at - end > 0.95 && c.pieces.first?.take == 1, "level \(level): \(u.at - end)")
     }
 }
 
@@ -340,10 +355,13 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         #expect(took < 1.4 + 39 * 0.0667 + 0.6, "\(took)")
     }
 
-    @Test func withoutAMarkItGoesOnWithTheNextSentence() throws {
+    /// Half a sentence that nobody says again could be the one that is being approved.
+    @Test func withoutAMarkTheBrokenSentenceIsSaidAgain() throws {
         let (c, _) = try play { $0 < 5 ? 0 : nil }
-        #expect(c.said == ["Göndermeden önce onayını almak istedim."])
-        #expect(CallSound.rest(of: "Bir. İki üç dört beş.", after: 0.5) == "üç dört beş.")
+        #expect(c.said == [TestCall.question])
+        let risky = "Üretim veritabanındaki bütün müşteri kayıtlarını silmem gerekiyor. Onaylıyor musun?"
+        #expect(CallSound.rest(of: risky, after: 0.6) == risky)
+        #expect(CallSound.rest(of: risky, after: 6.3) == "Onaylıyor musun?")
         #expect(CallSound.rest(of: "Kısa.", after: 2) == "")
     }
 
@@ -395,6 +413,59 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         c.run(until: 7)
         #expect(c.cutIn == nil && c.pieces.isEmpty && c.stats.first?.holds == 0 && c.finished != nil)
         #expect(abs(sounding(c.out).count - sounding(all).count) < 1200, "it never stopped: \(sounding(c.out).count) of \(sounding(all).count)")
+    }
+
+    /// Nothing is heard any more, so nothing would ever make the voice loud again.
+    @Test(arguments: [1.2, 1.24, 1.3, 1.4, 1.5]) func mutedAfterACoughTheVoiceIsLoudAgain(at: Double) throws {
+        func loudness(_ c: TestCall) -> Float { c.out[(2 * 24_000)..<(4 * 24_000)].reduce(0) { $0 + $1 * $1 }.squareRoot() }
+        let (plain, _) = try talking([]), (c, _) = try talking(TestCall.room(1) + cough)
+        c.at(at) { c.isMuted = true }
+        plain.run(until: 7)
+        c.run(until: 7)
+        #expect(loudness(c) > loudness(plain) * 0.95 && c.cutIn == nil && c.finished != nil)
+    }
+
+    /// Somebody who has just coughed can still cut in, also with a quiet voice.
+    @Test func afterACoughAQuietVoiceIsHeard() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?") + TestCall.sentence(TestCall.answer), loudest = voice.map { abs(Double($0)) }.max()!
+        let levels = stride(from: 0, to: voice.count - 320, by: 320).map { UtteranceRecorder.level(voice[$0..<$0 + 320]) }.max()!
+        for peak in [-27.0, -24] {
+            let gain = pow(10, (peak - levels) / 20), quiet = voice.map { Int16(Double($0) * gain) }
+            #expect(loudest * gain < 32_000)
+            let (c, _) = try talking(TestCall.room(1) + cough + TestCall.room(0.5) + quiet)
+            c.run(until: 7)
+            let at = try #require(c.cutIn, "peak \(peak)")
+            #expect(at - 1.7 < 0.7, "peak \(peak): \(at - 1.7)")
+        }
+    }
+
+    /// The Mac cannot know it: pieces may be late, and so may its own voice have been.
+    @Test func thePhoneSaysHowMuchWasHeard() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?")
+        let (c, _) = try talking(TestCall.room(1) + voice)
+        c.run(until: 6)
+        let n = try #require(c.pieces.first?.heardChars)
+        #expect(n > 5 && n <= 22 && c.pieces.allSatisfy { $0.heardChars == n } && c.utterance?.last?.heardChars == n, "\(n)")
+        // The first sound comes 2 s late.
+        let late = TestCall(), feed = SpeechFeed()
+        late.mic = TestCall.room(3) + voice
+        for p in try TestCall.sound(TestCall.question).pieces { late.at(2) { feed.add(CallSpeech(callId: "c", turn: 1, audio: p)) } }
+        late.sound.speak(id: 1, TestCall.question, from: feed, hears: true, turn: TestCall.turn, live: TestCall.turn)
+        late.run(until: 6)
+        #expect(try #require(late.pieces.first?.heardChars) <= n + 2)
+        // The answer got lost, and the phone asks for it again: the rest of the text is still unheard.
+        c.sound.speak(id: 2, "Tamam.", from: nil, hears: true, turn: nil, live: TestCall.turn)
+        c.run(until: 8)
+        c.mic = TestCall.room(c.now + 0.3) + voice
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: c.now + 3)
+        #expect(c.pieces.last.map { $0.take == 2 && $0.interrupts == nil && $0.heardChars == n } == true, "\(String(describing: c.pieces.last))")
+        // What the phone says of its own is no text of the Mac.
+        let own = TestCall()
+        own.mic = TestCall.room(1) + voice
+        own.sound.speak(id: 1, TestCall.question, from: nil, hears: true, turn: nil, live: TestCall.turn)
+        own.run(until: 6)
+        #expect(own.pieces.first.map { $0.interrupts == true && $0.heardChars == nil } == true)
     }
 
     @Test func thePhoneDoesNotInterruptItself() throws {

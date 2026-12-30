@@ -22,6 +22,12 @@ describe('the grey line', () => {
     expect(says('Testleri çalıştır')).toBe('Şu an: Testleri çalıştır')
     expect(says('  Bağımlılıkları\n kur. ')).toBe('Şu an: Bağımlılıkları kur')
     expect(says('Testler', 'Agent')).toBe('Şu an: Testler')
+    for (const words of ['Kırmızı düğmeyi ekle', 'Kaldırmış olduğu satırları geri koy', 'Suçlu satırı bul', 'Kapıların rengini değiştir']) expect(says(words)).toBe(`Şu an: ${words}`)
+    expect(says('İnternetten paketi indir')).toBe('Şu an: İnternetten paketi indir')
+    expect(says('Sonuçları karşılaştır, sonra 3 dosyayı düzelt')).toBe('Şu an: Sonuçları karşılaştır, sonra 3 dosyayı düzelt')
+  })
+  test('the first word of the command is no word for people', () => {
+    expect(activityText([{ name: 'Bash', input: { command: 'dağıt üretim', description: 'Dağıt üretim' } }]).text).toBe('Komut çalıştırıyor')
   })
   test('a long one ends at a word', () => {
     const text = says('Uygulamanın bütün ekranlarını tek tek açıp her birinin görüntüsünü al ve karşılaştır')
@@ -37,6 +43,8 @@ describe('the grey line', () => {
     'src/index.ts dosyasını aç', 'C:\\Users klasörünü aç', '~ altını listele', 'cat $HOME çalıştır', '`ls` çalıştır', 'a=b yap', 'çıktı | süz', 'x > y yaz', '{a} gör', 'biri@ornek.com adresine yaz',
     'https://ornek.com sayfasını aç', 'ornek.com sayfasını aç', 'localhost sunucusunu aç', '192.168.1.20 cihazına bağlan', 'sunucuyu :8080 ile aç',
     'sk-ant-api03-abcdefghijklmnop anahtarını dene', 'ghp_16C7e42F292c6912E7 anahtarını dene', 'çokuzunbirkelimeçokuzunbirkelime yaz',
+    'git push origin main', 'rm -rf dist', 'npm test', 'kill 4312', 'psql prod', 'Git deposunu gönder', 'dağıtımı --force ile yap', 'secrets.env dosyasına bakıyor', '.env dosyasını oku', 'index.ts dosyasını düzenle',
+    'Parolayı hunter2 yapıyor', 'ŞİFREYİ değiştir', 'Yeni sifreyi dosyaya yaz', 'API anahtarını dene', 'Token değerini yenile', 'Gizli ayarları oku', 'MAX_SIZE değerini büyüt', 'make clean', 'Import similar modules',
     'Run the tests', 'Install dependencies', 'Show git status', 'List files', 'Check types and lint', '', '...', 42, undefined,
   ]
   for (const description of refused) test(`never on the phone: ${String(description)}`, () => expect(says(description)).toBe('Komut çalıştırıyor'))

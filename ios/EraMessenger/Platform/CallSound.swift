@@ -16,6 +16,8 @@ final class CallSound: @unchecked Sendable {
     /// One text, however many sources its sound comes from.
     private final class Text: @unchecked Sendable {
         let id: Int, text: String
+        /// Characters of the whole text that were said before this one, which is the rest of it.
+        var before = 0
         var source: any SpeechSource
         var playout: Playout
         /// How much of the text was said up to which sample.
@@ -45,7 +47,12 @@ final class CallSound: @unchecked Sendable {
     /// The recorder waits for somebody to talk over the phone's own voice.
     private var isOverSpeech = false
     private var listensLive: CallTurn?
+    /// Also across an interruption by the system: the Mac takes no recording twice.
     private var takes: (turn: CallTurn, count: Int)?
+    /// Characters of the text of the Mac that had been heard when the user began to speak over it.
+    private var heardChars: Int?
+    /// The same for a text that was given up while it was held. Whoever is asked to say it again has still not heard the rest.
+    private var unfinished: (turn: Int, chars: Int)?
     /// About the text of the Mac that is being said, also across an interruption by the system.
     private var stats: CallStats?
     /// When the user's last voice was heard, and how long it took to see that it was the last. Until the answer to it is heard.
@@ -74,6 +81,7 @@ final class CallSound: @unchecked Sendable {
     func speak(id: Int, _ words: String, from feed: SpeechFeed?, hears: Bool, turn: CallTurn?, live: CallTurn?) {
         drop()
         if let turn {
+            unfinished = nil
             if stats.map({ CallTurn(callId: $0.callId, turn: $0.turn) != turn }) ?? true {
                 report()
                 stats = CallStats(callId: turn.callId, turn: turn.turn)
@@ -142,6 +150,7 @@ final class CallSound: @unchecked Sendable {
         }
         guard rest.contains(where: { $0.isLetter || $0.isNumber }) else { return t.playout.complete() }
         let n = own(t.id, rest)
+        n.before = t.before + t.text.count - rest.count
         t.next = n
         render(n)
         // Nothing of the first one is left to wait for.
@@ -156,20 +165,24 @@ final class CallSound: @unchecked Sendable {
         begin(n)
     }
 
-    /// Where to go on when the Mac did not say how far its sound went: with the next sentence, or in the last one with the next words.
+    /// Where to go on when the Mac did not say how far its sound went: with the sentence that broke off. Heard twice is better than never, above all in a read-back.
     static func rest(of text: String, after seconds: Double) -> String {
-        let said = Int(seconds * charactersPerSecond)
+        let said = Int(seconds * slowest)
         guard said < text.count else { return "" }
-        let ahead = text.dropFirst(said)
-        var sentence: Substring?
+        let place = text.index(text.startIndex, offsetBy: said)
+        var start = text.startIndex
         text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { _, r, _, stop in
-            if r.lowerBound >= ahead.startIndex { sentence = text[r.lowerBound...]; stop = true }
+            if r.lowerBound <= place { start = r.lowerBound } else { stop = true }
         }
-        let rest = sentence ?? ahead.drop { !$0.isWhitespace }
-        return rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text[start...].trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    /// Of the voices of the Mac.
-    static let charactersPerSecond = 15.0
+    /// Characters per second: every voice of the Mac is faster than the first and slower than the second.
+    static let slowest = 11.0, fastest = 22.0
+
+    /// What can have been heard, at most, when a recording of this length began.
+    private func heardChars(_ t: Text, before ms: Int) -> Int {
+        t.before + min(t.text.count, Int(max(0, Double(t.playout.played) / Playout.rate - Double(ms) / 1000) * Self.fastest))
+    }
 
     /// Must run about every 20 ms.
     func tick() {
@@ -222,10 +235,11 @@ final class CallSound: @unchecked Sendable {
     /// The system took the sound away. The same text may be said again afterwards.
     func interrupt() { drop() }
     /// The call is over.
-    func end() { drop(); report(); answered = nil; takes = nil }
+    func end() { drop(); report(); answered = nil }
 
     private func drop() {
         cancelRecording()
+        if isOnHold, let stats, let heardChars { unfinished = (listensLive?.turn ?? stats.turn, heardChars) }
         isOnHold = false
         guard let t = text else { return }
         t.source.cancel()
@@ -269,7 +283,7 @@ final class CallSound: @unchecked Sendable {
     func stopListening() { cancelRecording() }
 
     private func cancelRecording() {
-        if let p = recorder?.cancel() { onEvent(.piece(p)) }
+        if let p = recorder?.cancel() { onEvent(.piece(withHeard(p))) }
         recorder = nil
         isOverSpeech = false
     }
@@ -278,7 +292,23 @@ final class CallSound: @unchecked Sendable {
     func lastWords() -> UtteranceRecorder.Output? {
         guard !isOverSpeech || isOnHold, case .utterance(let d, let ms, let last)? = recorder?.stop() else { return nil }
         recorder = nil
-        return .utterance(d, durationMs: ms, last: last)
+        return .utterance(d, durationMs: ms, last: last.map(withHeard))
+    }
+
+    /// From here on nothing is heard, so what has just begun will not end by itself.
+    func mute() {
+        guard isOverSpeech, !isOnHold, recorder?.isUndecided == true else { return }
+        text?.playout.unduck()
+        listenOverSpeech(listensLive)
+    }
+
+    /// The same number in every piece.
+    private func withHeard(_ p: CallVoice) -> CallVoice {
+        // A text of the phone itself is no text of the Mac.
+        if p.seq == 0, p.interrupts == true { heardChars = stats == nil ? nil : text.map { heardChars($0, before: p.durationMs) } }
+        var p = p
+        p.heardChars = (p.interrupts == true ? heardChars : nil) ?? unfinished.flatMap { $0.turn == p.turn ? $0.chars : nil }
+        return p
     }
 
     func hint(_ h: CallHint) {
@@ -304,18 +334,20 @@ final class CallSound: @unchecked Sendable {
             guard isOverSpeech else { return onEvent(.speechStarted) }
             guard let text else { return }
             isOnHold = true
+            // Follows with the first piece.
+            heardChars = nil
             text.playout.hold()
             stats?.holds += 1
             onEvent(.cutIn(id: text.id))
         case .piece(let p):
             if p.seq == 0 { takes?.count = p.take }
-            onEvent(.piece(p))
+            onEvent(.piece(withHeard(p)))
         case .utterance(let d, let ms, let last):
             let quiet = recorder?.quiet ?? 0
             answered = (clock() - quiet, quiet)
             recorder = nil
             isOverSpeech = false
-            onEvent(.utterance(d, durationMs: ms, last: last))
+            onEvent(.utterance(d, durationMs: ms, last: last.map(withHeard)))
         case .silence:
             if isOverSpeech, !isOnHold { return listenOverSpeech(listensLive) }
             recorder = nil

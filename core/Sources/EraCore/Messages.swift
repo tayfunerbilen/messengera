@@ -85,8 +85,10 @@ public struct CallUtterance: Codable, Sendable, Hashable {
     public var durationMs: Int
     /// The user began to speak while the phone was still talking, so the recording may hold the phone's own voice.
     public var interrupts: Bool?
-    public init(callId: String, turn: Int, audioBlobId: String, durationMs: Int, interrupts: Bool? = nil) {
-        self.callId = callId; self.turn = turn; self.audioBlobId = audioBlobId; self.durationMs = durationMs; self.interrupts = interrupts
+    /// As in `CallVoice`.
+    public var heardChars: Int?
+    public init(callId: String, turn: Int, audioBlobId: String, durationMs: Int, interrupts: Bool? = nil, heardChars: Int? = nil) {
+        self.callId = callId; self.turn = turn; self.audioBlobId = audioBlobId; self.durationMs = durationMs; self.interrupts = interrupts; self.heardChars = heardChars
     }
 }
 
@@ -109,12 +111,15 @@ public struct CallVoice: Codable, Sendable, Hashable {
     public var durationMs: Int
     /// As in `CallUtterance`, the same in every piece.
     public var interrupts: Bool?
+    /// Set when the user did not hear the text to its end: so many characters of it, at most. With `interrupts` up to where they began to speak;
+    /// without it, an earlier answer over the text was lost and this one is asked for again. The same in every piece.
+    public var heardChars: Int?
     /// Together with `isLast`: it was noise or is no longer wanted. Nothing in it counts.
     public var isCancelled: Bool?
     public init(callId: String, turn: Int, take: Int, seq: Int, audio: Data, isPause: Bool = false, isLast: Bool = false, durationMs: Int,
-                interrupts: Bool? = nil, isCancelled: Bool? = nil) {
+                interrupts: Bool? = nil, heardChars: Int? = nil, isCancelled: Bool? = nil) {
         self.callId = callId; self.turn = turn; self.take = take; self.seq = seq; self.audio = audio; self.isPause = isPause; self.isLast = isLast
-        self.durationMs = durationMs; self.interrupts = interrupts; self.isCancelled = isCancelled
+        self.durationMs = durationMs; self.interrupts = interrupts; self.heardChars = heardChars; self.isCancelled = isCancelled
     }
 }
 

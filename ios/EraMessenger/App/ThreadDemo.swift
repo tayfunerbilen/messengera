@@ -21,7 +21,8 @@ extension Demo {
             EraRequest(id: "t-r", sessionId: id, sessionName: "Dağıtım", kind: kind, risk: risk, title: title, summary: summary, prompt: prompt, detail: detail, toolName: tool, questions: questions, createdAt: now - minute, expiresAt: now + 600 * minute)
         }
         func work(_ isWorking: Bool) {
-            m.store.update { $0.apply(.session(SessionInfo(id: id, name: "Dağıtım hattı", project: "dagitim", isEnabled: true, isOnline: true, isWorking: isWorking, lastActivityAt: now))) }
+            m.store.update { $0.apply(.session(SessionInfo(id: id, name: "Dağıtım hattı", project: "dagitim", isEnabled: true, isOnline: true, lastActivityAt: now))) }
+            act(id, isWorking ? "writing" : "idle", in: m)
         }
         func call(_ result: CallRecord.Result, isOutgoing: Bool, seconds: Int? = nil, ago: Millis) {
             m.store.update { $0.add(CallRecord(id: "t-c\(ago)", requestId: "", sessionId: id, name: "Dağıtım hattı", at: now - ago * minute, isOutgoing: isOutgoing, result: result, seconds: seconds)) }

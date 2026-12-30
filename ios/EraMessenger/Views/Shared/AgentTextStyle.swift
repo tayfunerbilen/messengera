@@ -10,7 +10,7 @@ extension AgentText {
         var out = text
         for run in text.runs {
             if run.link != nil {
-                out[run.range].foregroundColor = .accentColor
+                out[run.range].foregroundColor = .accentText
                 out[run.range].underlineStyle = .single
             }
             // Shows where the code begins and ends, as the marks did.

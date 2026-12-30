@@ -35,6 +35,8 @@ struct Life: Sendable {
     var tellsActivity = false
     /// Claude Code itself. Nil for older plugins, which do not name it.
     var process: ProcessMark?
+    /// Since when it is this one.
+    var processSince: Millis = 0
     var commandAt: Millis = 0
     /// Since when no command of the session waits here. Nil while one does, and before the first.
     var quietSince: Millis?
@@ -96,6 +98,7 @@ extension Service {
     /// Changes nothing but the activity.
     func updateActivity(_ i: ActivityInput) throws {
         guard let s = session(i.sessionId) else { throw EraFailure("Bu sohbet tanınmıyor.") }
+        guard !hasEnded(i.sessionId) else { throw EraFailure(Self.hasEnded) }
         seen(i.sessionId, pid: i.pid)
         life[i.sessionId, default: Life()].tellsActivity = true
         life[i.sessionId]?.heardAt = now
@@ -173,18 +176,31 @@ extension Service {
 
     // MARK: Reachable or not
 
-    /// The plugin asked for something, so its session is alive, whatever we thought before.
+    /// It said goodbye, or its process is gone. Only its plugin's `session` brings it back.
+    func hasEnded(_ id: String) -> Bool { session(id)?.away?.reason == .closed }
+
+    /// The plugin asked for something, so its session is alive, whatever we thought before. Each command is a process of its own:
+    /// one that was sent before the goodbye can arrive after it, and proves nothing.
     func seen(_ id: String, pid: Int32? = nil) {
         contact[id] = now
+        guard !hasEnded(id) else { return }
         guard let i = state.sessions.firstIndex(where: { $0.info.id == id }), state.sessions[i].hasPlugin else { return }
         life[id, default: Life()].commandAt = now
         life[id]?.isFrozen = false
         if let pid, life[id]?.process?.id != pid {
             life[id]?.process = deps.process(pid)
+            life[id]?.processSince = now
             state.sessions[i].process = life[id]?.process
         }
         if session(id)?.info.isOnline == false { updateSession(id) { $0.info.isOnline = true; $0.offlineSince = nil; $0.setAway(nil, at: now) } }
         if life[id]?.told?.phase == .waitingAtMac { tell(id) }
+    }
+
+    /// The conversation goes on in another process that runs: the goodbye of the older one takes back only what that one still asked.
+    func isSucceeded(_ id: String, pid: Int32?) -> Bool {
+        guard let pid, let l = life[id], let p = l.process, p.id != pid, deps.process(p.id) == p else { return false }
+        for r in state.requests where r.isFromPlugin && r.request.sessionId == id && r.request.createdAt < l.processSince { close(r.request.id, as: .cancelled) }
+        return true
     }
 
     /// The session cannot be reached any more. It may have messages in its hands that nobody read, so they are offered again.
@@ -195,12 +211,17 @@ extension Service {
             life[id]?.process = nil
             state.sessions[i].process = nil
         }
-        updateSession(id) { $0.info.isOnline = false; $0.offlineSince = now; $0.setAway(reason, at: now) }
+        updateSession(id) { $0.info.isOnline = false; $0.offlineSince = $0.offlineSince ?? now; $0.setAway(reason, at: now) }
         for i in state.inbox.indices where state.inbox[i].sessionId == id { state.inbox[i].handedOutAt = nil }
     }
 
+    /// One that fell silent can still turn out to be closed: a program that hangs is often ended by hand.
+    private func canEnd(_ s: StoredSession) -> Bool {
+        s.hasPlugin && (s.info.isOnline || s.away?.reason == .silent && life[s.info.id]?.process != nil)
+    }
+
     func checkLives(_ t: Millis) {
-        for s in state.sessions where s.hasPlugin && s.info.isOnline {
+        for s in state.sessions where canEnd(s) {
             let id = s.info.id, l = life[id] ?? Life()
             guard let p = l.process else {
                 // An older plugin does not say who it is: only a long silence tells.
@@ -211,7 +232,7 @@ extension Service {
                 goAway(id, .closed)
                 continue
             }
-            guard s.info.isEnabled, isSilent(id, l, t) else { continue }
+            guard s.info.isOnline, s.info.isEnabled, isSilent(id, l, t) else { continue }
             if window.isOpen, let since = window.firstSeenAt, l.commandAt > since - Self.renewal(.working) - Self.windowSlack {
                 life[id]?.isFrozen = true
                 tell(id)
@@ -317,10 +338,10 @@ extension Service {
     /// Everything here that becomes due.
     func livesWake(_ t: Millis) -> [Millis] {
         var times: [Millis] = []
-        for s in state.sessions where s.hasPlugin && s.info.isOnline {
+        for s in state.sessions where canEnd(s) {
             guard let l = life[s.info.id] else { continue }
             if l.process != nil { times.append(lastTick + Self.processCheck) }
-            if let since = l.quietSince { times.append(max(since, l.commandAt) + Self.quietLimit) }
+            if s.info.isOnline, let since = l.quietSince { times.append(max(since, l.commandAt) + Self.quietLimit) }
         }
         for l in life.values {
             if l.doing != nil, l.tellsActivity { times.append(l.heardAt + Self.activityLife) }

@@ -28,3 +28,44 @@ describe('a permission to read a picture from the phone', () => {
     })
   }
 })
+
+/** A turn ended while the service was away, and the plugin was loaded anew before it was back. */
+describe('the last words of a turn', () => {
+  for (const [version, last] of [
+    ['today', { messageId: 'last-bubble', text: 'Bitti.' }],
+    ['0.5.0', 'Bitti.'],
+  ] as const) {
+    test(`kept by version ${version} reach the phone`, async ($, on) => {
+      const state: Record<string, unknown> = { isOn: true, isOnPhone: true, ended: { turn: 3, answer: 'Bitti.', isAsked: true, last } }
+      const messages: { text?: string; isLast?: boolean }[] = []
+      const ran = (argv: readonly string[], input = '{}') => {
+        if (argv[2] === 'message') messages.push(JSON.parse(input))
+        return { exitCode: 0, stdout: '{"enabled":true,"phonePaired":true,"messages":[]}', stderr: '' }
+      }
+      on('state.get', (_, e) => ({ value: { value: state[e.key], version: 1 } }))
+      on('state.set', (_, e) => {
+        state[e.key] = e.value
+        return { value: { isSet: true, version: 1 } }
+      })
+      mock.env(on, { HOME })
+      mock.clock(on)
+      on('fs.exists', () => ({ value: true }))
+      on('session.id', () => ({ value: 's1' }))
+      on('session.cwd', () => ({ value: '/work' }))
+      on('ui.status', () => ({ value: undefined }))
+      on('command.register', () => ({ value: {} }))
+      on('tool.register', () => ({ value: {} }))
+      on('process.run', (_, e) => ({ value: ran(e.argv, e.stdin) }))
+      on('process.spawn', async function* (_, e) {
+        // Nobody writes from the phone meanwhile.
+        if (e.argv[2] === 'inbox') await new Promise(() => undefined)
+        yield { stream: 'stdout' as const, text: ran(e.argv, e.input).stdout }
+        return { value: { code: 0, signal: null } }
+      })
+      on('session.start', () => ({ cwd: '/work' }))
+      await $.session.start({ cwd: '/work', isInteractive: false })
+      for (let i = 0; i < 2_000 && state.ended !== null; i++) await Promise.resolve()
+      expect(messages.map(m => [m.text, m.isLast])).toEqual([['Bitti.', true]])
+    })
+  }
+})

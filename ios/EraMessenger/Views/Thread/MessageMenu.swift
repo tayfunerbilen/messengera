@@ -17,7 +17,7 @@ struct MessageMenu: View {
 
     var body: some View {
         if message.isFailed {
-            if message.delivery == .failed { Button("Yeniden gönder", systemImage: "arrow.clockwise") { model.resend(message) } }
+            if MessageFailure(message).canResend, model.store.canSend(message.sessionId) { Button("Yeniden gönder", systemImage: "arrow.clockwise") { model.resend(message) } }
             copy
             Divider()
             Button("Sil", systemImage: "trash", role: .destructive) { model.delete(message) }
@@ -93,8 +93,10 @@ struct FailureDialog: ViewModifier {
     @Binding var isPresented: Bool
 
     func body(content: Content) -> some View {
-        content.confirmationDialog(message.delivery == .failed ? "Mesaj gönderilemedi" : "Anlaşılamadı", isPresented: $isPresented, titleVisibility: .visible) {
-            if message.delivery == .failed { Button("Yeniden gönder") { model.resend(message) } }
+        let failure = MessageFailure(message)
+        content.confirmationDialog(Text(verbatim: failure.title), isPresented: $isPresented, titleVisibility: .visible) {
+            if failure.canResend, model.store.canSend(message.sessionId) { Button("Yeniden gönder") { model.resend(message) } }
+            if !message.text.isEmpty { Button("Kopyala") { UIPasteboard.general.string = message.text } }
             Button("Sil", role: .destructive) { model.delete(message) }
             Button("Vazgeç", role: .cancel) {}
         }

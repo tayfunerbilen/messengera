@@ -46,7 +46,7 @@ private struct ReplySymbol: View {
     let progress: CGFloat
 
     var body: some View {
-        Image(systemName: "arrowshape.turn.up.left.fill")
+        Image(systemName: "arrowshape.turn.up.left")
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(progress < 1 ? Color.meta : .accentColor)
             .frame(width: 34, height: 34)

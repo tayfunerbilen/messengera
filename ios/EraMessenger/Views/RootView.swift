@@ -44,14 +44,14 @@ private struct MainView: View {
     private var tabs: some View {
         TabView(selection: Binding { model.tab } set: { model.select($0) }) {
             ChatsTab()
-                .tabItem { Label("Sohbetler", systemImage: "message.fill") }
+                .tabItem { Label("Sohbetler", systemImage: "message").environment(\.symbolVariants, .none) }
                 .badge(model.store.unreadChats.count)
                 .tag(Tab.chats)
             CallsView()
-                .tabItem { Label("Aramalar", systemImage: "phone.fill") }
+                .tabItem { Label("Aramalar", systemImage: "phone").environment(\.symbolVariants, .none) }
                 .tag(Tab.calls)
             SettingsView()
-                .tabItem { Label("Ayarlar", systemImage: "gearshape.fill") }
+                .tabItem { Label("Ayarlar", systemImage: "gearshape").environment(\.symbolVariants, .none) }
                 .tag(Tab.settings)
         }
     }

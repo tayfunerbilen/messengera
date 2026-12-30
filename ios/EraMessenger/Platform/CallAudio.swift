@@ -461,7 +461,12 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
         }
     }
 
-    func setMuted(_ muted: Bool) { q.async { self.isMuted = muted } }
+    func setMuted(_ muted: Bool) {
+        q.async {
+            self.isMuted = muted
+            if muted { self.sound.mute() }
+        }
+    }
 
     private static func tone(frequency: Double, seconds: Double, volume: Float) -> AVAudioPCMBuffer {
         let n = Int(playFormat.sampleRate * seconds)

@@ -45,6 +45,8 @@ final class CallController {
     @ObservationIgnored private var feeds: [(turn: Int, text: String, feed: SpeechFeed)] = []
     /// The newest sentence of the Mac, also after the call.
     @ObservationIgnored private var newest: CallSay?
+    /// The newest call with a Mac that listens along. It wants to know how its texts were heard, also the last one, which nobody answers.
+    @ObservationIgnored private var listeningCall: String?
     /// The turn of the text that is being said. A text that goes on after an interruption keeps it, though the Mac counts on.
     @ObservationIgnored private var textTurn = 0
     /// The newest answer that went out while it was being spoken.
@@ -92,6 +94,7 @@ final class CallController {
         case .callSay(let s):
             guard s.callId == call?.ring.callId else { return }
             if s.turn > newest?.turn ?? 0 || s.callId != newest?.callId { newest = s }
+            if s.listensLive == true { listeningCall = s.callId }
             if let answer, answer.turn.callId != s.callId || answer.turn.turn < s.turn { answer.settle(.over) }
             // Before the machine speaks it, which can be at once.
             if s.voice != nil, !feeds.contains(where: { $0.turn == s.turn }) { feeds = feeds.suffix(3) + [(s.turn, s.text, SpeechFeed())] }
@@ -205,7 +208,7 @@ final class CallController {
                 send(p)
             }
         case .piece(let p): send(p)
-        case .heard(let s): if newest?.callId == s.callId, newest?.listensLive == true { link.send(.callStats(s), ttl: 600) }
+        case .heard(let s): if s.callId == listeningCall { link.send(.callStats(s), ttl: 600) }
         case .silence: run(.silence)
         case .interrupted: run(.audioInterrupted)
         case .resumed: run(.audioResumed)
@@ -386,9 +389,9 @@ final class CallController {
             answer?.settle(.over)
             answer = LiveAnswer(p)
         }
-        // After the call nobody waits for the end of something that does not count.
-        guard answer?.state != .refused, p.isCancelled != true || call?.ring.callId == p.callId else { return }
-        link.send(.callAudio(p), ttl: 30)
+        // After the call nobody waits for the end of something that does not count. During it the Mac must know that the text goes on, whatever it missed.
+        guard p.isCancelled == true ? call?.ring.callId == p.callId : answer?.state != .refused else { return }
+        link.send(.callAudio(p), ttl: 30, group: answer?.group)
     }
 
     /// The end of an answer that went out as pieces. Nil when it did not.
@@ -396,6 +399,9 @@ final class CallController {
         guard let last else { return nil }
         send(last)
         answer?.recording = r
+        var end = last
+        (end.audio, end.isCancelled) = (Data(), true)
+        answer?.cancellation = end
         return answer
     }
 
@@ -412,19 +418,29 @@ final class CallController {
             if await live.arrives(within: 3) || live.isUploaded { return }
             live.isUploaded = true
         }
-        await upload(callId, turn, r.wav, r.durationMs, r.interrupts)
+        await upload(callId, turn, r, live)
     }
 
-    private func upload(_ callId: String, _ turn: Int, _ wav: Data, _ ms: Int, _ interrupts: Bool?) async {
+    private func upload(_ callId: String, _ turn: Int, _ r: LiveAnswer.Recording, _ live: LiveAnswer?) async {
         for wait in [0.6, 1.5, nil] {
-            if let blob = try? await link.upload(wav) {
-                link.send(.callUtterance(CallUtterance(callId: callId, turn: turn, audioBlobId: blob, durationMs: ms, interrupts: interrupts)), ttl: 120)
+            let blob = try? await link.upload(r.wav)
+            // The pieces arrived after all.
+            if let live, live.state == .received { return live.isUploaded = false }
+            if let blob {
+                link.send(.callUtterance(CallUtterance(callId: callId, turn: turn, audioBlobId: blob, durationMs: r.durationMs, interrupts: r.interrupts, heardChars: live?.heardChars)), ttl: 120)
                 return
             }
             if let wait { try? await Task.sleep(for: .seconds(wait)) }
         }
         // Not to be mentioned in the next call.
-        if call?.ring.callId == callId { run(.uploadFailed(turn: turn)) }
+        guard call?.ring.callId == callId else { return }
+        if let live, let end = live.cancellation {
+            // The user will say it again, perhaps differently: this one must not arrive later.
+            live.settle(.over)
+            link.withdraw(live.group)
+            link.send(.callAudio(end), ttl: 30)
+        }
+        run(.uploadFailed(turn: turn))
     }
 
     /// Ringing in the background: keep running until the call is over and its last message is out.

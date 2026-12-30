@@ -19,13 +19,13 @@ struct CallControls: View {
                     if !isOneRow { button(" ", "xmark", fill: .clear) {}.hidden() }
                     HStack(alignment: .top, spacing: 0) {
                         button("Vazgeç", "xmark") { model.closeEndedCall() }
-                        button("Tekrar ara", "phone.fill", fill: Color(.systemGreen)) { model.callAgain() }
+                        button("Tekrar ara", "phone", fill: Color(.systemGreen)) { model.callAgain() }
                     }
                 } else {
                     HStack(alignment: .top, spacing: 0) {
                         speaker
-                        button("Mesaj", "message.fill") { model.showChatDuringCall() }
-                        button("Sessiz", "mic.slash.fill", isOn: scene.call?.isMuted == true) { model.calls.setMuted(scene.call?.isMuted != true) }
+                        button("Mesaj", "message") { model.showChatDuringCall() }
+                        button("Sessiz", "mic.slash", isOn: scene.call?.isMuted == true) { model.calls.setMuted(scene.call?.isMuted != true) }
                         if isOneRow { hangUp }
                     }
                     if !isOneRow { hangUp }
@@ -52,8 +52,8 @@ struct CallControls: View {
     /// Switches between the ear and the speaker. With headphones or a car the user chooses from the list of the system.
     @ViewBuilder private var speaker: some View {
         let (title, symbol) = switch model.calls.route {
-        case .external(let name, let isCar): (name, isCar ? "car.fill" : "headphones")
-        case .earpiece, .speaker: ("Hoparlör", "speaker.wave.3.fill")
+        case .external(let name, let isCar): (name, isCar ? "car" : "headphones")
+        case .earpiece, .speaker: ("Hoparlör", "speaker.wave.3")
         }
         let button = button(title, symbol, isOn: model.calls.route == .speaker) { model.calls.toggleSpeaker() }
         if model.calls.hasOtherDevices {

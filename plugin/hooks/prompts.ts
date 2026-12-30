@@ -25,10 +25,12 @@ export type Prompt = {
 /**
  * `kept`: not given to the session yet. `queued`: Claude Code holds it until the next step.
  * `refused`: the person stopped Claude at the Mac, so it takes nothing for now. `entered`: in the conversation, but no request to the model has begun since.
+ * `withdrawn`: it must not enter any more.
  */
-type Step = 'kept' | 'queued' | 'refused' | 'entered'
+type Step = 'kept' | 'queued' | 'refused' | 'entered' | 'withdrawn'
 
-type Waiting = Prompt & { step: Step; text?: string; tries: number; isDelayed: boolean; isOrphan?: boolean; isSettling?: boolean; inTool?: boolean }
+/** `isUncertain`: left by version 0.5.0, which did not note whether Claude Code holds it. It goes in once more only if the service still offers it. */
+type Waiting = Prompt & { step: Step; text?: string; errors: number; isDelayed: boolean; isOrphan?: boolean; isSettling?: boolean; inTool?: boolean; isUncertain?: boolean }
 
 type Claude = {
   /** Claude works, or its last question has not reached the phone yet. */
@@ -56,10 +58,12 @@ const LONGEST_WAIT_MS = 8 * 86_400_000
  */
 export class Prompts {
   private list: Waiting[] = []
-  private isFlushing = false
   private writes: Promise<unknown> = Promise.resolve()
   /** Settled, but the service does not know it yet and may offer them again. */
   private untold = new Set<string>()
+  /** Claude Code still holds these, although they were withdrawn. It offers no way to take them back, so they are stopped at the door. */
+  private strays = new Set<Waiting>()
+  private flushing: { cancel: () => void } | undefined
 
   constructor(private readonly claude: Claude) {}
 
@@ -74,31 +78,64 @@ export class Prompts {
     const queued = await session.queued()
     for (const entry of await session.received()) {
       if (entry.delivered !== undefined || entry.text === undefined || this.list.some(p => p.id === entry.id)) continue
-      const isQueued = queued?.includes(entry.id) === true
-      if (!queued && !entry.isOwn && !entry.isEntered) continue
+      // Only version 0.5.0 kept no time. It kept no queue either, so this may be the process that holds the words.
+      const isUncertain = !queued && entry.at === undefined
+      const isQueued = isUncertain || queued?.includes(entry.id) === true
+      if (!queued && !isUncertain && !entry.isOwn && !entry.isEntered) continue
       const { id, text, later = text, at = Date.now(), isAlone, isOwn, isFromPlugin } = entry
-      this.list.push({ id, now: later, later, at, isAlone, isOwn, isFromPlugin, text, step: entry.isEntered ? 'entered' : isQueued ? 'queued' : 'kept', tries: 0, isDelayed: true, isOrphan: isQueued })
+      this.list.push({ id, now: later, later, at, isAlone, isOwn, isFromPlugin, text, step: entry.isEntered ? 'entered' : isQueued ? 'queued' : 'kept', errors: 0, isDelayed: true, isOrphan: isQueued, isUncertain })
     }
     await this.saveQueue()
+    // With their time, or the next word would push them out.
+    for (const p of this.list) if (p.isUncertain) await this.save(p)
     this.flush()
   }
 
   /** The process goes on with another conversation. */
   async clear() {
+    // What has not entered stays unread, and comes again when its own conversation goes on.
+    this.withdraw(() => true)
     this.list = []
     this.claude.isRefusing(false)
     await this.writes
     await this.session?.keepQueued(null)
   }
 
+  /** Calls are off, and the phone is told that its waiting messages fail: none of them may enter later. What the user decided there still does. */
+  async giveUp() {
+    const given = this.withdraw(p => !p.isOwn)
+    if (given.length === 0) return
+    this.showRefusal()
+    void this.saveQueue()
+    await Promise.all(given.map(({ id }) => this.write(id, { id, delivered: false })))
+  }
+
+  private withdraw(isMeant: (p: Waiting) => boolean) {
+    const gone = this.list.filter(p => p.step !== 'entered' && isMeant(p))
+    for (const p of gone) {
+      if (p.step === 'queued') this.strays.add(p)
+      p.step = 'withdrawn'
+    }
+    this.list = this.list.filter(p => !gone.includes(p))
+    return gone
+  }
+
+  /** Whether this prompt was withdrawn while Claude Code held it. Asked once for each that comes, after `find`. */
+  isStray(text: string) {
+    const stray = [...this.strays].find(p => p.text === text)
+    return stray !== undefined && this.strays.delete(stray)
+  }
+
   /** What became of a message that the service offers. An earlier process may have received it and never brought it in: then only `at` is known. */
   async known(id: string): Promise<{ isOnItsWay?: boolean; delivered?: boolean; at?: number }> {
-    if (this.untold.has(id) || this.list.some(p => p.id === id)) return { isOnItsWay: true }
+    const waiting = this.list.find(p => p.id === id)
+    if (waiting) waiting.isUncertain = false
+    if (waiting || this.untold.has(id)) return { isOnItsWay: true }
     return (await this.session.received()).find(m => m.id === id) ?? {}
   }
 
   async add(prompt: Prompt) {
-    const waiting: Waiting = { ...prompt, step: 'kept', tries: 0, isDelayed: this.claude.isLimited() }
+    const waiting: Waiting = { ...prompt, step: 'kept', errors: 0, isDelayed: this.claude.isLimited() }
     this.list.push(waiting)
     await this.save(waiting)
     this.flush()
@@ -106,7 +143,7 @@ export class Prompts {
 
   /** The words went into an open dialog or call: Claude reads them as the result of that tool. */
   async addToTool(prompt: Prompt) {
-    const waiting: Waiting = { ...prompt, step: 'entered', tries: 0, isDelayed: false, inTool: true }
+    const waiting: Waiting = { ...prompt, step: 'entered', errors: 0, isDelayed: false, inTool: true }
     this.list.push(waiting)
     await this.save(waiting)
   }
@@ -127,11 +164,12 @@ export class Prompts {
   }
 
   /** Gives the session everything that waits, in order. In a timer, because inside a hook Claude Code refuses it. */
-  flush() {
-    if (this.isFlushing || !this.isWaiting()) return
-    this.isFlushing = true
-    this.session.after(0, () => {
-      this.isFlushing = false
+  flush(ms = 0) {
+    // A pending one is never put off.
+    if (!this.isWaiting() || (this.flushing && ms > 0)) return
+    this.flushing?.cancel()
+    this.flushing = this.session.after(ms, () => {
+      this.flushing = undefined
       if (this.claude.isLimited()) return
       for (const p of this.list) if (p.step === 'kept' || p.step === 'refused') this.submit(p)
     })
@@ -140,16 +178,16 @@ export class Prompts {
   private submit(p: Waiting) {
     // An instruction must not overtake an earlier one that waits for the end of the turn.
     const isAlone = this.list.slice(0, this.list.indexOf(p) + 1).some(q => q.isAlone && q.step !== 'entered')
-    p.text = asLate(p.isDelayed || p.tries > 0 || this.claude.isBusy() ? p.later : p.now, p.at)
+    p.text = asLate(p.isDelayed || this.claude.isBusy() ? p.later : p.now, p.at)
     p.step = 'queued'
     p.isOrphan = false
-    p.tries += 1
+    p.isDelayed = true
     void this.save(p)
     void this.saveQueue()
     this.session.submit({ text: p.text, ...(!p.isFromPlugin && { asUser: true }), ...(!isAlone && { wait: false }) }).then(
       entered => (entered.drop === undefined ? this.enter(p) : this.refuse(p, entered.drop)),
       () => this.fail(p),
-    )
+    ).finally(() => this.strays.delete(p))
   }
 
   /** The prompt of ours that is entering now. */
@@ -179,26 +217,33 @@ export class Prompts {
     if (p.step !== 'queued') return
     if (IS_STOPPED.test(drop)) return this.putBack(p)
     // The stop itself is told a moment after the refusal, in case Claude Code words that one differently some day.
-    this.session.after(1_000, () => (this.claude.wasStopped() ? this.putBack(p) : void this.settle(p, false)))
+    this.session.after(1_000, () => {
+      if (p.step !== 'queued') return
+      if (this.claude.wasStopped()) this.putBack(p)
+      else void this.settle(p, false)
+    })
   }
 
+  /** Being refused after a stop is no error, however often it happens. */
   private putBack(p: Waiting) {
     p.step = 'refused'
+    p.errors = 0
     void this.saveQueue()
     this.showRefusal()
   }
 
   private fail(p: Waiting) {
     if (p.step !== 'queued') return
-    if (p.tries >= MOST_ERRORS) return void this.settle(p, false)
+    p.errors += 1
+    if (p.errors >= MOST_ERRORS) return void this.settle(p, false)
     p.step = 'kept'
     void this.saveQueue()
-    this.session.after(2_000 * p.tries, () => this.flush())
+    this.session.after(2_000 * p.errors, () => this.flush())
   }
 
   /** The person stopped Claude: what an earlier copy of this plugin had queued is gone, and nobody was told. */
   dropOrphans() {
-    for (const p of this.list) if (p.isOrphan && p.step === 'queued') this.putBack(p)
+    for (const p of this.list) if (p.isOrphan && !p.isUncertain && p.step === 'queued') this.putBack(p)
   }
 
   /** Idle means that Claude Code holds nothing any more: an earlier copy's prompt has entered unseen, or it is lost. */
@@ -209,6 +254,8 @@ export class Prompts {
     for (const p of orphans) {
       if (p.step !== 'queued') continue
       if (said.some(text => text.includes(p.text!))) void this.settle(p, true)
+      // Given up long ago perhaps. If not, the service offers it again.
+      else if (p.isUncertain) this.list = this.list.filter(q => q !== p)
       else p.step = 'kept'
     }
     this.flush()

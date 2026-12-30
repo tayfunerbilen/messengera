@@ -666,9 +666,10 @@ import Testing
     @Test func switchingOffWhileARequestIsBeingCreated() async throws {
         let gate = AsyncStream.makeStream(of: Void.self)
         let b = try await Bench(adjust: { $0.sessionName = { _, _ in for await _ in gate.stream { break }; return nil } })
-        _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: "x", enabled: true, online: false)
+        _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: "x", enabled: true, online: true)
+        b.clock.advance(1)
         let creating = Task { try await b.service.createRequest(b.input(), fromPlugin: true) }
-        _ = try await eventually { await b.service.session("s1")?.info.isOnline == true ? true : nil }
+        _ = try await eventually { await b.service.session("s1")?.info.lastActivityAt == b.clock.now ? true : nil }
         _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: "x", enabled: false, online: true)
         gate.continuation.finish()
         await #expect(throws: EraFailure("Bu sohbette aramalar kapatıldı.")) { try await creating.value }

@@ -26,7 +26,7 @@ struct Recording {
     var isGuessing = false
     let startedAt: Millis
     var lastAt: Millis
-    /// Characters of the text that can have been heard when the user began to speak over it.
+    /// Characters of the text that can have been heard when the user began to speak over it. Holds for the whole recording too, which comes much later.
     var heardChars: Int?
 
     static let patience: Millis = 10_000
@@ -58,28 +58,29 @@ extension Service {
         }
         guard c.phase == .active, !c.isBusy, v.turn == c.turn, let conversation = c.conversation, c.lastSay?.listensLive == true else { return }
         if recording?.turn != v.turn || v.take > recording?.take ?? 0 {
+            if let r = recording, r.turn == v.turn { noteHold(r, until: now - Millis(v.durationMs)) }
             dropRecording()
             recording = Recording(turn: v.turn, take: v.take, startedAt: now, lastAt: now)
+            recording?.heardChars = v.heardChars.map { max(0, $0) } ?? (v.interrupts == true ? call.map { heardChars($0, before: Millis(v.durationMs)) } : nil)
         }
-        guard var r = recording, r.take == v.take else { return }
-        switch r.phase {
-        case .over, .spoilt: return
-        case .abandoned: return spoil(v)
-        case .open: break
-        }
+        guard var r = recording, r.take == v.take, r.phase != .over else { return }
         if v.isCancelled == true {
-            call?.heldTime += v.interrupts == true ? now - r.startedAt : 0
+            noteHold(r, until: now)
             dropRecording()
             recording = r
             recording?.phase = .over
             return
+        }
+        switch r.phase {
+        case .over, .spoilt: return
+        case .abandoned: return spoil(v)
+        case .open: break
         }
         guard v.seq >= r.next else { return }
         guard v.seq == r.next, r.samples.count * 2 < Self.maxAudio else { return spoil(v) }
         if v.seq == 0 {
             // They are answering, so the time for an answer begins anew.
             call?.deadline = now + Self.replyTime
-            if v.interrupts == true { r.heardChars = heardChars(c, before: Millis(v.durationMs)) }
         }
         let wasPausing = r.isPausing, hadGuess = r.isGuessing
         if !v.audio.isEmpty {
@@ -123,8 +124,9 @@ extension Service {
 
     private func spoil(_ v: CallVoice) {
         log.write("a piece of turn \(v.turn), take \(v.take) is missing; the phone sends the recording")
+        let r = recording
         dropRecording()
-        recording = Recording(turn: v.turn, take: v.take, phase: .spoilt, startedAt: now, lastAt: now)
+        recording = Recording(turn: v.turn, take: v.take, phase: .spoilt, startedAt: r?.startedAt ?? now, lastAt: now, heardChars: r?.heardChars)
         hint(v, isReceived: false)
     }
 
@@ -143,10 +145,15 @@ extension Service {
         guard let r = recording, case .open = r.phase, t - r.lastAt >= Recording.patience else { return }
         log.write("nothing more came of turn \(r.turn), take \(r.take)")
         dropRecording()
-        recording = Recording(turn: r.turn, take: r.take, phase: .abandoned, startedAt: r.startedAt, lastAt: t)
+        recording = Recording(turn: r.turn, take: r.take, phase: .abandoned, startedAt: r.startedAt, lastAt: t, heardChars: r.heardChars)
     }
 
-    /// What can have been heard of the last text, at most, when a recording of this length began.
+    /// The text stood still while this was recorded.
+    private func noteHold(_ r: Recording, until end: Millis) {
+        if r.heardChars != nil, r.phase != .over { call?.heldTime += max(0, end - r.startedAt) }
+    }
+
+    /// What can have been heard of the last text, at most, when a recording of this length began. Only right for a recording that has just come in.
     func heardChars(_ c: Call, before duration: Millis) -> Int { c.heardChars + Self.spokenChars(in: now - c.saidAt - c.heldTime - duration) }
 
     // MARK: Guessing

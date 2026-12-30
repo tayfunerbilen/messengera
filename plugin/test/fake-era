@@ -5,7 +5,7 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
               "late": seconds until its reply after that, "answers": [{"match": {...}, "after": seconds,
               "status": "decided", "outcome": {...}}]}   the first unused match answers a request
              "refused": {"name.ext": reason}, "convert": seconds until files are prepared,
-             "old": a service that knows neither `activity` nor ids of the plugin,
+             "old": a service that knows neither `activity` nor `files` nor ids of the plugin,
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
 answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
@@ -100,6 +100,8 @@ def main():
         fail("Messengera servisi çalışmıyor.", 3)
     if command == "activity" and script().get("old"):
         fail("Bilinmeyen komut: plugin.activity")
+    if command == "files" and script().get("old"):
+        fail("Kullanım: era plugin session|request|wait|cancel|inbox|message|ack")
     if command == "activity":
         return {}
     if command == "session":
