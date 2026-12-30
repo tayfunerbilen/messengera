@@ -1,4 +1,4 @@
-import type { Choice, Draft, Outcome, Question } from './era'
+import type { Choice, Draft, Outcome, Question, RefusedFile } from './era'
 import { denial } from './words'
 import type { Unanswered } from '../types'
 
@@ -39,6 +39,11 @@ export type CallInput = {
   risk?: 'low' | 'medium' | 'high'
   yes?: string
 }
+
+/** One file named in two ways goes once. A ~ is left to the service. */
+export const absolutePaths = (paths: readonly string[], cwd: string) => [
+  ...new Set(paths.map(path => (/^(\/|~\/)/.test(path) ? path : `${cwd}/${path}`).replace(/\/(\.?\/)+/g, '/'))),
+]
 
 export function callDraft(input: CallInput, cwd: string): Draft {
   return {
@@ -238,6 +243,15 @@ export function failedNote(kind: string, details = ''): string {
   if (kind !== 'rate_limit') return 'Claude bir hatadan dolayı durdu.'
   const until = resetTime(details)
   return until ? `Kullanım sınırına ulaşıldı. ${until} devam eder.` : 'Kullanım sınırına ulaşıldı.'
+}
+
+export const sentence = (words: string) => `${words.replace(/[.\s]*$/, '')}.`
+
+/** The line about files that do not reach the phone. Some reasons name the file themselves. */
+export function refusedNote(refused: readonly RefusedFile[]): string | undefined {
+  if (refused.length === 0) return undefined
+  const reasons = refused.map(({ file, reason }) => sentence(reason.includes(file) ? reason : `${file}: ${reason}`))
+  return `${refused.length === 1 ? 'Bir' : refused.length} dosya gönderilemedi. ${reasons.join(' ')}`
 }
 
 /** "resets 3pm" → "15.00'te". Undefined for another day: the hour alone would be wrong. */

@@ -77,6 +77,8 @@ public struct Question: Codable, Sendable, Hashable, Identifiable {
 
 /// `id` is also the relay blob id. `number` is what the user says aloud ("2 numaralı görsel"), from 1.
 public struct Attachment: Codable, Sendable, Hashable, Identifiable {
+    /// How the phone shows it. A picture is only what every iPhone can draw; an SVG, for example, is a file.
+    public enum Kind: Sendable { case image, video, audio, file }
     public var id: String
     public var number: Int
     public var name: String
@@ -84,9 +86,40 @@ public struct Attachment: Codable, Sendable, Hashable, Identifiable {
     public var size: Int
     public var width: Int?
     public var height: Int?
-    public init(id: String, number: Int, name: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil) {
+    /// Of a video or a sound.
+    public var durationMs: Int?
+    /// Loudness of a sound from 0 to 100, for the waveform; at most 60 values.
+    public var levels: [Int]?
+    /// The blob with a still picture (JPEG) of a video.
+    public var poster: String?
+    public init(id: String, number: Int, name: String, mime: String, size: Int, width: Int? = nil, height: Int? = nil,
+                durationMs: Int? = nil, levels: [Int]? = nil, poster: String? = nil) {
         self.id = id; self.number = number; self.name = name; self.mime = mime
         self.size = size; self.width = width; self.height = height
+        self.durationMs = durationMs; self.levels = levels; self.poster = poster
+    }
+
+    public var kind: Kind {
+        switch mime {
+        case "image/png", "image/jpeg": .image
+        case "video/mp4": .video
+        case let m where m.hasPrefix("audio/"): .audio
+        default: .file
+        }
+    }
+    /// Every blob that belongs to it.
+    public var blobs: [String] { [id] + [poster].compactMap(\.self) }
+}
+
+public extension [Attachment] {
+    /// "Fotoğraf", "3 video", "rapor.pdf", "4 dosya": what stands in a chat list and a notification when there are no words.
+    var summary: String {
+        guard let first else { return "" }
+        let kinds = Set(map(\.kind))
+        guard kinds.count == 1 else { return "\(count) dosya" }
+        let word = switch first.kind { case .image: "Fotoğraf"; case .video: "Video"; case .audio: "Ses kaydı"; case .file: first.name }
+        guard count > 1 else { return word }
+        return first.kind == .file ? "\(count) dosya" : "\(count) \(word.lowercased(with: Locale(identifier: "tr_TR")))"
     }
 }
 

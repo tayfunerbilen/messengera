@@ -56,6 +56,14 @@ Yazdıkların oturuma senin mesajın olarak girer.
 - Gönderdiğin fotoğraflar Mac'te `~/.era/inbox` klasörüne kaydedilir. Claude onlara izin sormadan bakar, aramalar açık olduğu sürece.
 - Sesli mesajların yazıya dökülmüş hali gider.
 
+### Claude dosya verince
+
+Aramalar açıkken Claude'un oturumda sana verdiği her dosya (`SendUserFile`) telefondaki sohbete de düşer: ses ve video uygulamada oynar, fotoğraf görünür, PDF gibi dosyalar dokununca açılır. Telefon çalmaz; bilgisayar başındaysan sessizce gelir.
+
+- Bu aracın bulunmadığı yerde (terminal) Claude aynı işi eklentinin `send_files` aracıyla yapar. İzin penceresi açılmaz: dosya yalnızca senin eşleştirdiğin telefona gider.
+- Uzun bir videonun hazırlanması bir dakikayı aşabilir. O sırada Claude çalışmayı ve yazmayı sürdürür, video hazır olunca gelir.
+- Gönderilemeyen dosya (çok büyük, gizli bilgi içerebilir) tek satırla söylenir: telefondaysan sohbette, değilsen oturumda.
+
 ### Aramada
 
 - Okunan işleme "evet" demen onaydır; Claude'a neyin okunup onaylandığı aynen iletilir ve bir daha sormaması söylenir.
@@ -86,7 +94,9 @@ python3 test/e2e/e2e.py /tmp/callme             # gerçek Claude Code, sahte mod
 python3 test/model/run.py /tmp/callme form      # gerçek model; hesabının kullanımından harcar
 ```
 
-`desktop_` ile başlayan uçtan uca testler Claude Code'u masaüstü uygulaması gibi, terminalsiz çalıştırır. Başka bir Claude Code sürümüyle denemek için `E2E_CLAUDE` değişkenine programın yolunu yaz.
+`desktop_` ile başlayan uçtan uca testler Claude Code'u masaüstü uygulaması gibi, terminalsiz çalıştırır. Adında `engine_` geçenler eklentiyi değil, Claude Code'un çalışan bir işe dışarıdan gelen mesajı nasıl aldığını sınar (`test/e2e/probe`). Başka bir Claude Code sürümüyle denemek için `E2E_CLAUDE` değişkenine programın yolunu yaz. `E2E_JOBS`, aynı anda kaç oturum açılacağını belirler (4).
+
+`SendUserFile` yalnızca hesapla açılan oturumlarda bulunduğu için uçtan uca testlerde yerine `test/e2e/hands-over` geçer.
 
 `test/fake-era`, servisin yerine geçen betiktir. Cevapları `FAKE_ERA_DIR` klasöründeki `script.json` dosyasından okur, her çağrıyı `log.jsonl` dosyasına yazar.
 

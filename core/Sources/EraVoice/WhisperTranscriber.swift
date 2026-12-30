@@ -17,14 +17,15 @@ public protocol Transcriber: Sendable {
 
 public extension Transcriber { func prepare() async {} }
 
-/// Runs `whisper-cli` once per recording.
+/// Asks the warm server, if there is one, and otherwise runs `whisper-cli` once per recording.
 public struct WhisperTranscriber: Transcriber {
     public var whisperPath: String
     public var modelPath: String
     public var timeout: TimeInterval
+    public var server: WhisperServer?
 
-    public init(whisperPath: String, modelPath: String, timeout: TimeInterval = 25) {
-        self.whisperPath = whisperPath; self.modelPath = modelPath; self.timeout = timeout
+    public init(whisperPath: String, modelPath: String, timeout: TimeInterval = 25, server: WhisperServer? = nil) {
+        self.whisperPath = whisperPath; self.modelPath = modelPath; self.timeout = timeout; self.server = server
     }
 
     /// Written like the text we want back: Whisper copies spelling and punctuation from its prompt.
@@ -33,6 +34,7 @@ public struct WhisperTranscriber: Transcriber {
 
     /// Brings the model into the file cache, so the first real answer is not the slow one.
     public func prepare() async {
+        if let server { return await server.prepare(whisperPath: whisperPath, modelPath: modelPath) }
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("era-warm-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: wav) }
         guard (try? Wave.write([Int16](repeating: 0, count: 8000), to: wav)) != nil else { return }
@@ -56,7 +58,10 @@ public struct WhisperTranscriber: Transcriber {
     }
 
     private func run(_ wav: URL, prompt: String) async throws -> String {
-        try await Tool.run(whisperPath, ["-m", modelPath, "-l", "tr", "-nt", "--no-prints", "-t", "8", "--prompt", prompt, wav.path], timeout: timeout)
+        // A recording takes the server a fraction of a second. When it does not answer in a few, `whisper-cli` still has time.
+        if let server, let text = try? await server.text(of: wav, prompt: prompt, timeout: 6) { return text }
+        try Task.checkCancellation()
+        return try await Tool.run(whisperPath, ["-m", modelPath, "-l", "tr", "-nt", "--no-prints", "-t", "8", "--prompt", prompt, wav.path], timeout: timeout)
     }
 
     static func prompt(terms: [String]) -> String {
@@ -151,7 +156,7 @@ enum Vocabulary {
 }
 
 /// The little we need from a WAV file.
-enum Wave {
+public enum Wave {
     struct Unreadable: Error {}
 
     /// Samples of a 16-bit mono PCM file.
@@ -186,15 +191,19 @@ enum Wave {
         levels(try samples(url)).filter { $0 > 0.004 }.count >= 4
     }
 
-    static func write(_ s: [Int16], to url: URL) throws {
-        var d = Data()
+    static func write(_ s: [Int16], to url: URL) throws { try data(s).write(to: url) }
+
+    /// A whole WAV file: 16 kHz, mono, 16-bit.
+    public static func data(_ s: [Int16]) -> Data {
+        var d = Data(capacity: 44 + s.count * 2)
         func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { d.append(contentsOf: $0) } }
         func u16(_ v: Int) { withUnsafeBytes(of: UInt16(v).littleEndian) { d.append(contentsOf: $0) } }
         d.append(Data("RIFF".utf8)); u32(36 + s.count * 2); d.append(Data("WAVEfmt ".utf8))
         u32(16); u16(1); u16(1); u32(16000); u32(32000); u16(2); u16(16)
         d.append(Data("data".utf8)); u32(s.count * 2)
-        for v in s { u16(Int(UInt16(bitPattern: v))) }
-        try d.write(to: url)
+        // Every Mac is little endian.
+        s.withUnsafeBytes { d.append(contentsOf: $0) }
+        return d
     }
 }
 

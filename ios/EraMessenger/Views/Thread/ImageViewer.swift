@@ -1,7 +1,7 @@
 import EraCore
 import SwiftUI
 
-/// Full screen, one picture per page: pinch or double tap to zoom, one tap for the picture alone, pull down to close.
+/// Full screen, one picture or video per page: pinch or double tap to zoom, one tap for the picture alone, pull down to close.
 struct ImageViewer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -21,6 +21,8 @@ struct ImageViewer: View {
     @State private var origin: PhotoOrigin?
     /// The current photo for the share sheet, once it is there.
     @State private var file: URL?
+    /// The place of the one that has just been saved.
+    @State private var saved: Int?
 
     init(photos: [Attachment], start: String, session: String, zoom: Namespace.ID) {
         self.session = session
@@ -35,9 +37,9 @@ struct ImageViewer: View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(photos.indices, id: \.self) { i in
-                    AttachmentImage(attachment: photos[i], maxPixels: 3000, mode: .fit, isZoomable: true) { withAnimation(.fade) { showsControls.toggle() } }
+                    page(i)
                         .containerRelativeFrame([.horizontal, .vertical])
-                        .accessibilityLabel(Text(verbatim: photos.count > 1 ? "Fotoğraf \(i + 1) / \(photos.count)" : "Fotoğraf"))
+                        .accessibilityLabel(Text(verbatim: photos.spoken(i)))
                 }
             }
             .scrollTargetLayout()
@@ -51,17 +53,30 @@ struct ImageViewer: View {
         .background { Color.black.ignoresSafeArea() }
         // VoiceOver could not find hidden buttons again.
         .overlay(alignment: .top) { if isShown { top.transition(.opacity) } }
-        .overlay(alignment: .bottom) { if isShown, let origin, !origin.caption.isEmpty { caption(origin.caption).transition(.opacity) } }
+        .overlay(alignment: .bottom) { if isShown { bottom.transition(.opacity) } }
         .foregroundStyle(.white)
         .statusBarHidden(!isShown)
         .persistentSystemOverlays(isShown ? .automatic : .hidden)
         .environment(\.colorScheme, .dark)
         // Not from the start: the chat behind it would turn dark for a moment while the photo grows (iOS 26 and 27).
         .preferredColorScheme(isOpen ? .dark : nil)
-        .onAppear { isOpen = true }
+        .onAppear {
+            isOpen = true
+            if let photo, photo.kind == .video { play(photo) }
+        }
+        .onDisappear { model.video.stop() }
+        .onChange(of: current) { if model.video.current != photo?.id { model.video.stop() } }
+        // Out of the way while it plays, and back when it stands still.
+        .onChange(of: model.video.isPlaying) { if !model.video.isPlaying { withAnimation(.fade) { showsControls = true } } }
+        .task(id: [model.video.isPlaying, showsControls]) {
+            guard model.video.isPlaying, showsControls else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { withAnimation(.fade) { showsControls = false } }
+        }
         .modifier(ZoomBack(id: photo?.id ?? "", namespace: zoom))
         .task(id: current) {
             file = nil
+            saved = nil
             guard let photo else { return }
             if let new = model.store.state.origin(ofPhoto: photo.id, in: session) { origin = new }
             file = try? await model.images.file(photo)
@@ -69,6 +84,18 @@ struct ImageViewer: View {
         // More or fewer of them would move the page.
         .onChange(of: latest) { if latest.count == photos.count { photos = latest } }
     }
+
+    @ViewBuilder private func page(_ i: Int) -> some View {
+        if photos[i].kind == .video {
+            VideoPage(video: photos[i], showsControls: isShown, onPlay: { play(photos[i]) }, onTap: toggleControls)
+        } else {
+            AttachmentImage(attachment: photos[i], maxPixels: 3000, mode: .fit, isZoomable: true, onTap: toggleControls)
+        }
+    }
+
+    private func toggleControls() { withAnimation(.fade) { showsControls.toggle() } }
+
+    private func play(_ video: Attachment) { model.video.start(video.id) { [images = model.images] in try await images.file(video) } }
 
     private var photo: Attachment? { current.flatMap { photos.indices.contains($0) ? photos[$0] : nil } }
 
@@ -79,14 +106,17 @@ struct ImageViewer: View {
             Button { dismiss() } label: { ViewerSymbol(name: "xmark") }
                 .accessibilityLabel("Kapat")
                 .keyboardShortcut(.cancelAction)
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 if let origin {
                     Text(verbatim: model.store.thread(session).name).font(.header).lineLimit(1)
                     Text(verbatim: "\(When.day(origin.at.date)) \(When.time(origin.at))").font(.headerStatus).monospacedDigit()
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
+            Button { Task { await save() } } label: { ViewerSymbol(name: saved == current ? "checkmark" : "square.and.arrow.down") }
+                .accessibilityLabel(saved == current ? "Fotoğraflar'a kaydedildi" : "Fotoğraflar'a kaydet")
+                .disabled(saved == current)
             ShareLink(item: file ?? URL.temporaryDirectory) { ViewerSymbol(name: "square.and.arrow.up") }
                 .accessibilityLabel("Paylaş")
                 .disabled(file == nil)
@@ -98,13 +128,26 @@ struct ImageViewer: View {
         .background { ViewerShade(edge: .top) }
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 8 : 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func save() async {
+        let place = current
+        if let photo, await Handover.saveToPhotos([photo], from: model.images), place == current { saved = place }
+    }
+
+    @ViewBuilder private var bottom: some View {
+        let caption = origin?.caption ?? "", isMoving = model.video.player != nil
+        if isMoving || !caption.isEmpty {
+            VStack(spacing: Space.l) {
+                if !caption.isEmpty {
+                    Text(verbatim: caption)
+                        .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 8 : 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if isMoving { VideoProgress() }
+            }
             .padding(.horizontal, Space.xl).padding(.top, Space.xxl).padding(.bottom, Space.l)
             .background { ViewerShade(edge: .bottom) }
-            .allowsHitTesting(false)
+            .allowsHitTesting(isMoving)
+        }
     }
 }
 

@@ -31,7 +31,7 @@ private extension Date { var millis: Millis { Millis(timeIntervalSince1970 * 100
         say("2", .user, "Tamam", 2, delivery: .queued)
         #expect(row?.preview == ChatPreview(kind: .own(.queued), text: "Tamam"))
         say("3", .agent, "", 3, pictures: 3)
-        #expect(row?.preview == ChatPreview(kind: .photos, text: "3 fotoğraf"))
+        #expect(row?.preview == ChatPreview(kind: .files(word: "fotoğraf"), text: "3 fotoğraf", symbol: "camera.fill"))
         store.update { $0.add(record("c", at: start + 4)) }
         #expect(row?.preview == ChatPreview(kind: .missedCall, text: "Cevapsız arama") && row?.at == start + 4)
         store.update { $0.apply(.request(request(kind: .call, created: start, prompt: "**Göndereyim mi?**"))) }

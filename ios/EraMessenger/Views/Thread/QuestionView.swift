@@ -63,8 +63,10 @@ private struct QuestionBubble: View {
         let last = request.needsForm ? nil : lines.last.flatMap { $0.kind == .detail && (folds || DetailText.isCode(request)) ? nil : $0.kind }
         Bubble(isMine: false, hasTail: hasTail, isWide: isWide) {
             VStack(alignment: .leading, spacing: 0) {
+                let photos = files.filter(\.isVisual), others = files.filter { !$0.isVisual }
                 if !photos.isEmpty { PhotoGrid(photos: photos, session: request.sessionId, isNumbered: photos.count > 1 && request.choices.contains { $0.label.first?.isNumber == true }).padding(Space.s) }
                 VStack(alignment: .leading, spacing: Space.m) {
+                    if !others.isEmpty { AttachmentRows(files: others) }
                     ForEach(lines) { line in
                         if line.kind == .detail {
                             DetailText(request: request, text: line.text, folds: folds, footer: line.kind == last ? footer : nil) { place?.hold(); showsAll = true }
@@ -79,22 +81,23 @@ private struct QuestionBubble: View {
                     }
                     if last == nil { BubbleText(text: "", footer: footer).accessibilityHidden(true) }
                 }
-                .frame(maxWidth: isWide || !photos.isEmpty ? .infinity : nil, alignment: .leading)
+                .frame(maxWidth: isWide || !files.isEmpty ? .infinity : nil, alignment: .leading)
                 .bubbleFooter(footer)
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: model.store.thread(request.sessionId).name))
         } menu: {
             if let message {
-                MessageMenu(message: message, words: words.all)
+                MessageMenu(message: message, words: words.all, files: files)
             } else {
                 Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = words.all }
                 ShareLink(item: words.all) { Label("Paylaş", systemImage: "square.and.arrow.up") }
+                SaveButtons(files: files)
             }
         }
     }
 
-    private var photos: [Attachment] { request.attachments.isEmpty ? message?.attachments ?? [] : request.attachments }
+    private var files: [Attachment] { request.attachments.isEmpty ? message?.attachments ?? [] : request.attachments }
 
     private func styled(_ line: QuestionWords.Line) -> AttributedString {
         var a = line.kind == .title ? AttributedString(line.text) : AgentText.styled(line.text)

@@ -30,6 +30,8 @@ struct Call {
     var saidAt: Millis = 0
     /// Characters of `lastSay` that the phone can have spoken at most, up to where the user cut in.
     var heardChars = 0
+    /// How long the phone kept `lastSay` on hold for sounds that were no answer. Nothing was heard of it meanwhile.
+    var heldTime: Millis = 0
     /// When the phone, or our own work, counts as gone.
     var deadline: Millis = 0
     /// One of the two devices lost the relay.
@@ -76,9 +78,10 @@ extension Service {
         state.requests[i].isAlertQuiet = nil
         state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: c.ringEndsAt)
         let ring = CallRing(callId: c.id, requestId: requestId, sessionId: r.sessionId, callerName: session(r.sessionId)?.info.name ?? r.sessionName,
-                            hasImages: r.attachments.contains { $0.mime.hasPrefix("image/") }, expiresAt: c.ringEndsAt)
+                            hasImages: r.attachments.contains { $0.kind == .image }, expiresAt: c.ringEndsAt)
         log.write("call \(c.id) rings for \(requestId), attempt \(state.requests[i].attempts)")
-        if macVoice != nil { speaker?.prepare() }
+        getReady()
+        if let opening = deps.opening(r) { makeAhead(opening) }
         push(ring)
         post(.callRing(ring), ttl: TimeInterval(policy.ringTime) / 1000)
         changed()
@@ -114,7 +117,7 @@ extension Service {
         // Something that waits comes first; it is short, and the user can speak over it.
         let first = request?.id ?? nextToDiscuss(c)
         log.write("call \(r.callId) comes from the phone for \(first ?? "a talk")")
-        if macVoice != nil { speaker?.prepare() }
+        getReady()
         if let first { discuss(first, before: "") } else { talk(before: "") }
     }
 
@@ -147,6 +150,7 @@ extension Service {
         c.phase = .active
         call = c
         log.write("call \(id) answered")
+        getReady()
         discuss(c.requestId, before: "")
     }
 
@@ -160,10 +164,13 @@ extension Service {
             log.write("utterance for turn \(u.turn) ignored, now at \(c.turn)")
             return discard(u.audioBlobId)
         }
+        // The pieces of the same answer, if there were any, did not all arrive.
+        dropRecording()
+        answerTimes = TurnTimes(way: .blob, endedAt: now)
         let generation = beginWork()
         call?.isListening = true
         let l = link
-        if u.interrupts == true { call?.heardChars += Self.spokenChars(in: now - c.saidAt - Millis(u.durationMs)) }
+        if u.interrupts == true { call?.heardChars = heardChars(c, before: Millis(u.durationMs)) }
         let heard = call?.heardChars ?? 0
         let spoken = u.interrupts == true ? c.lastSay.map { String($0.text.prefix(heard)) } : nil
         Task { await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken) }
@@ -255,7 +262,7 @@ extension Service {
     }
 
     /// What the call is about: an open request, or nothing but the user's own words.
-    private func subject(_ c: Call) -> EraRequest? { c.talk ?? openRequest(c.requestId)?.request }
+    func subject(_ c: Call) -> EraRequest? { c.talk ?? openRequest(c.requestId)?.request }
 
     private func carryOut(_ outcome: Outcome, _ r: EraRequest, aside: String?) {
         var outcome = outcome
@@ -289,7 +296,7 @@ extension Service {
 
     // MARK: Conversation
 
-    private func beginWork() -> Int {
+    func beginWork() -> Int {
         call?.isBusy = true
         call?.isListening = false
         generations += 1
@@ -361,12 +368,11 @@ extension Service {
             log.write("recording could not be stored")
             return take(Self.deaf("Şu an seni dinleyemiyorum.", about), generation)
         }
-        guard let spoken else { return take(await conversation.hear(wav: file), generation) }
-        take(await conversation.hear(wav: file, over: spoken), generation)
+        take(await conversation.hear(wav: file, over: spoken, early: early(generation)), generation)
     }
 
     /// Without buttons on the screen the user gets another try.
-    private static func deaf(_ why: String, _ r: EraRequest?) -> Step {
+    static func deaf(_ why: String, _ r: EraRequest?) -> Step {
         var step = r?.kind.isChat == true ? Step(text: "\(why) Tekrar söyler misin?", expects: .reply) : Step(text: "\(why) \(elsewhere(r))", expects: .screenApproval)
         // Nothing was understood, so nothing that was told before is lost.
         step.keepsTold = true
@@ -377,7 +383,7 @@ extension Service {
     private static func elsewhere(_ r: EraRequest?) -> String { r?.hasButtons == true ? "Lütfen ekrandan cevapla." : "Cevabını sohbete yazabilirsin." }
 
     /// The result still matters, although the user may have hung up.
-    private func isWanted(_ generation: Int) -> Bool { call?.generation == generation || leaving[generation] != nil }
+    func isWanted(_ generation: Int) -> Bool { call?.generation == generation || leaving[generation] != nil }
 
     private func discard(_ blob: String) {
         let l = link
@@ -386,10 +392,11 @@ extension Service {
 
     /// Acts on what the conversation wants, unless the call moved on in the meantime.
     /// `isHeardKnown`: the transcript is already in the chat and only goes to the call screen.
-    private func take(_ step: Step, _ generation: Int, before: String = "", isHeardKnown: Bool = false) {
+    func take(_ step: Step, _ generation: Int, before: String = "", isHeardKnown: Bool = false) {
         if let old = leaving.removeValue(forKey: generation) { return takeLast(step, old) }
         guard let c = call, c.generation == generation else { return }
         call?.isBusy = false
+        answerTimes?.listenMs = step.listenMs; answerTimes?.thinkMs = step.thinkMs
         if let p = step.problem {
             log.write("conversation problem: \(p)")
             voiceProblem = p
@@ -451,19 +458,24 @@ extension Service {
         guard var c = call else { return }
         c.turn += 1
         c.isBusy = false
-        let s = CallSay(callId: c.id, requestId: c.requestId, turn: c.turn, text: text.trimmingCharacters(in: .whitespaces), expects: expects, heard: heard, showImage: showImage, resumes: resumes, voice: resumes == true ? nil : macVoice)
+        let s = CallSay(callId: c.id, requestId: c.requestId, turn: c.turn, text: text.trimmingCharacters(in: .whitespaces), expects: expects, heard: heard, showImage: showImage, resumes: resumes, voice: resumes == true ? nil : macVoice,
+                        listensLive: expects == .reply || expects == .confirmation ? true : nil)
         c.lastSay = s
         c.saidAt = now
+        c.heldTime = 0
         if resumes != true { c.heardChars = 0 }
         c.deadline = now + Self.speechTime(s.text) + (expects == .nothing ? Self.goodbyeTime : expects == .screenApproval ? Self.approvalTime : Self.replyTime)
+        dropRecording()
         call = c
         post(.callSay(s), ttl: 120)
+        noteAnswer(s)
         if let voice = s.voice { speak(s, voice) }
+        prepareReplies(s)
         changed()
     }
 
     /// The voice of the Mac that the user chose, as long as it is here.
-    private var macVoice: String? { state.phone?.hello.voice.flatMap { v in speaker?.voices.contains { $0.id == v } == true ? v : nil } }
+    var macVoice: String? { state.phone?.hello.voice.flatMap { v in speaker?.voices.contains { $0.id == v } == true ? v : nil } }
 
     /// Sends the sound while it is still being made.
     private func speak(_ s: CallSay, _ voice: String) {
@@ -472,9 +484,10 @@ extension Service {
         let l = log
         speech = Task {
             do {
-                for try await audio in speaker.speak(s.text, voice: voice) {
+                for try await piece in speaker.speak(s.text, voice: voice) {
                     guard !Task.isCancelled else { return }
-                    post(.callSpeech(CallSpeech(callId: s.callId, turn: s.turn, audio: audio)), ttl: 120)
+                    noteSound(s.turn)
+                    post(.callSpeech(CallSpeech(callId: s.callId, turn: s.turn, audio: piece.audio, textEnd: piece.textEnd)), ttl: 120)
                 }
                 guard !Task.isCancelled else { return }
                 post(.callSpeech(CallSpeech(callId: s.callId, turn: s.turn, audio: Data(), isLast: true)), ttl: 120)
@@ -568,6 +581,8 @@ extension Service {
         guard let c = call, c.id == id else { return }
         call = nil
         speech?.cancel(); speech = nil
+        recording = nil
+        writeTimesSoon(c.id)
         // It was talked about; from here on it waits in the chat.
         if c.phase == .active, reason != .failed { stopRinging(c.requestId) }
         state.currentCallId = nil
@@ -592,6 +607,7 @@ extension Service {
             if !settleTold(c), c.ending == nil { ringMissed(c) }
             return finishCall(c.id, reason: .failed, tell: true)
         }
+        checkRecording(t)
         guard t >= c.deadline else { return }
         if let reason = c.ending { return finishCall(c.id, reason: reason, tell: true) }
         if c.isBusy {

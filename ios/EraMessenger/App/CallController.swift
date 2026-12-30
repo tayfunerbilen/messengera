@@ -43,6 +43,14 @@ final class CallController {
     @ObservationIgnored private let kit: CallKitAdapter?
     /// Sound from the Mac for the sentences of this call.
     @ObservationIgnored private var feeds: [(turn: Int, text: String, feed: SpeechFeed)] = []
+    /// The newest sentence of the Mac, also after the call.
+    @ObservationIgnored private var newest: CallSay?
+    /// The turn of the text that is being said. A text that goes on after an interruption keeps it, though the Mac counts on.
+    @ObservationIgnored private var textTurn = 0
+    /// The newest answer that went out while it was being spoken.
+    @ObservationIgnored private var answer: LiveAnswer?
+    /// End of that answer, until the call takes it.
+    @ObservationIgnored private var lastPiece: CallVoice?
     /// Recordings of this call on their way. A hang-up waits for them, because the Mac still acts on what was said last.
     @ObservationIgnored private var uploads: Task<Void, Never>?
     /// The hang-up that waits. The connection must last until it is out.
@@ -83,13 +91,20 @@ final class CallController {
         case .callRing(let r): ring(r, mustReport: nil)
         case .callSay(let s):
             guard s.callId == call?.ring.callId else { return }
+            if s.turn > newest?.turn ?? 0 || s.callId != newest?.callId { newest = s }
+            if let answer, answer.turn.callId != s.callId || answer.turn.turn < s.turn { answer.settle(.over) }
             // Before the machine speaks it, which can be at once.
             if s.voice != nil, !feeds.contains(where: { $0.turn == s.turn }) { feeds = feeds.suffix(3) + [(s.turn, s.text, SpeechFeed())] }
             run(.say(s))
         case .callSpeech(let s):
             guard s.callId == call?.ring.callId else { return }
             feeds.last { $0.turn == s.turn }?.feed.add(s)
-        case .callEnd(let e): run(.macEnded(e))
+        case .callHint(let h):
+            if h.isComplete != nil { audio.hint(h) }
+            if let answer, answer.has(h), let isReceived = h.isReceived { settle(answer, isReceived) }
+        case .callEnd(let e):
+            if answer?.turn.callId == e.callId { answer?.settle(.over) }
+            run(.macEnded(e))
         case .receipt(let r) where r.result != .accepted: run(.tapRefused(r.message))
         default: break
         }
@@ -180,7 +195,17 @@ final class CallController {
         case .voice(let l): meter.voice = l
         case .speechStarted: run(.speechStarted)
         case .cutIn(let id): run(.cutIn(id: id))
-        case .utterance(let d, let ms): run(.utterance(d, durationMs: ms))
+        case .utterance(let d, let ms, let last):
+            lastPiece = last
+            run(.utterance(d, durationMs: ms))
+            // Answered on the screen in the same moment.
+            if var p = lastPiece {
+                (p.audio, p.isCancelled) = (Data(), true)
+                lastPiece = nil
+                send(p)
+            }
+        case .piece(let p): send(p)
+        case .heard(let s): if newest?.callId == s.callId, newest?.listensLive == true { link.send(.callStats(s), ttl: 600) }
         case .silence: run(.silence)
         case .interrupted: run(.audioInterrupted)
         case .resumed: run(.audioResumed)
@@ -200,7 +225,10 @@ final class CallController {
         let turn = call?.say?.turn
         call = machine.active
         if call != nil, ended != nil { ended = nil }
-        if let s = call?.say, s.turn != turn, s.resumes != true { onSay(s) }
+        if let s = call?.say, s.turn != turn, s.resumes != true {
+            textTurn = s.turn
+            onSay(s)
+        }
         effects.forEach(perform)
         if effects.contains(where: { if case .ended = $0 { true } else { false } }) {
             defaults.set(machine.finished, forKey: Self.finishedKey)
@@ -272,28 +300,32 @@ final class CallController {
         case .stopAudio:
             audio.stop()
             audio.setMuted(false)
-        case .speak(let id, let text): audio.speak(id: id, text, from: source(text), hears: call?.mayBeCutShort == true)
-        case .resumeSpeech: audio.resumeSpeech(hears: call?.mayBeCutShort == true)
+        case .speak(let id, let text):
+            let turn = call.flatMap { $0.speech == .say ? CallTurn(callId: $0.ring.callId, turn: textTurn) : nil }
+            audio.speak(id: id, text, from: source(text), hears: call?.mayBeCutShort == true, turn: turn, live: liveTurn)
+        case .resumeSpeech: audio.resumeSpeech(hears: call?.mayBeCutShort == true, live: liveTurn)
         case .stopSpeech: audio.stopSpeech()
         case .ringBack: audio.ringBack()
         case .think: audio.think()
         case .stopThinking: audio.stopThinking()
         case .listen(let seconds):
             meter.reset()
-            audio.listen(noSpeechSeconds: seconds)
+            audio.listen(noSpeechSeconds: seconds, live: liveTurn)
         case .stopListening: audio.stopListening()
         case .upload(let callId, let turn, let wav, let ms):
             let interrupts = call?.isOnHold == true ? true : nil
-            enqueue { await $0.upload(callId, turn, wav, ms, interrupts) }
+            let live = finish(LiveAnswer.Recording(wav: wav, durationMs: ms, interrupts: interrupts), lastPiece)
+            lastPiece = nil
+            enqueue { await $0.deliver(callId, turn, .init(wav: wav, durationMs: ms, interrupts: interrupts), live) }
         case .uploadLastWords(let callId, let turn, let overSpeech):
             let interrupts = overSpeech ? true : nil
             // Asked for at once: the sound stops right after this.
-            let (words, done) = AsyncStream.makeStream(of: (Data, Int).self)
-            audio.lastWords { wav, ms in
-                if let wav { done.yield((wav, ms)) }
+            let (words, done) = AsyncStream.makeStream(of: (LiveAnswer.Recording, CallVoice?).self)
+            audio.lastWords { wav, ms, last in
+                if let wav { done.yield((.init(wav: wav, durationMs: ms, interrupts: interrupts), last)) }
                 done.finish()
             }
-            enqueue { for await (wav, ms) in words { await $0.upload(callId, turn, wav, ms, interrupts) } }
+            enqueue { for await (words, last) in words { await $0.deliver(callId, turn, words, $0.finish(words, last)) } }
         case .schedule(let t, let seconds):
             timers[t]?.cancel()
             timers[t] = Task { [weak self] in
@@ -309,6 +341,7 @@ final class CallController {
             defaults.removeObject(forKey: Self.activeKey)
             UIDevice.current.isProximityMonitoringEnabled = false
             uploads = nil
+            textTurn = 0
             // iOS may have ended the first one while the phone was ringing; without sound the app would now stop before the hang-up is out.
             holdBackground()
             releaseBackground(after: 16)
@@ -341,6 +374,45 @@ final class CallController {
         Task { await task.value; done.finish() }
         Task { try? await Task.sleep(for: .seconds(seconds)); done.finish() }
         for await _ in first {}
+    }
+
+    // MARK: Listening along
+
+    /// Nil when the Mac does not take the answer to its newest sentence while it is being spoken.
+    private var liveTurn: CallTurn? { call.flatMap { c in newest?.listensLive == true ? CallTurn(callId: c.ring.callId, turn: c.lastTurn) : nil } }
+
+    private func send(_ p: CallVoice) {
+        if answer?.has(p) != true {
+            answer?.settle(.over)
+            answer = LiveAnswer(p)
+        }
+        // After the call nobody waits for the end of something that does not count.
+        guard answer?.state != .refused, p.isCancelled != true || call?.ring.callId == p.callId else { return }
+        link.send(.callAudio(p), ttl: 30)
+    }
+
+    /// The end of an answer that went out as pieces. Nil when it did not.
+    private func finish(_ r: LiveAnswer.Recording, _ last: CallVoice?) -> LiveAnswer? {
+        guard let last else { return nil }
+        send(last)
+        answer?.recording = r
+        return answer
+    }
+
+    private func settle(_ a: LiveAnswer, _ isReceived: Bool) {
+        let hadIt = a.state == .received
+        a.settle(isReceived ? .received : .refused)
+        // It lost the answer after all, for example because it was started again.
+        if hadIt, !isReceived, let r = a.recording { enqueue { await $0.deliver(a.turn.callId, a.turn.turn, r, a) } }
+    }
+
+    /// Returns when the Mac has the answer, or when nothing more can be done.
+    private func deliver(_ callId: String, _ turn: Int, _ r: LiveAnswer.Recording, _ live: LiveAnswer?) async {
+        if let live {
+            if await live.arrives(within: 3) || live.isUploaded { return }
+            live.isUploaded = true
+        }
+        await upload(callId, turn, r.wav, r.durationMs, r.interrupts)
     }
 
     private func upload(_ callId: String, _ turn: Int, _ wav: Data, _ ms: Int, _ interrupts: Bool?) async {

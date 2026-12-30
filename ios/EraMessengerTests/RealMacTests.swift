@@ -19,8 +19,8 @@ struct RealMacTests {
         func configureSession(preferSpeaker: Bool) {}
         func start() { Task { @MainActor in onEvent(.route(.speaker)) } }
         func stop() {}
-        func resumeSpeech(hears: Bool) {}
-        func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool) {
+        func resumeSpeech(hears: Bool, live: CallTurn?) {}
+        func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool, turn: CallTurn?, live: CallTurn?) {
             Task { @MainActor in
                 spoken.append(text)
                 if let t = sentAt { delays.append(Date().timeIntervalSince(t)); sentAt = nil }
@@ -31,7 +31,8 @@ struct RealMacTests {
         func ringBack() {}
         func think() {}
         func stopThinking() {}
-        func listen(noSpeechSeconds: Double) {
+        func hint(_ hint: CallHint) {}
+        func listen(noSpeechSeconds: Double, live: CallTurn?) {
             Task { @MainActor in
                 guard !wavs.isEmpty else { return }
                 let w = wavs.removeFirst()
@@ -40,7 +41,7 @@ struct RealMacTests {
             }
         }
         func stopListening() {}
-        func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int) -> Void) { done(nil, 0) }
+        func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int, _ last: CallVoice?) -> Void) { done(nil, 0, nil) }
         func setMuted(_ muted: Bool) {}
         func setSpeaker(_ on: Bool) {}
     }

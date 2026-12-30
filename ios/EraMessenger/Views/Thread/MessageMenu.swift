@@ -1,4 +1,3 @@
-import CoreTransferable
 import EraCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -9,9 +8,11 @@ struct MessageMenu: View {
     let message: ChatMessage
     /// The words of the bubble, where they are not those of the message.
     var words: String?
+    /// What stands in the bubble, where the message does not carry it itself.
+    var files: [Attachment] = []
 
     private var text: String { words ?? message.text }
-    private var photos: [Attachment] { message.voice == nil && words == nil ? message.attachments : [] }
+    private var photos: [Attachment] { message.voice == nil && words == nil ? message.attachments.filter { $0.kind == .image } : [] }
 
     var body: some View {
         if message.isFailed {
@@ -23,6 +24,7 @@ struct MessageMenu: View {
             Button("Yanıtla", systemImage: "arrowshape.turn.up.left") { model.reply(to: message) }
             copy
             share
+            if message.author != .user { SaveButtons(files: words == nil ? message.attachments : files) }
             Divider()
             if model.store.thread(message.sessionId).pinned.contains(where: { $0.id == message.id }) {
                 Button("Sabitlemeyi kaldır", systemImage: "pin.slash") { model.setPinned(false, message: message.id, in: message.sessionId) }
@@ -41,9 +43,8 @@ struct MessageMenu: View {
     }
 
     @ViewBuilder private var share: some View {
-        let files = (message.voice == nil ? photos : message.attachments).map { SharedFile(attachment: $0, images: model.images) }
-        if !files.isEmpty {
-            ShareLink(items: files) { SharePreview($0.name) } label: { Label("Paylaş", systemImage: "square.and.arrow.up") }
+        if words == nil, !message.attachments.isEmpty {
+            ShareFilesButton(files: message.attachments)
         } else if !text.isEmpty {
             ShareLink(item: text) { Label("Paylaş", systemImage: "square.and.arrow.up") }
         }
@@ -59,32 +60,28 @@ struct MessageMenu: View {
     }
 }
 
-/// A picture or the sound of a voice message on its way to another app. It is loaded only when that app takes it.
-struct SharedFile: Transferable {
-    let attachment: Attachment
-    let images: ImageStore
+/// Pictures and videos belong to Photos, everything else to Files.
+struct SaveButtons: View {
+    @Environment(AppModel.self) private var model
+    let files: [Attachment]
 
-    private var type: UTType { UTType(mimeType: attachment.mime) ?? .data }
-    var name: String { type.conforms(to: .audio) ? "Sesli mesaj" : "Fotoğraf" }
-
-    static var transferRepresentation: some TransferRepresentation {
-        file(.mpeg4Audio)
-        file(.png)
-        file(.jpeg)
-        FileRepresentation(exportedContentType: .image) { try await $0.file() }
-            .exportingCondition { ![.mpeg4Audio, .png, .jpeg].contains($0.type) }
+    var body: some View {
+        let visual = files.filter(\.isVisual), others = files.filter { !$0.isVisual }
+        if !visual.isEmpty {
+            Button("Fotoğraflar'a kaydet", systemImage: "square.and.arrow.down") { Task { await Handover.saveToPhotos(visual, from: model.images) } }
+        }
+        if !others.isEmpty {
+            Button("Dosyalar'a kaydet", systemImage: "folder") { Task { await Handover.saveToFiles(others, from: model.images) } }
+        }
     }
+}
 
-    private static func file(_ type: UTType) -> some TransferRepresentation<SharedFile> {
-        FileRepresentation(exportedContentType: type) { try await $0.file() }.exportingCondition { $0.type == type }
-    }
+struct ShareFilesButton: View {
+    @Environment(AppModel.self) private var model
+    let files: [Attachment]
 
-    private func file() async throws -> SentTransferredFile {
-        let folder = URL.temporaryDirectory.appending(path: "shared/\(attachment.id)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appending(path: name).appendingPathExtension(for: type)
-        try await images.data(attachment.id).write(to: url, options: .completeFileProtection)
-        return SentTransferredFile(url)
+    var body: some View {
+        Button("Paylaş", systemImage: "square.and.arrow.up") { Task { await Handover.share(files, from: model.images) } }
     }
 }
 

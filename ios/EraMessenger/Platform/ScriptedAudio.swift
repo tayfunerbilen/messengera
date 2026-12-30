@@ -1,4 +1,5 @@
 #if DEBUG
+import EraCore
 import Foundation
 
 /// Stands in for the sound engine in automated runs: "speaks" without sound and answers with a short tone. `-silent-audio`.
@@ -21,18 +22,19 @@ final class ScriptedAudio: CallAudio, @unchecked Sendable {
     func configureSession(preferSpeaker: Bool) {}
     func start() { Task { @MainActor in onEvent(.route(.speaker)) } }
     func stop() { cancel() }
-    func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool) { then(min(4, Double(text.count) * 0.03), .speechFinished(id: id)) }
-    func resumeSpeech(hears: Bool) {}
+    func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool, turn: CallTurn?, live: CallTurn?) { then(min(4, Double(text.count) * 0.03), .speechFinished(id: id)) }
+    func resumeSpeech(hears: Bool, live: CallTurn?) {}
     func stopSpeech() { cancel() }
     func ringBack() {}
     func think() {}
     func stopThinking() {}
-    func listen(noSpeechSeconds: Double) {
+    func hint(_ hint: CallHint) {}
+    func listen(noSpeechSeconds: Double, live: CallTurn?) {
         let tone = (0..<Wav.rate).map { Int16(8000 * sin(Double($0) * 0.12)) }
         then(1.2, .utterance(Wav.encode(tone[...]), durationMs: 1000))
     }
     func stopListening() { cancel() }
-    func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int) -> Void) { done(nil, 0) }
+    func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int, _ last: CallVoice?) -> Void) { done(nil, 0, nil) }
     func setMuted(_ muted: Bool) {}
     func setSpeaker(_ on: Bool) { Task { @MainActor in onEvent(.route(on ? .speaker : .earpiece)) } }
 }

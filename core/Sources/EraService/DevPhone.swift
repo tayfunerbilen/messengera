@@ -15,13 +15,16 @@ actor DevPhone {
       {"cmd":"answer"}  {"cmd":"decline"}  {"cmd":"hangup"}  {"cmd":"end","reason":"unanswered"}
       {"cmd":"say","wav":"/path.wav"}      any format afconvert reads; "turn" overrides the current turn
       {"cmd":"say","text":"evet"}          spoken with the macOS voice Yelda
+      {"cmd":"talk","wav":"/path.wav"}     the same in real time, piece by piece, as the app does; waits for the end of the last text ("over":true: speaks
+                                           into it) and for the first sound of the answer. "live":false sends the recording as a whole
+      {"cmd":"listen"}                     waits until the last text would have been heard and counts the gaps in its sound
       {"cmd":"tap","requestId":"…","verdict":"allow","choiceId":"…","answers":{"q":["a"]},"text":"…","biometric":true}
                                            without requestId: the newest open request; "actionHash" and "decisionId" override
       {"cmd":"chat","sessionId":"…","text":"…","requestId":"…","quote":"<message id>","quoteText":"…","image":"/path.png"}
       {"cmd":"voice","sessionId":"…","wav":"/path.wav"}   or "text": a voice message
       {"cmd":"call","sessionId":"…","requestId":"…"}      the user calls; without requestId just to talk
       {"cmd":"settings","sessionId":"…","name":"…","pinned":true}
-      {"cmd":"download","attachmentId":"…"}   decrypts into <home>/files
+      {"cmd":"download","attachmentId":"…"}   decrypts into <home>/files; takes the "poster" of a video too
       {"cmd":"hello"}  {"cmd":"sync"}  {"cmd":"disconnect"}  {"cmd":"connect"}  {"cmd":"sleep","seconds":1}  {"cmd":"quit"}
 
     The end of stdin does not end the program; send quit or a signal.
@@ -37,7 +40,7 @@ actor DevPhone {
         var cmd: String
         var id: JSONValue?
         var url, reason, wav, text, requestId, verdict, choiceId, sessionId, attachmentId, actionHash, decisionId, callId, quote, quoteText, image, name: String?
-        var pinned: Bool?
+        var pinned, over, live: Bool?
         var answers: [String: [String]]?
         var biometric: Bool?
         var turn: Int?
@@ -46,11 +49,18 @@ actor DevPhone {
 
     private let folder: URL
     private var saved: Saved
-    private var client: RelayClient?
+    private(set) var client: RelayClient?
     private var listener: Task<Void, Never>?
     private var requests: [String: EraRequest] = [:]
-    private var callId: String?
+    private(set) var callId: String?
     private var turn = 0
+    // For `talk`.
+    private(set) var lastSay: CallSay?
+    private(set) var saidAt = Date()
+    private(set) var playout: DevPlayout?
+    var hints: [CallHint] = []
+    var take = 0, takeTurn = 0
+    var answered: (wait: Int, silence: Int)?
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
@@ -142,8 +152,16 @@ actor DevPhone {
             switch m {
             case .snapshot(let s): requests = Dictionary(s.requests.map { ($0.id, $0) }) { $1 }
             case .request(let r): requests[r.id] = r
-            case .callRing(let r): callId = r.callId; turn = 0
-            case .callSay(let s): callId = s.callId; turn = s.turn
+            case .callRing(let r): callId = r.callId; turn = 0; lastSay = nil; playout = nil
+            case .callSay(let s):
+                callId = s.callId; turn = s.turn
+                lastSay = s; saidAt = Date()
+                if s.resumes != true {
+                    playout = DevPlayout(turn: s.turn)
+                    if s.voice == nil { playout?.readAloud(s.text, Date()) }
+                }
+            case .callSpeech(let s): if s.turn == playout?.turn { playout?.add(s.audio, isLast: s.isLast, Date()) }
+            case .callHint(let h): if h.turn == takeTurn, h.take == take { hints.append(h) }
             case .callEnd(let end): if end.callId == callId { callId = nil }
             default: break
             }
@@ -170,7 +188,7 @@ actor DevPhone {
         return false
     }
 
-    private func send(_ m: Message) async throws {
+    func send(_ m: Message) async throws {
         guard let client else { throw EraFailure("not paired or not connected") }
         try await client.send(m)
     }
@@ -200,6 +218,8 @@ actor DevPhone {
             let blob = try await client.upload(audio)
             try await send(.callUtterance(CallUtterance(callId: call, turn: turn, audioBlobId: blob, durationMs: audio.count / 32)))
             return ["turn": .int(Int64(turn)), "audioBlobId": .string(blob)]
+        case "talk": return try await talk(recording(c), over: c.over ?? false, live: c.live ?? true)
+        case "listen": return try await listenToTheEnd()
         case "tap":
             return try await tap(c)
         case "chat":
@@ -228,7 +248,7 @@ actor DevPhone {
         case "call":
             guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
             let id = UUID().uuidString.lowercased()
-            callId = id; turn = 0
+            callId = id; turn = 0; lastSay = nil; playout = nil
             try await send(.callRequest(CallRequest(callId: id, sessionId: s, requestId: c.requestId)))
             return ["callId": .string(id)]
         case "settings":
@@ -237,8 +257,9 @@ actor DevPhone {
         case "download":
             guard let client, let id = c.attachmentId else { throw EraFailure("attachmentId is missing") }
             let file = folder.appendingPathComponent("files/\((id as NSString).lastPathComponent)")
-            try await client.download(id).write(to: file)
-            return ["file": .string(file.path)]
+            let data = try await client.download(id)
+            try data.write(to: file)
+            return ["file": .string(file.path), "size": .int(Int64(data.count))]
         case "hello": try await send(.hello(saved.hello))
         case "sync": try await send(.syncRequest)
         case "connect": await connect()

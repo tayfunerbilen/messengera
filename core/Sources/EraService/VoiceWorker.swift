@@ -7,142 +7,223 @@ public protocol SpeechMaker: Sendable {
     var voices: [MacVoice] { get }
     /// Loads the model, so that the first sentence is not the slow one.
     func prepare()
-    /// `VoiceCodec` packets, about a second of sound each. A new text stops the one before.
-    func speak(_ text: String, voice: String) -> AsyncThrowingStream<Data, Error>
+    /// A new text stops the one before.
+    func speak(_ text: String, voice: String) -> AsyncThrowingStream<SpeechPiece, Error>
+    /// Makes and keeps the sound of a text that may be spoken soon. `speak` uses it for a text that begins with it, also while it is
+    /// still being made. It never holds up what is being spoken; of several texts the newest is made first.
+    func makeAhead(_ text: String, voice: String)
 }
 
-/// Runs `worker.py` while it is needed and for some minutes after that, because the model takes over 1 GB of memory.
+public extension SpeechMaker {
+    func makeAhead(_ text: String, voice: String) {}
+}
+
+/// At most a second of sound.
+public struct SpeechPiece: Sendable, Equatable {
+    /// `VoiceCodec` packets.
+    public var audio: Data
+    /// So many Characters of the text have been said at the end of this piece. Only on a piece that ends a sentence.
+    public var textEnd: Int?
+    public init(audio: Data, textEnd: Int? = nil) { self.audio = audio; self.textEnd = textEnd }
+}
+
+/// Decides which sentence is made next: first what is being spoken, then what may be spoken soon, then what is said in most calls.
+/// The model stays loaded for some minutes after the last call, because it takes over 1 GB of memory.
 final class VoiceWorker: SpeechMaker, @unchecked Sendable {
     enum Failure: Error { case notInstalled, ended, refused }
 
-    private let home: EraHome
-    private let log: EraLog
+    private let q: DispatchQueue
+    private let engine: any SoundEngine
     // Everything below is touched on `q` only.
-    private let q = DispatchQueue(label: "era.voice")
-    private var process: Process?
-    private var input: FileHandle?
-    private var buffer = Data()
+    private var cache = SoundCache()
     private var lastId: UInt32 = 0
-    private var job: Job?
+    private var speech: Speech?
+    private var making: (id: UInt32, sound: SpokenSound)?
+    /// The last one is next.
+    private var ahead: [SpokenSound] = []
+    /// The voice in which the usual sentences are kept ready.
+    private var usualVoice: String?
     private var restTimer: DispatchWorkItem?
 
-    private struct Job {
+    private struct Speech {
         let id: UInt32
+        let parts: [(sound: SpokenSound, end: Int)]
         let encoder: VoiceEncoder
-        let out: AsyncThrowingStream<Data, Error>.Continuation
+        let out: AsyncThrowingStream<SpeechPiece, Error>.Continuation
+        var part = 0
+        /// Bytes of this part that are on their way.
+        var sent = 0
     }
 
     private static let restAfter = 600.0
+    private static let second = 48_000
+    /// Between two sentences; the model leaves a little silence of its own.
+    private static let pause = Data(count: second * 35 / 100 / 2 * 2)
+    private static let maxAhead = 40
 
-    init(home: EraHome, log: EraLog) { self.home = home; self.log = log }
+    /// Said in most calls. The words of `RequestConversation` and `Calls`; one that is missing here is only a little later.
+    static let usual = ["Başka bir şey var mı?", "Görüşmek üzere.", "Onayını aldım, devam ediyorum.", "Tamam, bunu yapmıyorum.",
+                        "Onaylıyor musun?", "Cevabını aldım, devam ediyorum.", "Notunu aldım, ona göre devam ediyorum.", "Merhaba, seni dinliyorum.",
+                        "Bir konu daha var.", "Tamam, hepsini aldım.", "Tamam, söylediklerini ilettim.", "Seni duyamadım.", "Söylediğini duyamadım.",
+                        "Bunu tam anlayamadım.", "Ne yapmamı istersin?", "Tamam, sonra bakarsın.", "Cevabını sohbetten de yazabilirsin."]
 
-    var voices: [MacVoice] { VoiceModel.isInstalled(home) ? VoiceModel.voices : [] }
+    convenience init(home: EraHome, log: EraLog) {
+        let q = DispatchQueue(label: "era.voice", qos: .userInteractive)
+        self.init(engine: VoiceProcess(home: home, log: log, queue: q), queue: q)
+    }
 
-    func prepare() { q.async { _ = self.wake() } }
+    init(engine: any SoundEngine, queue: DispatchQueue) {
+        self.engine = engine
+        q = queue
+        engine.received = { [weak self] id, kind, data in self?.received(id, kind, data) }
+        engine.ended = { [weak self] in self?.engineEnded() }
+    }
 
-    func speak(_ text: String, voice: String) -> AsyncThrowingStream<Data, Error> {
+    var voices: [MacVoice] { engine.isInstalled ? VoiceModel.voices : [] }
+
+    func prepare() {
+        q.async {
+            _ = self.wake()
+            self.makeNext()
+        }
+    }
+
+    func speak(_ text: String, voice: String) -> AsyncThrowingStream<SpeechPiece, Error> {
         AsyncThrowingStream { out in
             q.async {
                 self.finish(Failure.ended)
-                guard self.wake(), let encoder = VoiceEncoder() else { return out.finish(throwing: Failure.notInstalled) }
+                let parts = SpeechPart.split(text).map { (sound: self.cache.sound(.init(voice: voice, text: $0.text)), end: $0.end) }
+                guard !parts.isEmpty else { return out.finish() }
+                guard self.wake() || parts.allSatisfy(\.sound.isDone), let encoder = VoiceEncoder() else { return out.finish(throwing: Failure.notInstalled) }
                 self.lastId += 1
                 let id = self.lastId
-                self.job = Job(id: id, encoder: encoder, out: out)
-                self.tell(["id": id, "voice": voice, "text": text])
+                self.usualVoice = voice
+                self.speech = Speech(id: id, parts: parts, encoder: encoder, out: out)
                 out.onTermination = { reason in
                     guard case .cancelled = reason else { return }
                     self.q.async {
-                        guard self.job?.id == id else { return }
-                        self.job = nil
-                        self.tell(["id": id, "voice": voice, "text": ""])
+                        guard self.speech?.id == id else { return }
+                        self.speech = nil
+                        self.makeNext()
                     }
                 }
+                self.makeNext()
+                self.sendReady()
             }
         }
     }
 
+    func makeAhead(_ text: String, voice: String) {
+        q.async {
+            guard self.wake() else { return }
+            self.usualVoice = voice
+            let new = SpeechPart.split(text).map { self.cache.sound(.init(voice: voice, text: $0.text)) }.filter { !$0.isDone }
+            self.ahead.removeAll { s in new.contains { $0 === s } }
+            self.ahead = Array((self.ahead + new.reversed()).suffix(Self.maxAhead))
+            self.makeNext()
+        }
+    }
+
+    // MARK: Order
+
+    private func makeNext() {
+        guard engine.isAwake else { return }
+        let next = speech.flatMap { s in s.parts[s.part...].first { !$0.sound.isDone }?.sound } ?? ahead.last ?? nextUsual()
+        if let m = making {
+            if m.sound === next { return }
+            // It begins anew when its turn comes.
+            m.sound.samples = Data()
+            making = nil
+            if next == nil { return engine.make(id: m.id, voice: m.sound.key.voice, text: "") }
+        }
+        guard let next else { return }
+        lastId += 1
+        making = (lastId, next)
+        engine.make(id: lastId, voice: next.key.voice, text: next.key.text)
+    }
+
+    private func nextUsual() -> SpokenSound? {
+        guard let v = usualVoice, let text = Self.usual.first(where: { !cache.has(.init(voice: v, text: $0)) }) else { return nil }
+        return cache.sound(.init(voice: v, text: text))
+    }
+
+    private func received(_ id: UInt32, _ kind: UInt8, _ data: Data) {
+        guard let m = making, m.id == id else { return }
+        switch kind {
+        case VoiceWorkerScript.audio: m.sound.samples.append(data)
+        case VoiceWorkerScript.end:
+            m.sound.isDone = true
+            making = nil
+            ahead.removeAll { $0 === m.sound }
+            cache.trim()
+            // The next sentence is begun before this one is packed.
+            makeNext()
+        default:
+            making = nil
+            drop(m.sound)
+            if usualVoice == m.sound.key.voice, Self.usual.contains(m.sound.key.text) { usualVoice = nil }
+            if speech?.parts.contains(where: { $0.sound === m.sound }) == true { finish(Failure.refused) }
+            makeNext()
+        }
+        sendReady()
+    }
+
+    private func drop(_ s: SpokenSound) {
+        ahead.removeAll { $0 === s }
+        cache.forget(s.key)
+    }
+
+    private func engineEnded() {
+        if let m = making { drop(m.sound) }
+        making = nil
+        ahead = []
+        if speech?.parts.allSatisfy(\.sound.isDone) == false { finish(Failure.ended) }
+    }
+
+    // MARK: On its way
+
+    private func sendReady() {
+        while var s = speech {
+            let (sound, end) = s.parts[s.part]
+            while s.sent < sound.samples.count {
+                let from = sound.samples.startIndex + s.sent
+                let piece = sound.samples[from..<min(from + Self.second, sound.samples.endIndex)]
+                s.sent += piece.count
+                let packets = s.encoder.encode(Data(piece))
+                if !packets.isEmpty { s.out.yield(SpeechPiece(audio: packets)) }
+            }
+            guard sound.isDone else { return speech = s }
+            let isLast = s.part == s.parts.count - 1
+            s.out.yield(SpeechPiece(audio: s.encoder.encode(isLast ? Data() : Self.pause, isLast: isLast), textEnd: end))
+            s.part += 1
+            s.sent = 0
+            speech = s
+            if isLast { finish(nil) }
+        }
+    }
+
     private func finish(_ error: Error?) {
-        let j = job
-        job = nil
-        j?.out.finish(throwing: error)
+        let s = speech
+        speech = nil
+        s?.out.finish(throwing: error)
     }
 
-    private func tell(_ line: [String: Any]) {
-        guard var d = try? JSONSerialization.data(withJSONObject: line) else { return }
-        d.append(0x0a)
-        do { try input?.write(contentsOf: d) } catch { gone(process) }
-    }
+    // MARK: Rest
 
-    /// Starts the worker unless it runs, and puts off its rest.
+    /// Starts the engine unless it runs, and puts off its rest.
     private func wake() -> Bool {
         restTimer?.cancel()
         let rest = DispatchWorkItem { [weak self] in self?.rest() }
         restTimer = rest
         q.asyncAfter(deadline: .now() + Self.restAfter, execute: rest)
-        if process?.isRunning == true { return true }
-        guard VoiceModel.isInstalled(home) else { return false }
-        do { try Data(VoiceWorkerScript.text.utf8).write(to: VoiceModel.script(home), options: .atomic) } catch { return false }
-        let p = Process(), i = Pipe(), o = Pipe()
-        p.executableURL = VoiceModel.python(home)
-        // Isolated: neither the environment nor the current folder decides what is imported.
-        p.arguments = ["-I", VoiceModel.script(home).path, home.voice.path]
-        p.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "HF_HUB_OFFLINE": "1"]
-        p.currentDirectoryURL = home.voice
-        p.standardInput = i
-        p.standardOutput = o
-        p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { [weak self] ended in self?.q.async { [weak self] in self?.gone(ended) } }
-        o.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil } else { self?.q.async { [weak self] in self?.received(d, from: p) } }
-        }
-        do { try p.run() } catch {
-            log.write("the voice could not start: \(error.localizedDescription)")
-            return false
-        }
-        buffer = Data()
-        process = p
-        input = i.fileHandleForWriting
-        return true
+        return engine.wake()
     }
 
     private func rest() {
-        guard job == nil else { return }
-        // The worker ends with its input.
-        try? input?.close()
-        input = nil
-        process = nil
-    }
-
-    private func gone(_ p: Process?) {
-        guard let p, process === p else { return }
-        log.write("the voice ended by itself")
-        process = nil
-        input = nil
-        finish(Failure.ended)
-    }
-
-    private func received(_ d: Data, from p: Process) {
-        guard process === p else { return }
-        buffer.append(d)
-        while buffer.count >= 9 {
-            func u32(_ o: Int) -> UInt32 { (0..<4).reduce(0) { $0 | UInt32(buffer[buffer.startIndex + o + $1]) << (8 * UInt32($1)) } }
-            let id = u32(0), kind = buffer[buffer.startIndex + 4], n = Int(u32(5))
-            guard buffer.count >= 9 + n else { return }
-            let start = buffer.startIndex + 9
-            let content = Data(buffer[start..<(start + n)])
-            buffer.removeFirst(9 + n)
-            guard let job, job.id == id else { continue }
-            switch kind {
-            case VoiceWorkerScript.audio:
-                let packets = job.encoder.encode(content)
-                if !packets.isEmpty { job.out.yield(packets) }
-            case VoiceWorkerScript.end:
-                let packets = job.encoder.encode(Data(), isLast: true)
-                if !packets.isEmpty { job.out.yield(packets) }
-                finish(nil)
-            default: finish(Failure.refused)
-            }
-        }
+        guard speech == nil else { return }
+        making?.sound.samples = Data()
+        making = nil
+        ahead = []
+        engine.rest()
     }
 }

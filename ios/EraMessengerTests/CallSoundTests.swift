@@ -1,0 +1,453 @@
+import AVFoundation
+import EraCore
+import Foundation
+import Testing
+@testable import EraMessenger
+
+/// A call in a time of its own: microphone in, loudspeaker out, and the Mac at the other end, all through the real classes.
+final class TestCall {
+    /// Reads a text with a tone, so that nothing depends on the voices of the system.
+    final class Tone: SpeechSource, @unchecked Sendable {
+        let text: String
+        init(_ text: String) { self.text = text }
+        func start(_ output: @escaping @Sendable (SpeechOutput) -> Void) {
+            output(.audio(.init(buffer: TestCall.buffer((0..<text.count * 1600).map { 0.2 * Float(sin(Double($0) * 0.1)) }))))
+            output(.end)
+        }
+        func cancel() {}
+    }
+
+    static let turn = CallTurn(callId: "c", turn: 1)
+    private(set) var now = 0.0
+    private(set) var events: [(at: Double, event: AudioEvent)] = []
+    private(set) var said: [String] = []
+    private(set) var out: [Float] = []
+    var sound: CallSound!
+    /// What the microphone hears, at 16 kHz from the beginning on. Nothing afterwards but the room.
+    var mic: [Int16] = []
+    /// How much of the loudspeaker is left in the microphone.
+    var leak: Float = 0
+    var isMuted = false
+    /// What the Mac says to a pause, and how many seconds later.
+    var hint: (CallVoice) -> (isComplete: Bool, after: Double)? = { _ in nil }
+    private var plans: [(at: Double, what: () -> Void)] = []
+    private var speed = 1.0
+    private let q = DispatchQueue(label: "test")
+
+    init(speed: Double = 1) {
+        sound = CallSound(q, clock: { [unowned self] in now }, speed: { speed }, ownVoice: { [unowned self] in said.append($0); return Tone($0) })
+        sound.onSpeed = { [unowned self] in self.speed = $0 }
+        sound.onEvent = { [unowned self] e in
+            switch e {
+            case .level, .voice: return
+            case .piece(let p): if p.isPause, let h = hint(p) { at(now + h.after) { [unowned self] in sound.hint(CallHint(callId: p.callId, turn: p.turn, take: p.take, seq: p.seq, isComplete: h.isComplete)) } }
+            default: break
+            }
+            events.append((now, e))
+        }
+    }
+
+    func at(_ time: Double, _ what: @escaping () -> Void) { plans.append((time, what)) }
+
+    func run(until end: Double) {
+        while now < end - 1e-9 {
+            now += 0.02
+            plans.filter { $0.at <= now }.forEach { $0.what() }
+            plans.removeAll { $0.at <= now }
+            for _ in 0..<3 { q.sync {} }
+            var block = [Float](repeating: 0, count: Int(480 * speed))
+            block.withUnsafeMutableBufferPointer { sound.render($0) }
+            out += block
+            let i = Int((now * 16_000).rounded()) - 320
+            let heard = (0..<320).map { k -> Int16 in
+                let own = Float(i + k < mic.count ? mic[i + k] : Int16.random(in: -30...30)) + block[k * block.count / 320] * leak * 32_768
+                return Int16(max(-32_768, min(32_767, own)))
+            }
+            if !isMuted { sound.hear(heard) }
+            sound.tick()
+        }
+    }
+
+    var pieces: [CallVoice] { events.compactMap { if case .piece(let p) = $0.event { p } else { nil } } }
+    var utterance: (at: Double, wav: Data, ms: Int, last: CallVoice?)? {
+        events.lazy.compactMap { if case .utterance(let d, let ms, let l) = $0.event { ($0.at, d, ms, l) } else { nil } }.first
+    }
+    var stats: [CallStats] { events.compactMap { if case .heard(let s) = $0.event { s } else { nil } } }
+    func time(_ pick: (AudioEvent) -> Bool) -> Double? { events.first { pick($0.event) }?.at }
+    var cutIn: Double? { time { if case .cutIn = $0 { true } else { false } } }
+    var finished: Double? { time { if case .speechFinished = $0 { true } else { false } } }
+
+    static func buffer(_ samples: [Float]) -> AVAudioPCMBuffer {
+        let b = AVAudioPCMBuffer(pcmFormat: EngineCallAudio.playFormat, frameCapacity: AVAudioFrameCount(max(1, samples.count)))!
+        b.frameLength = AVAudioFrameCount(samples.count)
+        for (i, s) in samples.enumerated() { b.floatChannelData![0][i] = s }
+        return b
+    }
+    static func room(_ seconds: Double, _ level: Int16 = 30) -> [Int16] { (0..<Int(seconds * 16_000)).map { _ in Int16.random(in: -level...level) } }
+
+    /// A sentence in one of the voices of the Mac, as loud as one of the user, without the silence around it.
+    static func sentence(_ text: String, _ voice: String = "male-01") throws -> [Int16] {
+        let b = try #require(Voices.recording(text, voice: voice).flatMap { VoiceDecoder()?.decode($0) })
+        let s = try #require(MicConverter(from: b.format)).convert(b)
+        let isLoud = { (i: Int) in UtteranceRecorder.level(s[i..<min(i + 320, s.count)]) > -42 }
+        let frames = stride(from: 0, to: s.count - 320, by: 320).filter(isLoud)
+        return Array(s[try #require(frames.first)..<(try #require(frames.last) + 320)])
+    }
+    /// A sentence of the Mac in pieces of 0.2 s.
+    static func sound(_ text: String, _ voice: String = "female-01") throws -> (pieces: [Data], samples: [Float]) {
+        let b = try #require(Voices.recording(text, voice: voice).flatMap { VoiceDecoder()?.decode($0) })
+        let s = Array(UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength))), e = try #require(VoiceEncoder())
+        let pieces = stride(from: 0, to: s.count, by: 4800).map { i in
+            let part = s[i..<min(i + 4800, s.count)].map { Int16(max(-1, min(1, $0)) * 32_767) }
+            return e.encode(part.withUnsafeBytes { Data($0) }, isLast: i + 4800 >= s.count)
+        }
+        return (pieces, s)
+    }
+    static let answer = "Mac'ten yanıt alamıyorum. Biraz daha bekliyorum.", question = "Merhaba, form hazır. Göndermeden önce onayını almak istedim."
+}
+
+/// What the Mac has of a take.
+func whole(_ pieces: [CallVoice]) -> [Float] {
+    let d = VoiceDecoder(rate: VoiceCodec.micRate)!
+    return pieces.flatMap { p in d.decode(p.audio).map { Array(UnsafeBufferPointer(start: $0.floatChannelData![0], count: Int($0.frameLength))) } ?? [] }
+}
+
+/// What was heard, without silence at the ends.
+func sounding(_ out: [Float]) -> ArraySlice<Float> {
+    guard let a = out.firstIndex(where: { abs($0) > 0.002 }), let b = out.lastIndex(where: { abs($0) > 0.002 }) else { return [] }
+    return out[a...b]
+}
+
+@Suite struct LiveListeningTests {
+    func call(_ parts: [[Int16]], hint: @escaping (CallVoice) -> (isComplete: Bool, after: Double)? = { _ in nil }) -> TestCall {
+        let c = TestCall()
+        c.mic = TestCall.room(0.5) + parts.flatMap { $0 }
+        c.hint = hint
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: Double(c.mic.count) / 16_000 + 2)
+        return c
+    }
+
+    @Test func theMacGetsTheWholeAnswerWhileItIsSpoken() throws {
+        let voice = try TestCall.sentence(TestCall.answer), c = call([voice]), end = 0.5 + Double(voice.count) / 16_000
+        let u = try #require(c.utterance), last = try #require(u.last), p = c.pieces
+        #expect(p.map(\.seq) == Array(0..<p.count) && last.seq == p.count && p.allSatisfy { $0.take == 1 && $0.turn == 1 && $0.interrupts == nil && !$0.isLast })
+        #expect(p.last?.isPause == true && last.isLast && last.audio.isEmpty && last.isCancelled == nil && last.durationMs == p.last?.durationMs)
+        // While the user speaks, not afterwards.
+        let first = try #require(c.time { if case .piece = $0 { true } else { false } }), paused = try #require(c.time { if case .piece(let p) = $0 { p.isPause && p.seq + 1 == last.seq } else { false } })
+        #expect(first < 1.0 && abs(paused - end - 0.25) < 0.08, "first \(first), pause \(paused), end \(end)")
+        #expect(abs(u.at - end - 0.8) < 0.08, "ended \(u.at) for \(end)")
+        for (a, b) in zip(p, p.dropFirst()) where !a.isPause && !b.isPause { #expect(b.durationMs - a.durationMs >= 200 && b.durationMs - a.durationMs < 700) }
+        let heard = whole(p)
+        #expect(abs(heard.count / 16 - last.durationMs) <= 60, "\(heard.count / 16) of \(last.durationMs) ms")
+        #expect(abs(u.ms - last.durationMs) < 120, "the recording for the old way is the same")
+    }
+
+    @Test func theMacSaysHowLongToWait() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?"), end = 0.5 + Double(voice.count) / 16_000
+        func silence(_ hint: @escaping (CallVoice) -> (isComplete: Bool, after: Double)?) throws -> Double { try #require(call([voice], hint: hint).utterance).at - end }
+        #expect(abs(try silence { _ in (true, 0.1) } - 0.5) < 0.08)
+        #expect(abs(try silence { _ in (false, 0.1) } - 1.2) < 0.08)
+        #expect(abs(try silence { _ in (true, 0.4) } - 0.66) < 0.08, "over already, so at once")
+        #expect(abs(try silence { _ in nil } - 0.8) < 0.08)
+    }
+
+    @Test func hintsAboutSomethingElseDoNotCount() throws {
+        let c = TestCall()
+        c.mic = TestCall.room(0.5) + (try TestCall.sentence("Ses kesildi, tekrar söyler misin?"))
+        let end = Double(c.mic.count) / 16_000
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: end + 0.3)
+        let p = try #require(c.pieces.last)
+        #expect(p.isPause)
+        for h in [CallHint(callId: "c", turn: 1, take: 1, seq: p.seq - 1, isComplete: true), CallHint(callId: "c", turn: 1, take: 2, seq: p.seq, isComplete: true),
+                  CallHint(callId: "c", turn: 2, take: 1, seq: p.seq, isComplete: true), CallHint(callId: "x", turn: 1, take: 1, seq: p.seq, isComplete: true)] { c.sound.hint(h) }
+        c.run(until: end + 0.7)
+        #expect(c.utterance == nil)
+        // The Mac thinks again.
+        c.sound.hint(CallHint(callId: "c", turn: 1, take: 1, seq: p.seq, isComplete: true))
+        #expect(c.utterance != nil)
+    }
+
+    @Test func aThoughtInTheMiddleOfASentenceDoesNotEndIt() throws {
+        let a = try TestCall.sentence("Ses kesildi, tekrar söyler misin?"), b = try TestCall.sentence("Mac'ten yanıt alamıyorum. Biraz daha bekliyorum.")
+        for (gap, hint) in [(0.7, nil as Bool?), (1.05, false)] {
+            let c = call([a, TestCall.room(gap), b]) { p in hint.map { ($0, 0.1) } }
+            let u = try #require(c.utterance), spoken = (a.count + b.count) / 16 + Int(gap * 1000)
+            #expect(abs(u.ms - spoken - 650) < 150, "\(u.ms) of \(spoken)")
+            // No hole in what the Mac has, and the pause was marked.
+            let first = try #require(c.pieces.first { $0.isPause })
+            #expect(first.seq < c.pieces.count - 2 && abs(whole(c.pieces).count / 16 - u.last!.durationMs) <= 60)
+            #expect(c.pieces.map(\.seq) == Array(0..<c.pieces.count))
+        }
+        // The Mac was sure that the sentence was over.
+        #expect(try #require(call([a, TestCall.room(0.7), b]) { _ in (true, 0.05) }.utterance).ms < a.count / 16 + 800)
+    }
+
+    @Test func aHintIsVoidWhenTheUserHasGoneOn() throws {
+        let a = try TestCall.sentence("Ses kesildi, tekrar söyler misin?"), b = try TestCall.sentence("Mac'ten yanıt alamıyorum. Biraz daha bekliyorum.")
+        // Arrives while the second half is being said.
+        var isFirst = true
+        let c = call([a, TestCall.room(0.45), b]) { _ in defer { isFirst = false }; return isFirst ? (true, 0.5) : nil }
+        #expect(try #require(c.utterance).ms > (a.count + b.count) / 16)
+    }
+
+    @Test func aClickIsNotGoingOn() throws {
+        let a = try TestCall.sentence("Ses kesildi, tekrar söyler misin?"), end = 0.5 + Double(a.count) / 16_000
+        let click = (0..<640).map { Int16(9000 * sin(Double($0) * 0.9)) }
+        let c = call([a, TestCall.room(0.4), click])
+        let u = try #require(c.utterance)
+        #expect(abs(u.at - end - 0.8) < 0.08 && u.last?.audio.isEmpty == true && c.pieces.last?.isPause == true, "\(u.at - end)")
+    }
+
+    @Test func mutedInTheMiddleItGoesOnWithTheSameTake() throws {
+        let c = TestCall()
+        c.mic = TestCall.room(0.5) + (try TestCall.sentence(TestCall.answer))
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 1.6)
+        let before = c.pieces.count
+        c.isMuted = true
+        c.run(until: 1.9)
+        #expect(c.pieces.count == before && before > 0)
+        c.isMuted = false
+        c.run(until: 6)
+        #expect(c.pieces.map(\.seq) == Array(0..<c.pieces.count) && c.pieces.allSatisfy { $0.take == 1 } && c.utterance?.last?.seq == c.pieces.count)
+    }
+
+    @Test func aRecordingNobodyWantsIsCancelledAndTheNextOneCountsOn() throws {
+        let c = TestCall(), voice = try TestCall.sentence(TestCall.answer)
+        c.mic = TestCall.room(0.5) + voice + TestCall.room(1) + voice
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 0.3)
+        c.sound.stopListening()
+        #expect(c.pieces.isEmpty, "nothing was said, so there is nothing to cancel")
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 1.6)
+        c.sound.stopListening()
+        let end = try #require(c.pieces.last)
+        #expect(end.isLast && end.isCancelled == true && end.audio.isEmpty && end.take == 1 && end.seq == c.pieces.count - 1)
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 2.2)
+        #expect(c.pieces.last?.take == 2, "\(c.pieces.map { [$0.take, $0.seq] })")
+        c.sound.interrupt()
+        c.sound.listen(noSpeechSeconds: 12, live: CallTurn(callId: "c", turn: 2))
+        c.run(until: 4.5)
+        #expect(c.pieces.last?.take == 1 && c.pieces.last?.turn == 2)
+    }
+
+    @Test func lastWords() throws {
+        let c = TestCall()
+        c.mic = TestCall.room(0.5) + (try TestCall.sentence(TestCall.answer))
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 1.72)
+        guard case .utterance(_, let ms, let last?)? = c.sound.lastWords() else { Issue.record("nothing \(c.pieces.map(\.durationMs)) \(c.events.last.debugDescription)"); return }
+        #expect(last.isLast && last.isCancelled == nil && last.durationMs >= ms && last.durationMs > c.pieces.last!.durationMs && !last.audio.isEmpty)
+        #expect(c.sound.lastWords() == nil)
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        #expect(c.sound.lastWords() == nil, "nothing was said")
+    }
+
+    @Test func withoutAMacThatListensItIsAsBefore() throws {
+        let c = TestCall(), voice = try TestCall.sentence(TestCall.answer)
+        c.mic = TestCall.room(0.5) + voice
+        c.sound.listen(noSpeechSeconds: 12, live: nil)
+        c.run(until: 6)
+        let u = try #require(c.utterance)
+        #expect(c.pieces.isEmpty && u.last == nil && abs(u.at - 0.5 - Double(voice.count) / 16_000 - 0.9) < 0.08)
+    }
+
+    @Test func noiseStartsNothing() throws {
+        for noise in [TestCall.room(6, 1500), (0..<96_000).map { Int16(1200 * sin(Double($0) * 0.05)) }] {
+            let c = TestCall()
+            c.mic = noise
+            c.sound.listen(noSpeechSeconds: 5, live: TestCall.turn)
+            c.run(until: 6)
+            #expect(c.pieces.isEmpty && c.time { if case .silence = $0 { true } else { false } } != nil)
+        }
+    }
+
+    @Test(arguments: [200, 500, 900]) func anAnswerInNoiseEndsInTime(level: Int) throws {
+        let voice = try TestCall.sentence(TestCall.answer), c = TestCall()
+        c.mic = zip(TestCall.room(1.5) + voice + TestCall.room(3), TestCall.room(20, Int16(level))).map { $0 &+ $1 }
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: Double(c.mic.count) / 16_000)
+        let end = 1.5 + Double(voice.count) / 16_000, u = try #require(c.utterance)
+        #expect(u.at - end < 0.95 && u.at - end > 0.55 && c.pieces.first?.take == 1, "level \(level): \(u.at - end)")
+    }
+}
+
+@Suite struct SpeakingTests {
+    /// One text of the Mac whose pieces arrive at these times.
+    func play(_ text: String = TestCall.question, speed: Double = 1, textEnd: (Int) -> Int? = { _ in nil }, until: Double = 12, _ arrival: (Int) -> Double?) throws -> (TestCall, [Float]) {
+        let c = TestCall(speed: speed), s = try TestCall.sound(text), feed = SpeechFeed()
+        for (i, p) in s.pieces.enumerated() {
+            guard let t = arrival(i) else { continue }
+            let piece = CallSpeech(callId: "c", turn: 1, audio: p, isLast: i == s.pieces.count - 1, textEnd: textEnd(i))
+            c.at(t) { feed.add(piece) }
+        }
+        c.sound.speak(id: 1, text, from: feed, hears: false, turn: TestCall.turn, live: nil)
+        c.run(until: until)
+        return (c, s.samples)
+    }
+    func biggestStep(_ s: some Sequence<Float>) -> Float { zip(s, s.dropFirst()).map { abs($0 - $1) }.max() ?? 0 }
+
+    @Test(arguments: [0.8, 1, 1.4]) func piecesThatComeInTimeAreOneSound(speed: Double) throws {
+        // Every piece a little later than it would have to be without a reserve.
+        let (c, all) = try play(speed: speed) { Double($0) * 0.2 / speed + ($0 % 3 == 2 ? 0.15 : 0) }
+        let s = try #require(c.stats.first)
+        #expect(s.gaps == 0 && s.gapMs == 0 && s.turn == 1 && s.waitMs == nil && c.said.isEmpty)
+        #expect(abs(sounding(c.out).count - sounding(all).count) < 1200, "\(sounding(c.out).count) of \(sounding(all).count), \(s)")
+        let took = try #require(c.finished), length = Double(all.count) / 24_000 / speed
+        #expect(took > length && took < length + 0.7, "\(took) for \(length)")
+    }
+
+    @Test(arguments: [1, 1.4]) func aLatePieceIsOneCalmRest(speed: Double) throws {
+        let (c, all) = try play(speed: speed) { $0 < 5 ? Double($0) * 0.1 : 2.2 + Double($0) * 0.1 }
+        let s = try #require(c.stats.first)
+        #expect(s.gaps == 1 && s.gapMs > 700 && s.gapMs < 2400 && c.said.isEmpty, "\(s)")
+        // Nothing is lost and nothing comes twice.
+        #expect(abs(sounding(c.out).count - sounding(all).count - Int(Double(s.gapMs) * 24 * speed)) < 1500)
+        #expect(biggestStep(c.out) < biggestStep(all) * 1.3 + 0.02, "no click at the edges")
+    }
+
+    @Test func aMissingEndMarkIsNoGap() throws {
+        let c = TestCall(), s = try TestCall.sound(TestCall.question), feed = SpeechFeed()
+        for p in s.pieces { feed.add(CallSpeech(callId: "c", turn: 1, audio: p)) }
+        c.at(6) { feed.add(CallSpeech(callId: "c", turn: 1, audio: Data(), isLast: true)) }
+        c.sound.speak(id: 1, TestCall.question, from: feed, hears: false, turn: TestCall.turn, live: nil)
+        c.run(until: 7)
+        #expect(c.stats.first?.gaps == 0 && c.finished.map { $0 < 6.4 } == true)
+    }
+
+    @Test func thePhoneSaysOnlyTheRest() throws {
+        let first = "Merhaba, form hazır.".count
+        // The first sentence is there, and a little of the second.
+        let (c, _) = try play(textEnd: { $0 == 6 ? first : nil }) { $0 < 9 ? Double($0) * 0.05 : nil }
+        #expect(c.said == ["Göndermeden önce onayını almak istedim."])
+        let s = try #require(c.stats.first)
+        #expect(c.finished != nil && s.gaps == 1 && s.gapMs > 3500, "\(s)")
+    }
+
+    @Test func aBrokenSoundGoesOnWithoutAWait() throws {
+        let c = TestCall(), s = try TestCall.sound(TestCall.question), feed = SpeechFeed()
+        for (i, p) in s.pieces.prefix(9).enumerated() { feed.add(CallSpeech(callId: "c", turn: 1, audio: p, textEnd: i == 6 ? "Merhaba, form hazır.".count : nil)) }
+        c.at(0.8) { feed.add(CallSpeech(callId: "c", turn: 1, audio: Data(), isLast: true, isBroken: true)) }
+        c.sound.speak(id: 1, TestCall.question, from: feed, hears: false, turn: TestCall.turn, live: nil)
+        c.run(until: 8)
+        #expect(c.said == ["Göndermeden önce onayını almak istedim."] && c.stats.first?.gapMs == 0)
+        // 1.4 s of the Mac, then the phone.
+        let took = try #require(c.finished)
+        #expect(took < 1.4 + 39 * 0.0667 + 0.6, "\(took)")
+    }
+
+    @Test func withoutAMarkItGoesOnWithTheNextSentence() throws {
+        let (c, _) = try play { $0 < 5 ? 0 : nil }
+        #expect(c.said == ["Göndermeden önce onayını almak istedim."])
+        #expect(CallSound.rest(of: "Bir. İki üç dört beş.", after: 0.5) == "üç dört beş.")
+        #expect(CallSound.rest(of: "Kısa.", after: 2) == "")
+    }
+
+    @Test func withoutAnySoundThePhoneSaysAll() throws {
+        let (c, _) = try play { _ in nil }
+        #expect(c.said == [TestCall.question] && c.finished != nil && c.stats.first?.gaps == 0)
+        let d = TestCall(), feed = SpeechFeed()
+        feed.add(CallSpeech(callId: "c", turn: 1, audio: Data(), isLast: true, isBroken: true))
+        d.sound.speak(id: 1, "Tamam.", from: feed, hears: false, turn: TestCall.turn, live: nil)
+        d.run(until: 2)
+        #expect(d.said == ["Tamam."] && (d.finished ?? 9) < 1.2, "at once")
+    }
+
+    @Test func theWaitIsMeasuredFromTheLastVoice() throws {
+        let c = TestCall(), s = try TestCall.sound(TestCall.question), voice = try TestCall.sentence("Ses kesildi, tekrar söyler misin?")
+        c.mic = TestCall.room(0.5) + voice
+        c.hint = { _ in (true, 0.1) }
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        let end = 0.5 + Double(voice.count) / 16_000
+        c.run(until: end + 0.7)
+        #expect(c.utterance != nil)
+        let feed = SpeechFeed()
+        s.pieces.forEach { feed.add(CallSpeech(callId: "c", turn: 2, audio: $0)) }
+        c.sound.speak(id: 2, TestCall.question, from: feed, hears: false, turn: CallTurn(callId: "c", turn: 2), live: nil)
+        c.run(until: end + 1)
+        c.sound.stopSpeech()
+        let r = try #require(c.stats.first)
+        #expect(abs((r.waitMs ?? 0) - 720) < 90 && abs((r.silenceMs ?? 0) - 500) < 60 && r.turn == 2, "\(r)")
+    }
+}
+
+@Suite struct InterruptingTests {
+    let cough = (0..<3200).map { i -> Int16 in
+        let t = Double(i), tone = sin(t * 0.13) + 0.6 * sin(t * 0.71)
+        return Int16(tone * 9000 * abs(sin(t * 0.004)))
+    }
+
+    func talking(_ mic: [Int16], leak: Float = 0, live: CallTurn? = TestCall.turn) throws -> (TestCall, [Float]) {
+        let c = TestCall(), s = try TestCall.sound(TestCall.question), feed = SpeechFeed()
+        s.pieces.enumerated().forEach { feed.add(CallSpeech(callId: "c", turn: 1, audio: $1, isLast: $0 == s.pieces.count - 1)) }
+        c.mic = mic
+        c.leak = leak
+        c.sound.speak(id: 1, TestCall.question, from: feed, hears: true, turn: TestCall.turn, live: live)
+        return (c, s.samples)
+    }
+
+    @Test func aCoughOnlyLowersTheVoice() throws {
+        let (c, all) = try talking(TestCall.room(1) + cough)
+        c.run(until: 7)
+        #expect(c.cutIn == nil && c.pieces.isEmpty && c.stats.first?.holds == 0 && c.finished != nil)
+        #expect(abs(sounding(c.out).count - sounding(all).count) < 1200, "it never stopped: \(sounding(c.out).count) of \(sounding(all).count)")
+    }
+
+    @Test func thePhoneDoesNotInterruptItself() throws {
+        for leak in [Float(0.02), 0.05, 0.1] {
+            let (c, _) = try talking([], leak: leak)
+            c.run(until: 7)
+            #expect(c.cutIn == nil && c.finished != nil, "leak \(leak)")
+        }
+    }
+
+    @Test func aRealInterruptionIsHeardFromItsFirstSound() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?")
+        let (c, _) = try talking(TestCall.room(1) + voice, leak: 0.02)
+        c.run(until: 6)
+        let held = try #require(c.cutIn), first = try #require(c.pieces.first), u = try #require(c.utterance)
+        #expect(held - 1 < 0.6, "\(held - 1)")
+        #expect(first.interrupts == true && u.last?.interrupts == true && first.durationMs >= 640)
+        #expect(u.ms > voice.count / 16 + 300 && c.finished == nil)
+        // Silent from then on.
+        #expect(c.out[Int((held + 0.1) * 24_000)...].allSatisfy { $0 == 0 })
+    }
+
+    @Test func whatWasNoAnswerLosesNoWord() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?")
+        let (c, all) = try talking(TestCall.room(1) + voice)
+        c.run(until: 5)
+        c.sound.resume(hears: false, live: nil)
+        c.run(until: 10)
+        let held = Int(try #require(c.cutIn) * 24_000)
+        // The second half begins at or before the place where the first one stopped.
+        let whole = sounding(all), stopped = held - sounding(c.out).startIndex, again = whole.count - (sounding(c.out).endIndex - 5 * 24_000)
+        #expect(again <= stopped + 600 && again > stopped - 16_000, "stopped at \(stopped), went on at \(again)")
+        #expect(c.stats == [CallStats(callId: "c", turn: 1, holds: 1, falseHolds: 1)] && c.finished != nil)
+    }
+
+    @Test func anAnswerThatBeginsWithTheLastWordIsNotCut() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?")
+        let (quiet, _) = try talking([])
+        quiet.run(until: 7)
+        let end = try #require(quiet.finished)
+        let (c, _) = try talking(TestCall.room(end - 0.2) + voice)
+        c.run(until: 9)
+        #expect(c.finished == nil && c.cutIn != nil && c.utterance.map { $0.ms > voice.count / 16 } == true)
+    }
+
+    @Test func heldOverMissingSoundNothingIsSaid() throws {
+        let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?"), c = TestCall(), feed = SpeechFeed()
+        c.mic = TestCall.room(1) + voice
+        c.sound.speak(id: 1, TestCall.question, from: feed, hears: true, turn: TestCall.turn, live: nil)
+        c.run(until: 8)
+        #expect(c.cutIn != nil && c.said.isEmpty && c.pieces.isEmpty && c.utterance != nil)
+        c.sound.resume(hears: false, live: nil)
+        c.run(until: 18)
+        #expect(c.said == [TestCall.question] && c.finished != nil)
+    }
+}

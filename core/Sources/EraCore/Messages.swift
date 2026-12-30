@@ -44,9 +44,11 @@ public struct CallSay: Codable, Sendable, Hashable {
     public var resumes: Bool?
     /// The Mac reads the text itself: `callSpeech` messages with this turn follow. The phone's own voice only steps in when they do not come.
     public var voice: String?
-    public init(callId: String, requestId: String, turn: Int, text: String, expects: Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, voice: String? = nil) {
+    /// The Mac understands `callAudio`: the phone sends the answer while it is being spoken. Otherwise it sends a `callUtterance`.
+    public var listensLive: Bool?
+    public init(callId: String, requestId: String, turn: Int, text: String, expects: Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, voice: String? = nil, listensLive: Bool? = nil) {
         self.callId = callId; self.requestId = requestId; self.turn = turn; self.text = text; self.expects = expects
-        self.heard = heard; self.showImage = showImage; self.resumes = resumes; self.voice = voice
+        self.heard = heard; self.showImage = showImage; self.resumes = resumes; self.voice = voice; self.listensLive = listensLive
     }
 }
 
@@ -59,8 +61,10 @@ public struct CallSpeech: Codable, Sendable, Hashable {
     public var isLast: Bool
     /// The Mac could not go on; the phone reads the text itself.
     public var isBroken: Bool?
-    public init(callId: String, turn: Int, audio: Data, isLast: Bool = false, isBroken: Bool? = nil) {
-        self.callId = callId; self.turn = turn; self.audio = audio; self.isLast = isLast; self.isBroken = isBroken
+    /// So many characters of `CallSay.text` have been said at the end of this piece. Set where a part of the text ends, so that the phone can read the rest itself.
+    public var textEnd: Int?
+    public init(callId: String, turn: Int, audio: Data, isLast: Bool = false, isBroken: Bool? = nil, textEnd: Int? = nil) {
+        self.callId = callId; self.turn = turn; self.audio = audio; self.isLast = isLast; self.isBroken = isBroken; self.textEnd = textEnd
     }
 }
 
@@ -83,6 +87,71 @@ public struct CallUtterance: Codable, Sendable, Hashable {
     public var interrupts: Bool?
     public init(callId: String, turn: Int, audioBlobId: String, durationMs: Int, interrupts: Bool? = nil) {
         self.callId = callId; self.turn = turn; self.audioBlobId = audioBlobId; self.durationMs = durationMs; self.interrupts = interrupts
+    }
+}
+
+/// What the user is saying, piece by piece. Only sent when `CallSay.listensLive` is set.
+public struct CallVoice: Codable, Sendable, Hashable {
+    public var callId: String
+    /// The `CallSay.turn` being answered.
+    public var turn: Int
+    /// Which recording of this turn, from 1. Pieces of two recordings must never be put together.
+    public var take: Int
+    /// Place in the recording, from 0 without a gap.
+    public var seq: Int
+    /// `VoiceCodec` packets made with `VoiceCodec.micRate`, about 200 ms. Empty when only the marks below matter.
+    public var audio: Data
+    /// Silence has begun after speech, so the user may be done. Speech that follows goes on in the same recording.
+    public var isPause: Bool
+    /// The recording is over.
+    public var isLast: Bool
+    /// Length of the recording up to the end of this piece.
+    public var durationMs: Int
+    /// As in `CallUtterance`, the same in every piece.
+    public var interrupts: Bool?
+    /// Together with `isLast`: it was noise or is no longer wanted. Nothing in it counts.
+    public var isCancelled: Bool?
+    public init(callId: String, turn: Int, take: Int, seq: Int, audio: Data, isPause: Bool = false, isLast: Bool = false, durationMs: Int,
+                interrupts: Bool? = nil, isCancelled: Bool? = nil) {
+        self.callId = callId; self.turn = turn; self.take = take; self.seq = seq; self.audio = audio; self.isPause = isPause; self.isLast = isLast
+        self.durationMs = durationMs; self.interrupts = interrupts; self.isCancelled = isCancelled
+    }
+}
+
+/// What the Mac knows about a recording that it gets as `callAudio`.
+public struct CallHint: Codable, Sendable, Hashable {
+    public var callId: String
+    public var turn: Int
+    public var take: Int
+    /// The newest piece this is based on. What it says about a pause is void once the user has gone on.
+    public var seq: Int
+    /// The words up to this pause sound finished, or end in the middle. Nil: not known.
+    public var isComplete: Bool?
+    /// True: the whole recording is here, up to its last piece. False: something is missing, and the phone sends it as a `callUtterance`.
+    public var isReceived: Bool?
+    public init(callId: String, turn: Int, take: Int, seq: Int, isComplete: Bool? = nil, isReceived: Bool? = nil) {
+        self.callId = callId; self.turn = turn; self.take = take; self.seq = seq; self.isComplete = isComplete; self.isReceived = isReceived
+    }
+}
+
+/// How one text of the Mac was heard on the phone, for the log of the service.
+public struct CallStats: Codable, Sendable, Hashable {
+    public var callId: String
+    /// The `CallSay.turn` of that text.
+    public var turn: Int
+    /// From the last sound of the user's voice to the first sound of this text. Nil when it was no answer.
+    public var waitMs: Int?
+    /// The part of `waitMs` before the phone took the answer for finished.
+    public var silenceMs: Int?
+    /// How often, and how long in all, the sound was missing in the middle of the text.
+    public var gaps: Int
+    public var gapMs: Int
+    /// How often the text was put on hold because somebody spoke, and how often it then went on because that was no answer.
+    public var holds: Int
+    public var falseHolds: Int
+    public init(callId: String, turn: Int, waitMs: Int? = nil, silenceMs: Int? = nil, gaps: Int = 0, gapMs: Int = 0, holds: Int = 0, falseHolds: Int = 0) {
+        self.callId = callId; self.turn = turn; self.waitMs = waitMs; self.silenceMs = silenceMs
+        self.gaps = gaps; self.gapMs = gapMs; self.holds = holds; self.falseHolds = falseHolds
     }
 }
 
@@ -203,12 +272,15 @@ public enum Message: Sendable, Hashable {
     case callRing(CallRing)
     case callSay(CallSay)
     case callSpeech(CallSpeech)
+    case callHint(CallHint)
     case receipt(DecisionReceipt)
     // Phone to Mac
     case hello(PhoneHello)
     case callRequest(CallRequest)
     case callAnswer(CallRef)
     case callUtterance(CallUtterance)
+    case callAudio(CallVoice)
+    case callStats(CallStats)
     case decision(Decision)
     case syncRequest
     case chatChange(ChatChange)
@@ -221,8 +293,8 @@ public enum Message: Sendable, Hashable {
 extension Message: Codable {
     private enum Key: String, CodingKey { case type, body }
     private enum Kind: String, Codable {
-        case snapshot, session, request, callRing, callSay, callSpeech, receipt
-        case hello, callRequest, callAnswer, callUtterance, decision, syncRequest, chatChange, chat, callEnd
+        case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt
+        case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chat, callEnd
     }
 
     public init(from decoder: Decoder) throws {
@@ -235,11 +307,14 @@ extension Message: Codable {
         case .callRing: self = .callRing(try body(CallRing.self))
         case .callSay: self = .callSay(try body(CallSay.self))
         case .callSpeech: self = .callSpeech(try body(CallSpeech.self))
+        case .callHint: self = .callHint(try body(CallHint.self))
         case .receipt: self = .receipt(try body(DecisionReceipt.self))
         case .hello: self = .hello(try body(PhoneHello.self))
         case .callRequest: self = .callRequest(try body(CallRequest.self))
         case .callAnswer: self = .callAnswer(try body(CallRef.self))
         case .callUtterance: self = .callUtterance(try body(CallUtterance.self))
+        case .callAudio: self = .callAudio(try body(CallVoice.self))
+        case .callStats: self = .callStats(try body(CallStats.self))
         case .decision: self = .decision(try body(Decision.self))
         case .syncRequest: self = .syncRequest
         case .chatChange: self = .chatChange(try body(ChatChange.self))
@@ -260,11 +335,14 @@ extension Message: Codable {
         case .callRing(let b): try put(.callRing, b)
         case .callSay(let b): try put(.callSay, b)
         case .callSpeech(let b): try put(.callSpeech, b)
+        case .callHint(let b): try put(.callHint, b)
         case .receipt(let b): try put(.receipt, b)
         case .hello(let b): try put(.hello, b)
         case .callRequest(let b): try put(.callRequest, b)
         case .callAnswer(let b): try put(.callAnswer, b)
         case .callUtterance(let b): try put(.callUtterance, b)
+        case .callAudio(let b): try put(.callAudio, b)
+        case .callStats(let b): try put(.callStats, b)
         case .decision(let b): try put(.decision, b)
         case .syncRequest: try c.encode(Kind.syncRequest, forKey: .type)
         case .chatChange(let b): try put(.chatChange, b)

@@ -32,6 +32,7 @@ struct ChatInfoView: View {
                 }
                 PinnedSection(thread: thread, onOpen: open)
                 PhotoSection(thread: thread)
+                FileSection(thread: thread)
                 Section {
                     Button("Sohbeti sil", role: .destructive) { deleting = model.store.rows.first { $0.id == session } }
                         .foregroundStyle(Color.danger)

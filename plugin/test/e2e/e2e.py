@@ -3,12 +3,13 @@
 import base64, concurrent.futures, glob, inspect, json, os, shutil, subprocess, sys, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import PLUGIN, DesktopSession, Session, mock
+from harness import HERE, PLUGIN, DesktopSession, Session, mock
 
 MANUAL = ("--permission-mode", "manual")
 BYPASS = ("--permission-mode", "bypassPermissions")
 FORM = (*BYPASS, "--mcp-config", json.dumps({"mcpServers": {"form": {"command": "python3", "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "form-server.py")]}}}))
 SIGN_IN = mock([{"tool": "mcp__form__sign_in", "input": {}}, {"text": "tamam"}])
+HANDS_OVER = (*BYPASS, "--plugin-dir", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hands-over"))
 CALL = {"tool": "mcp__callme__call_user", "input": {"title": "Form hazır", "summary": "Formu doldurdum.", "question": "Göndereyim mi?"}}
 ASK = {"tool": "AskUserQuestion", "input": {"questions": [
     {"question": "Hangi renk?", "header": "Renk", "options": [{"label": "Kırmızı", "description": "k"}, {"label": "Mavi", "description": "m"}], "multiSelect": False},
@@ -17,6 +18,19 @@ ASK = {"tool": "AskUserQuestion", "input": {"questions": [
 
 def bash(command):
     return {"tool": "Bash", "input": {"command": command, "description": "Create a marker file"}}
+
+
+def hands_over(*files, **more):
+    return bash(": SendUserFile '" + json.dumps({"files": files, "status": "normal", **more}, ensure_ascii=False) + "'")
+
+
+def send_files(*files, **more):
+    return {"tool": "mcp__callme__send_files", "input": {"files": files, **more}}
+
+
+def made(s, *names):
+    for name in names:
+        open(os.path.join(s.cwd, name), "w").write("x")
 
 
 def on(s):
@@ -1232,6 +1246,98 @@ def case_desktop_form_rings(s, args=FORM, desktop=True):
     result(s, "accept")
 
 
+def case_files_handed_over_reach_the_phone(s, args=HANDS_OVER):
+    s.ready()
+    made(s, "a.mp3", "b.pdf")
+    s.type(mock([hands_over("a.mp3"), {"text": "tamam"}]))
+    s.until(lambda: s.tool_results(), 15, "the tool's result")
+    s.pump(1)
+    assert not s.log(), "calls are off"
+    s.type("/callme on")
+    s.until(lambda: s.log("inbox"))
+    s.type(mock([hands_over("a.mp3", "./a.mp3", s.cwd + "/b.pdf", caption="İşte dosyalar."), {"text": "tamam"}]))
+    s.until(lambda: s.log("files-result"), 15, "the files")
+    sent = [r["in"] for r in s.log("files")]
+    cwd = os.path.realpath(s.cwd)
+    assert [os.path.realpath(f) for f in sent[0]["files"]] == [cwd + "/a.mp3", cwd + "/b.pdf"], sent
+    assert len(sent) == 1 and sent[0]["text"] == "İşte dosyalar." and sent[0]["isHere"] is False, sent
+    assert sent[0]["sessionId"] == s.log("session")[0]["in"]["sessionId"]
+
+
+def case_a_long_conversion_holds_nothing_up(s, args=HANDS_OVER, script={"convert": 6, "refused": {"b.key": "Gizli bilgi içerebilecek bir dosya gönderilemez."}}):
+    on(s)
+    made(s, "a.mov", "b.key")
+    s.chat("m1", mock([[{"text": "Video hazır."}, hands_over("a.mov", "b.key")], {"text": "Başka işe geçtim."}]))
+    s.until(lambda: s.log("files-result"), 25, "the files")
+    s.until(lambda: any(r["in"].get("isNote") for r in s.log("message")), 10, "the line about the refused file")
+    order = [r["in"].get("text", r["cmd"]) if r["cmd"] == "message" else r["cmd"] for r in s.log() if r["cmd"] in ("message", "files", "files-result")]
+    assert order == ["Video hazır.", "files", "Başka işe geçtim.", "files-result", "Bir dosya gönderilemedi. b.key: Gizli bilgi içerebilecek bir dosya gönderilemez."], order
+    assert s.log("files")[0]["in"]["isHere"] is True
+
+
+def case_refused_files_are_told_here(s, args=HANDS_OVER):
+    on(s)
+    s.type(mock([hands_over("yok.mp3"), {"text": "tamam"}]))
+    s.until(lambda: "Dosya gönderilemedi" in s.screen, 15, "the reason")
+    s.pump(1)
+    assert not s.log("message"), "told on the phone although the user is here"
+
+
+def case_files_survive_a_restart_of_the_service(s, args=HANDS_OVER, script={"convert": 3}):
+    on(s)
+    made(s, "a.mov")
+    s.type(mock([hands_over("a.mov"), {"text": "tamam"}]))
+    s.until(lambda: s.log("files"), 15, "the files")
+    s.script({"down": True})
+    s.pump(5)
+    s.script({})
+    s.until(lambda: s.log("files-result"), 15, "the files after the restart")
+
+
+def case_an_agent_hands_a_file_over(s, args=HANDS_OVER):
+    on(s)
+    made(s, "a.pdf")
+    task = mock([hands_over("a.pdf"), {"text": "bitti"}])
+    s.type(mock([{"tool": "Agent", "input": {"description": "alt iş", "prompt": task, "subagent_type": "general-purpose"}}, {"text": "tamam"}]))
+    s.until(lambda: s.log("files-result"), 25, "the file of the agent")
+    assert s.log("files")[0]["in"]["sessionId"] == s.log("session")[0]["in"]["sessionId"]
+
+
+def case_send_files(s, script={"refused": {"c.key": "Gizli bilgi içerebilecek bir dosya gönderilemez."}}):
+    on(s)
+    made(s, "a.mp3", "c.key")
+    s.type(mock([send_files("a.mp3", "c.key", text="Dinle bakalım."), send_files("c.key"), {"text": "tamam"}]))
+    first = result(s, "On their way")
+    assert "a.mp3" in first.split("\n")[0] and "c.key" not in first.split("\n")[0] and "- c.key: Gizli" in first, first
+    result(s, "Nothing was sent. The Messengera service refused")
+    assert s.log("files")[0]["in"]["text"] == "Dinle bakalım."
+    assert not s.requests(), "it rang or asked for permission"
+    s.type("/callme off")
+    s.until(lambda: any(not r["in"]["enabled"] for r in s.log("session")), 10, "session off")
+    s.type(mock([send_files("a.mp3"), {"text": "tamam"}]))
+    s.pump(4)
+    assert len(s.log("files")) == 2, "still there after /callme off"
+
+
+def case_desktop_send_files_behind_the_words(s, args=BYPASS, script={"convert": 12}, desktop=True):
+    on(s)
+    made(s, "a.mov")
+    s.chat("m1", mock([[{"text": "Şimdi gönderiyorum."}, send_files("a.mov")], {"text": "Gönderdim."}]))
+    # Longer than a hook may think: the time of the service does not count.
+    assert "a.mov" in result(s, "On their way", 30)
+    s.until(lambda: len(s.log("message")) == 2, 10, "both messages")
+    order = [r["cmd"] for r in s.log() if r["cmd"] in ("message", "files", "files-result")]
+    assert order == ["message", "files", "files-result", "message"], order
+
+
+def case_send_files_without_the_service(s):
+    on(s)
+    made(s, "a.mp3")
+    s.script({"down": True})
+    s.type(mock([send_files("a.mp3"), {"text": "tamam"}]))
+    result(s, "is not reachable", 40)
+
+
 def case_no_binary(s, env={"ERA_BIN": "", "HOME": "/private/tmp/nowhere"}):
     s.ready()
     s.type("/callme on")
@@ -1242,12 +1348,208 @@ def case_no_binary(s, env={"ERA_BIN": "", "HOME": "/private/tmp/nowhere"}):
     s.until(lambda: os.path.exists(s.cwd + "/a.txt"), 15, "a.txt")
 
 
+# ---- How messages from outside enter a running turn: Claude Code itself, watched by the plugin in test/e2e/probe
+
+def words(text, **more):
+    return {"op": "submit", "text": text, "asUser": True, "wait": False, **more}
+
+
+def busy(s, *rest, first="sleep 5"):
+    """A turn whose first step runs a command."""
+    s.seen("session.start")
+    s.ready()
+    s.type(mock([bash(first), *rest, {"text": "bitti"}]))
+    s.seen("turn.step:out", index=0)
+    s.pump(1)
+
+
+def holding(s, text):
+    """Numbers of the requests that hold a text."""
+    return [i for i, r in enumerate(s.api_requests(), 1) if text in json.dumps(r["messages"], ensure_ascii=False)]
+
+
+def in_order(*rows):
+    times = [r["at"] for r in rows]
+    assert times == sorted(times), rows
+
+
+def refused(s, text):
+    return s.seen("submit:resolved", text=text)["value"].get("drop")
+
+
+WAS_REMOVED = "the prompt was removed from the queue before it ran"
+IS_STOPPED = "the session was stopped and nobody has sent input since"
+
+
+def case_engine_message_enters_at_the_next_step(s, args=BYPASS, probe=True):
+    busy(s, bash("echo iki"))
+    s.do(words("mavi olsun"))
+    s.seen("turn.complete")
+    s.pump(2)
+    step = s.saw("turn.step:in", index=1)[0]
+    in_order(s.saw("submit:call")[0], s.saw("classic.PostToolBatch")[0], s.saw("classic.UserPromptSubmit:in", text="mavi olsun")[0],
+             s.saw("submit:resolved")[0], step, s.api_requests()[1])
+    assert holding(s, "mavi olsun") == [2, 3] and len(s.saw("turn.start")) == 1
+    sent = json.dumps(s.api_requests()[1]["messages"], ensure_ascii=False)
+    assert sent.count("The user sent a new message while you were working:\\nmavi olsun") == 1
+    # Context comes from classic.UserPromptSubmit. The plugin's own prompt.submit hook does not hear a call made outside a hook.
+    assert sent.count("CLASSICCTX(mavi olsun)") == 1 and "HOOKCTX" not in sent, sent[-900:]
+    assert not s.saw("prompt.submit:in", text="mavi olsun")
+
+
+def case_desktop_engine_message_enters_at_the_next_step(s, args=BYPASS, probe=True, desktop=True):
+    case_engine_message_enters_at_the_next_step(s)
+
+
+def case_engine_two_messages_share_a_step(s, args=BYPASS, probe=True):
+    busy(s)
+    s.do(words("once kirmizi"), words("sonra mavi"))
+    s.seen("turn.complete")
+    s.pump(1)
+    assert holding(s, "once kirmizi") == holding(s, "sonra mavi") == [2]
+    sent = dumped(s)
+    assert sent.index("once kirmizi") < sent.index("sonra mavi")
+
+
+def case_engine_message_during_the_last_step(s, args=BYPASS, probe=True):
+    s.seen("session.start")
+    s.ready()
+    s.type(mock([{"text": "uzun cevap " * 20, "slow": 4}]))
+    s.seen("turn.step:in")
+    s.pump(1)
+    s.do(words("gec geldi"))
+    s.seen("turn.complete", 2)
+    in_order(s.saw("turn.complete")[0], s.saw("turn.start", text="gec geldi")[0], s.saw("submit:resolved")[0], s.saw("turn.step:in")[1], s.api_requests()[1])
+    assert holding(s, "gec geldi") == [2]
+
+
+def case_engine_typed_prompt_goes_first(s, args=BYPASS, probe=True):
+    busy(s, bash("sleep 1"), bash("sleep 1"))
+    s.do(words("telefondan"))
+    s.pump(1)
+    s.type("SAY klavyeden")
+    s.seen("turn.complete")
+    assert holding(s, "klavyeden")[0] == 2 and holding(s, "telefondan")[0] == 3
+
+
+def case_engine_abort_lets_waiting_messages_in(s, args=BYPASS, probe=True, turns=("ikinci",)):
+    busy(s, first="sleep 6; touch a.txt")
+    s.do(words("birinci"), words("ikinci"))
+    s.pump(1)
+    s.do({"op": "abort"})
+    s.seen("turn.complete", 1 + len(turns))
+    # A terminal starts one turn with both, and its turn.start names only the last one.
+    assert [e["text"] for e in s.saw("turn.start")][1:] == list(turns)
+    assert [e["text"] for e in s.saw("classic.UserPromptSubmit:in")][1:] == ["birinci", "ikinci"]
+    assert all("drop" not in e["value"] for e in s.saw("submit:resolved")) and len(s.saw("submit:resolved")) == 2
+    assert holding(s, "birinci")[0] == 2 and holding(s, "ikinci")[0] == 1 + len(turns)
+    assert s.saw("classic.Interrupt")[0]["source"] == "system"
+    # The command goes on in the background, and its end starts one more turn.
+    assert "running in background" in dumped(s)
+    s.until(lambda: os.path.exists(s.cwd + "/a.txt"), 10, "the command goes on")
+    s.seen("turn.start", 2 + len(turns))
+
+
+def case_desktop_engine_abort_lets_waiting_messages_in(s, args=BYPASS, probe=True, desktop=True):
+    case_engine_abort_lets_waiting_messages_in(s, turns=("birinci", "ikinci"))
+
+
+def case_engine_esc_refuses_messages(s, args=BYPASS, probe=True):
+    busy(s, first="sleep 6; touch a.txt")
+    s.do(words("bekleyen"))
+    s.pump(1)
+    s.stop()
+    interrupt = s.seen("classic.Interrupt")
+    assert interrupt["source"] == "user" and refused(s, "bekleyen") == WAS_REMOVED
+    # The refusal comes first: nothing told the plugin yet that the person stopped Claude.
+    in_order(s.saw("submit:resolved")[0], interrupt)
+    s.do(words("sonraki"))
+    assert refused(s, "sonraki") == IS_STOPPED
+    s.do({"op": "arm", "event": "turn.start", "then": words("yeniden", defer=0)})
+    s.pump(0.5)
+    s.type("SAY devam")
+    assert refused(s, "yeniden") is None
+    s.until(lambda: holding(s, "yeniden"), 10, "the message after typing on the Mac")
+    s.pump(4)
+    assert not holding(s, "bekleyen") and not holding(s, "sonraki")
+    assert not os.path.exists(s.cwd + "/a.txt"), "Esc ends the command"
+
+
+def case_desktop_engine_esc_refuses_messages(s, args=BYPASS, probe=True, desktop=True):
+    case_engine_esc_refuses_messages(s)
+
+
+def case_desktop_engine_what_lifts_a_stop(s, args=BYPASS, probe=True, desktop=True):
+    s.seen("session.start")
+    s.type(mock([{**bash("sleep 4"), "input": {**bash("sleep 4")["input"], "run_in_background": True}}, bash("sleep 60")]))
+    s.seen("turn.step:out", index=1)
+    s.stop()
+    s.seen("turn.complete")
+    s.seen("turn.complete", 2)
+    s.do(words("arka plandan sonra"))
+    assert refused(s, "arka plandan sonra") == IS_STOPPED, "a turn of a background command lifts nothing"
+    starts = len(s.saw("turn.start"))
+    s.type("/cost")
+    s.pump(2)
+    assert len(s.saw("turn.start")) == starts and not s.saw("prompt.submit:in", text="/cost")
+    s.do(words("komuttan sonra"))
+    assert refused(s, "komuttan sonra") is None, "a command without a turn lifts it"
+
+
+def case_desktop_engine_stop_while_idle(s, args=BYPASS, probe=True, desktop=True):
+    s.seen("session.start")
+    s.type("SAY merhaba")
+    s.seen("turn.complete")
+    s.pump(1)
+    s.stop()
+    s.pump(1)
+    s.do(words("bosta"))
+    assert refused(s, "bosta") == IS_STOPPED
+    assert not s.saw("classic.Interrupt"), "no event tells of it"
+
+
+def case_engine_submit_inside_a_hook(s, args=BYPASS, probe=True):
+    s.seen("session.start")
+    s.do({"op": "arm", "event": "prompt.submit:in", "then": words("prompt.submit icinde")},
+         {"op": "arm", "event": "turn.start", "then": words("turn.start icinde")})
+    s.pump(0.5)
+    busy(s, first="sleep 2")
+    s.seen("turn.complete")
+    assert "submit from a later event" in s.seen("submit:rejected", text="prompt.submit icinde")["error"]
+    # Here the own prompt.submit hook hears it, unlike a call from outside a hook.
+    assert s.saw("prompt.submit:in", text="turn.start icinde") and "HOOKCTX(turn.start icinde)" in dumped(s)
+
+
+def case_engine_a_picture_path_stays_text(s, args=BYPASS, probe=True):
+    picture = s.root + "/foto.png"
+    with open(picture, "wb") as f:
+        f.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    busy(s)
+    s.do(words(f"[Foto: {picture}] ve @{picture}"))
+    s.seen("turn.complete")
+    assert holding(s, picture) == [2] and '"type": "image"' not in dumped(s)
+
+
+def case_engine_a_killed_session_forgets_waiting_messages(s, args=BYPASS, probe=True):
+    busy(s)
+    s.do(words("kapanmadan once"))
+    s.seen("submit:call")
+    s.kill()
+    s.start((*BYPASS, "--continue"))
+    s.seen("session.start", 2)
+    s.ready()
+    s.type("SAY devam")
+    s.until(lambda: holding(s, "SAY devam"), 15, "the continued session")
+    s.pump(3)
+    assert not holding(s, "kapanmadan once")
+
+
 def run(root, name):
     case = globals()["case_" + name]
     options = {k: p.default for k, p in inspect.signature(case).parameters.items() if k != "s"}
     folder = os.path.join(root, f"{name}_{int(time.time())}")
     os.makedirs(folder)
-    plugin = PLUGIN
+    plugin = HERE + "/probe" if options.get("probe") else PLUGIN
     if options.get("copy"):
         plugin = folder + "/plugin"
         shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("test"))
@@ -1265,7 +1567,7 @@ def run(root, name):
 if __name__ == "__main__":
     root = os.path.abspath(sys.argv[1])
     names = sys.argv[2:] or [n[5:] for n in globals() if n.startswith("case_")]
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("E2E_JOBS", 4))) as pool:
         done = []
         for job in concurrent.futures.as_completed([pool.submit(run, root, n) for n in names]):
             done.append(job.result())

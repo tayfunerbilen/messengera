@@ -1,21 +1,25 @@
 import type { EngineInterface, PluginState, Register } from 'claude-code'
 
-import { cancelRequest, era, rest, sendMessage, waitUntilClosed, WAIT_MS, type Closed, type Draft, type Failure, type InboxMessage, type Reply } from './era'
+import { cancelRequest, era, rest, runLong, sendFiles, sendMessage, waitUntilClosed, WAIT_MS, type Closed, type Draft, type Failure, type InboxMessage, type Reply } from './era'
 import { Bubbles, StepText } from './bubbles'
-import { callDraft, failedNote, isPhonePicture, openQuestion, permissionDecision, permissionDraft, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
+import { absolutePaths, callDraft, failedNote, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
 import {
   answerTo,
   asPrompt,
   CALL_USER,
   callResult,
+  FILES_INTERRUPTED,
+  filesResult,
   fromPhone,
   isSaidInCall,
   missingImages,
+  noFilesSent,
   NOW_ON_PHONE,
   refusedByService,
   RULE,
   RULE_FOR_AGENTS,
   RULE_OFF,
+  SEND_FILES,
   TYPED_INSTEAD,
   wroteInstead,
   wroteUnclear,
@@ -86,7 +90,8 @@ let saidUnreachable = false
 let isPhonePaired: boolean | undefined
 /** Ends the loop that reads the phone's messages for this session. */
 let listening: { sessionId: string; loop: AbortController } | undefined
-let callTool: { dispose: () => Promise<void> } | undefined
+/** What Claude can use while calls are on; undefined while they are off. */
+let tools: { dispose: () => Promise<void> }[] | undefined
 
 /** The answers go where the user last wrote or decided. */
 async function setOnPhone($: EngineInterface, isHere: boolean) {
@@ -99,7 +104,7 @@ const nowOnPhone = ($: EngineInterface) => setOnPhone($, true)
 /** Sends what is complete. Without the phone it is kept, in case the user turns up there before the next step. */
 function sendWritten($: EngineInterface, more: string[], isEnd = false) {
   written.push(...more.filter(Boolean))
-  if (!isPhoneHere || callTool === undefined || written.length === 0) return
+  if (!isPhoneHere || tools === undefined || written.length === 0) return
   const texts = written
   written = []
   // Asked now: after a /resume the process goes on with another session, while these may still wait for the service.
@@ -121,7 +126,7 @@ function releaseHeld($: EngineInterface) {
 /** The phone shows "yazıyor…" while a turn runs. Behind the messages, so it never stops before the last one is there. */
 function showWorking($: EngineInterface) {
   outbox = outbox.then(async () => {
-    if (callTool !== undefined) await announce($, { enabled: true, online: true })
+    if (tools !== undefined) await announce($, { enabled: true, online: true })
   }).catch(() => undefined)
 }
 
@@ -158,11 +163,15 @@ async function announce($: EngineInterface, state: { enabled: boolean; online: b
 /** Sixteen seconds: launchd starts a crashed service again after ten. */
 const RESTART_TRIES = 8
 
+/** Nobody has to be told: `/callme on` has done that. The phone may have been paired since. */
+async function hasNoPhone($: EngineInterface) {
+  if (isPhonePaired === false) await announce($, { enabled: true, online: true })
+  return isPhonePaired === false
+}
+
 /** `isSettled`: nobody needs the request any more. */
 async function createRequest($: EngineInterface, draft: Draft, isSettled = () => false): Promise<Reply<{ requestId: string }>> {
-  // Without a phone nobody could answer. `/callme on` has said so already.
-  if (isPhonePaired === false) await announce($, { enabled: true, online: true })
-  if (isPhonePaired === false) return { failure: 'unpaired' }
+  if (await hasNoPhone($)) return { failure: 'unpaired' }
   const input = { sessionId: await $.session.id(), cwd: await $.session.cwd(), ...draft }
   let reply = await era($, 'request', input)
   // The service may be starting again, for example after an update. Once it is known to be away, nobody waits for it.
@@ -191,7 +200,7 @@ function showStatus($: EngineInterface) {
 }
 
 async function start($: EngineInterface) {
-  callTool ??= await $.tool.register(CALL_USER)
+  tools ??= await Promise.all([$.tool.register(CALL_USER), $.tool.register(SEND_FILES)])
   showStatus($)
   const reply = await announce($, { enabled: true, online: true })
   void listen($)
@@ -211,8 +220,8 @@ async function stop($: EngineInterface) {
   // Nothing that is still being found out about the old conversation may reach the new one.
   turnCount += 1
   $.ui.status(undefined)
-  await callTool?.dispose()
-  callTool = undefined
+  await Promise.all((tools ?? []).map(tool => tool.dispose()))
+  tools = undefined
 }
 
 async function turnOn($: EngineInterface) {
@@ -247,6 +256,31 @@ async function describeState($: EngineInterface) {
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+// ---- Files for the phone
+
+type HandedOver = { sessionId: string; cwd: string; files: string[]; text?: string }
+
+/** Behind what Claude wrote before, but later messages do not wait for the conversion. */
+async function bringFiles($: EngineInterface, handed: HandedOver) {
+  await outbox
+  if (tools === undefined || (await hasNoPhone($))) return
+  const { value, failure, reason } = await sendFiles($, { ...handed, isHere: isPhoneHere })
+  if (failure && !reason) return $.ui.log(`Dosya telefonuna gönderilemedi. ${SETUP[failure]}`)
+  const note = value ? refusedNote(value.refused) : `Dosya gönderilemedi. ${sentence(reason ?? '')}`
+  if (!note) return
+  if (!isPhoneHere) return $.ui.log(note)
+  const { sessionId, cwd } = handed
+  outbox = outbox.then(() => sendMessage($, { sessionId, cwd, text: note, isNote: true })).catch(() => undefined)
+}
+
+/** Waits for the messages on their way, for ten seconds at most. Only a $ call that is under way does not count against the hook's time. */
+async function outboxSent($: EngineInterface) {
+  let isSent = false
+  void outbox.then(() => (isSent = true))
+  await Promise.resolve()
+  for (let tries = 0; !isSent && tries < 50; tries++) await runLong($, ['/bin/sleep', '0.2']).catch(() => undefined)
 }
 
 // ---- Messages from the phone
@@ -530,7 +564,7 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    const wasOn = callTool !== undefined
+    const wasOn = tools !== undefined
     stopListening()
     if (wasOn && e.reason !== 'unload') {
       // Nobody waits for these any more, and they would still ring.
@@ -624,9 +658,25 @@ export const register: Register = on => {
     } finally {
       openCalls.delete(requestId)
       if (isTerminal) $.ui.notice(e.tool_use_id, undefined)
-      else if (callTool) showStatus($)
+      else if (tools) showStatus($)
     }
   }).catch(($, e, next) => ({ result: callResult({ status: 'unavailable' }) }))
+
+  // Answered here for the same reason.
+  on('tool.call', { tool: 'mcp__callme__send_files' }, async ($, e, next) => {
+    const { files: given, text } = e as unknown as { files?: string[]; text?: string }
+    if (!Array.isArray(given) || given.length === 0) return { deny: 'files is needed: the paths of the files. Nothing was sent.' }
+    const cwd = await $.session.cwd()
+    const files = absolutePaths(given, cwd)
+    const send = async () => {
+      await outboxSent($)
+      if (await hasNoPhone($)) return undefined
+      return sendFiles($, { sessionId: await $.session.id(), cwd, files, text, isHere: isPhoneHere }, RESTART_TRIES)
+    }
+    const sent = await Promise.race([send(), whenAborted(next.signal)])
+    if (sent === 'aborted') return { result: FILES_INTERRUPTED }
+    return sent?.value ? { result: filesResult(files, sent.value.refused) } : { deny: noFilesSent(sent?.reason) }
+  }).catch(() => ({ deny: noFilesSent() }))
 
   on('classic.PermissionRequest', async ($, e, next) => {
     const beneath = await next(e)
@@ -705,6 +755,16 @@ export const register: Register = on => {
     return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), NOW_ON_PHONE] }
   })
 
+  // What Claude hands over here belongs into the chat too. Nobody waits for it.
+  on('classic.PostToolUse', { tool_name: 'SendUserFile' }, async ($, e, next) => {
+    const { files, caption } = e.tool_input as { files: string[]; caption?: string }
+    if (tools !== undefined) {
+      const handed = { sessionId: e.session_id, cwd: e.cwd, files: absolutePaths(files, e.cwd), text: caption }
+      void bringFiles($, handed).catch(() => undefined)
+    }
+    return next(e)
+  })
+
   on('classic.PostToolBatch', async ($, e, next) => {
     endDialogs(e.agent_id)
     return next(e)
@@ -757,7 +817,7 @@ export const register: Register = on => {
   // Only listens: every piece goes on as it came.
   on('turn.step', async function* ($, e, next) {
     const pieces = next(e)
-    if (e.agentId !== undefined || callTool === undefined) return yield* pieces
+    if (e.agentId !== undefined || tools === undefined) return yield* pieces
     written = []
     sendWritten($, [writing.end()])
     const step = new StepText(writing)

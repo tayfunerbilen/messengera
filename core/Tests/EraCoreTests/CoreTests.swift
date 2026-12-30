@@ -84,6 +84,74 @@ import Testing
         #expect(try EraJSON.decode(Message.self, from: EraJSON.encode(call)) == call)
     }
 
+    // MARK: Listening along
+
+    @Test func liveCallMessagesSurviveTheChannel() throws {
+        let (mac, phone) = try pair()
+        let fromPhone: [Message] = [
+            .callAudio(CallVoice(callId: "c", turn: 3, take: 2, seq: 0, audio: Data([1, 0, 9]), durationMs: 550, interrupts: true)),
+            .callAudio(CallVoice(callId: "c", turn: 3, take: 2, seq: 1, audio: Data(), isPause: true, durationMs: 750)),
+            .callAudio(CallVoice(callId: "c", turn: 3, take: 2, seq: 2, audio: Data(), isLast: true, durationMs: 750, isCancelled: true)),
+            .callStats(CallStats(callId: "c", turn: 4, waitMs: 940, silenceMs: 500, gaps: 1, gapMs: 120, holds: 2, falseHolds: 1)),
+            .callStats(CallStats(callId: "c", turn: 1)),
+        ]
+        for (i, m) in fromPhone.enumerated() { #expect(try mac.open(phone.seal(m, seq: Int64(i + 1), ttl: 30), lastSeq: Int64(i)) == m) }
+        let fromMac: [Message] = [
+            .callSay(CallSay(callId: "c", requestId: "r", turn: 3, text: "Göndereyim mi?", expects: .confirmation, voice: "v", listensLive: true)),
+            .callHint(CallHint(callId: "c", turn: 3, take: 2, seq: 1, isComplete: false)),
+            .callHint(CallHint(callId: "c", turn: 3, take: 2, seq: 2, isReceived: true)),
+            .callSpeech(CallSpeech(callId: "c", turn: 3, audio: Data([1]), textEnd: 14)),
+        ]
+        for (i, m) in fromMac.enumerated() { #expect(try phone.open(mac.seal(m, seq: Int64(i + 1), ttl: 30), lastSeq: Int64(i)) == m) }
+    }
+
+    /// What versions before `callAudio` write and read.
+    @Test func olderPeersStillUnderstand() throws {
+        let oldSay = #"{"body":{"callId":"c","expects":"reply","requestId":"r","text":"Merhaba","turn":1,"voice":"v"},"type":"callSay"}"#
+        guard case .callSay(let s) = try EraJSON.decode(Message.self, from: Data(oldSay.utf8)) else { return #expect(Bool(false)) }
+        #expect(s.listensLive == nil && s.voice == "v")
+        #expect(String(decoding: try EraJSON.encode(Message.callSay(s)), as: UTF8.self) == oldSay)
+        let oldSpeech = #"{"body":{"audio":"AQ==","callId":"c","isLast":false,"turn":1},"type":"callSpeech"}"#
+        #expect(try EraJSON.decode(Message.self, from: Data(oldSpeech.utf8)) == .callSpeech(CallSpeech(callId: "c", turn: 1, audio: Data([1]))))
+        #expect(String(decoding: try EraJSON.encode(Message.callSpeech(CallSpeech(callId: "c", turn: 1, audio: Data([1])))), as: UTF8.self) == oldSpeech)
+
+        struct OldSay: Decodable { struct Body: Decodable { let callId, requestId, text: String; let turn: Int; let expects: CallSay.Expects; let voice: String? }; let body: Body }
+        var new = s
+        new.listensLive = true
+        #expect(try EraJSON.decode(OldSay.self, from: EraJSON.encode(Message.callSay(new))).body.text == "Merhaba")
+        struct OldSpeech: Decodable { struct Body: Decodable { let callId: String; let turn: Int; let audio: Data; let isLast: Bool; let isBroken: Bool? }; let body: Body }
+        #expect(try EraJSON.decode(OldSpeech.self, from: EraJSON.encode(Message.callSpeech(CallSpeech(callId: "c", turn: 1, audio: Data([1]), textEnd: 7)))).body.audio == Data([1]))
+    }
+
+    /// Cut into pieces and put together again, the recording is what it would be in one go.
+    @Test func theMicrophoneGoesThroughTheCodecInPieces() throws {
+        let rate = Int(VoiceCodec.micRate), n = rate * 2
+        var pcm = Data()
+        for i in 0..<n {
+            let t = Double(i) / Double(rate)
+            let v = 0.3 * (0.6 + 0.4 * sin(2 * .pi * 4 * t)) * (sin(2 * .pi * 180 * t) + 0.5 * sin(2 * .pi * 540 * t))
+            withUnsafeBytes(of: Int16(v * 32767).littleEndian) { pcm.append(contentsOf: $0) }
+        }
+        func through(_ step: Int) throws -> (sound: [Float], envelope: Int) {
+            let encoder = try #require(VoiceEncoder(rate: VoiceCodec.micRate)), decoder = try #require(VoiceDecoder(rate: VoiceCodec.micRate)), phone = try pair().1
+            var sound: [Float] = [], largest = 0
+            for start in stride(from: 0, to: pcm.count, by: step) {
+                let end = min(pcm.count, start + step)
+                let audio = encoder.encode(pcm[start..<end], isLast: end == pcm.count)
+                let e = try phone.seal(.callAudio(CallVoice(callId: UUID().uuidString, turn: 1, take: 1, seq: start, audio: audio, durationMs: 0)), seq: 1, ttl: 30)
+                largest = max(largest, e.box.utf8.count)
+                guard let b = decoder.decode(audio) else { continue }
+                #expect(b.format.sampleRate == VoiceCodec.micRate)
+                sound += UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength))
+            }
+            return (sound, largest)
+        }
+        let whole = try through(pcm.count), pieces = try through(rate * 2 / 5)
+        #expect(whole.sound == pieces.sound)
+        #expect(abs(pieces.sound.count - n) <= rate / 25 && pieces.sound.contains { $0 > 0.2 })
+        #expect(pieces.envelope < 4_000)
+    }
+
     // MARK: Relay client without a relay
 
     func client(_ file: URL, log: @escaping @Sendable (String) -> Void = { _ in }) throws -> RelayClient {

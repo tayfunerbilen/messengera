@@ -68,7 +68,7 @@ struct ChatState: Codable, Equatable, Sendable {
         case .chat(let m): receive(m)
         case .receipt(let r):
             if decisions[r.requestId]?.id == r.decisionId { decisions[r.requestId]?.receipt = r }
-        case .hello, .callRing, .callSay, .callSpeech, .callRequest, .callAnswer, .callUtterance, .callEnd, .decision, .syncRequest, .chatChange: break
+        case .hello, .callRing, .callSay, .callSpeech, .callHint, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange: break
         }
     }
 

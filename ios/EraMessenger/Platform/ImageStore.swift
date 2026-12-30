@@ -2,7 +2,7 @@ import EraCore
 import ImageIO
 import UIKit
 
-/// Decrypted pictures and voice messages, cached on the device because the relay keeps them for a week only.
+/// Decrypted pictures, videos, sounds and files, cached on the device because the relay keeps them for a week only.
 /// What the user sends waits in a folder of its own, which the system never empties, until the relay has it.
 actor ImageStore {
     enum Failure: Error { case gone, unreadable, offline }
@@ -33,24 +33,24 @@ actor ImageStore {
         return CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
     }
 
-    /// A copy under its own name, for the share sheet. They are deleted at the next launch.
+    /// A copy under its own name, for players, previews and other apps. They are deleted at the next launch.
     func file(_ a: Attachment) async throws -> URL {
-        let data = try await data(a.id), folder = Self.shared.appending(path: a.id)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // The name comes from the Mac.
-        let name = a.name.split(whereSeparator: { "/:\\".contains($0) }).last.map(String.init) ?? "Dosya"
-        let url = folder.appending(path: name.hasPrefix(".") ? "Dosya" + name : name)
-        try data.write(to: url, options: Self.protection)
+        let data = try await data(a.id), place = Self.shared.appending(path: a.id), url = place.appending(path: a.fileName)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        // The file system shares the bytes of a copy. What still waits for the relay has another folder.
+        do { try FileManager.default.copyItem(at: folder.appending(path: a.id), to: url) } catch { try data.write(to: url, options: Self.protection) }
         return url
     }
 
     func prefetch(_ ids: [String]) async { for id in ids { _ = try? await data(id) } }
 
+    /// Mapped, not read: a video has up to 14 MB.
     func data(_ id: String) async throws -> Data {
         // Ids come from the Mac, but they become file names here.
         guard UUID(uuidString: id) != nil else { throw Failure.unreadable }
         let url = folder.appending(path: id)
-        if let d = (try? Data(contentsOf: url)) ?? waiting(id) { return d }
+        if let d = (try? Data(contentsOf: url, options: .mappedIfSafe)) ?? waiting(id) { return d }
         if let t = running[id] { return try await t.value }
         let t = Task { [fetch] in
             do { return try await fetch(id) }
@@ -83,11 +83,18 @@ actor ImageStore {
         try? FileManager.default.removeItem(at: outgoing.appending(path: id))
     }
 
+    /// Of a deleted chat.
+    func remove(_ ids: [String]) {
+        for id in ids where UUID(uuidString: id) != nil {
+            for f in [folder, outgoing, Self.shared] { try? FileManager.default.removeItem(at: f.appending(path: id)) }
+        }
+    }
+
     /// Deletes what belongs to no message any more. A new file may belong to one that is just being made.
     func sweep(keeping ids: Set<String>, olderThan age: TimeInterval = 86_400) {
         try? FileManager.default.removeItem(at: Self.shared)
-        let files = (try? FileManager.default.contentsOfDirectory(at: outgoing, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for f in files where !ids.contains(f.lastPathComponent) {
+        func files(_ folder: URL) -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] }
+        for f in files(outgoing) + files(folder).filter({ UUID(uuidString: $0.lastPathComponent) != nil }) where !ids.contains(f.lastPathComponent) {
             guard let made = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, made.timeIntervalSinceNow < -age else { continue }
             try? FileManager.default.removeItem(at: f)
         }

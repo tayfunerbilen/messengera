@@ -135,7 +135,7 @@ import UniformTypeIdentifiers
     /// The name comes from the Mac.
     @Test func aSharedFileStaysInItsFolder() async throws {
         let store = ImageStore(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)) { _ in Data([1]) }
-        for (name, expected) in [("rapor.png", "rapor.png"), ("../../gizli.png", "gizli.png"), ("..", "Dosya.."), ("", "Dosya")] {
+        for (name, expected) in [("rapor.png", "rapor.png"), ("../../gizli.png", "gizli.png"), ("..", "Dosya.png"), ("", "Dosya.png")] {
             let url = try await store.file(EraCore.Attachment(id: UUID().uuidString, number: 1, name: name, mime: "image/png", size: 1))
             #expect(url.lastPathComponent == expected && url.path.contains("/shared/"))
         }

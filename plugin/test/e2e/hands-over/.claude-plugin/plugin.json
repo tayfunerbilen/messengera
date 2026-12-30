@@ -1,0 +1,1 @@
+{ "name": "hands-over", "version": "0.0.1", "description": "Test: `: SendUserFile {…}` in Bash passes for a call of the built-in tool, which a session without an account does not have." }

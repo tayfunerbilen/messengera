@@ -110,8 +110,9 @@ struct BubbleText: View {
 }
 
 extension View {
-    func bubbleFooter(_ footer: BubbleFooter) -> some View {
-        overlay(alignment: .bottomTrailing) { footer.offset(y: 3) }
+    /// Nil: the last line of the content has it already.
+    func bubbleFooter(_ footer: BubbleFooter?) -> some View {
+        overlay(alignment: .bottomTrailing) { footer?.offset(y: 3) }
             .padding(.horizontal, 12).padding(.vertical, 8)
     }
 }
@@ -134,12 +135,8 @@ struct BubbleFooter: View {
         .fixedSize()
     }
 
-    /// White on a shade of its own, for a picture without a word.
-    var onPhoto: some View {
-        environment(\.footerColor, .white)
-            .padding(.horizontal, Space.m).padding(.vertical, 3)
-            .background(.black.opacity(0.5), in: .capsule)
-    }
+    /// For a picture without a word.
+    var onPhoto: some View { environment(\.footerColor, .white).overPhoto() }
 
     /// Invisible, as wide as the footer, and never broken into two lines.
     var room: AttributedString {
@@ -199,10 +196,12 @@ private struct MessageContent: View {
 
     private var isMine: Bool { message.author == .user }
     /// A voice message carries its sound as an attachment.
-    private var photos: [Attachment] { message.voice == nil ? message.attachments : [] }
+    private var photos: [Attachment] { message.voice == nil ? message.attachments.filter(\.isVisual) : [] }
+    /// A sound or a document without a word.
+    private var endsWithRow: Bool { message.text.isEmpty && !message.named.isEmpty }
 
     var body: some View {
-        if message.text.isEmpty, message.quote == nil, !photos.isEmpty {
+        if message.text.isEmpty, message.quote == nil, !photos.isEmpty, message.named.isEmpty {
             PhotoGrid(photos: photos, session: message.sessionId)
                 .overlay(alignment: .bottomTrailing) { footer.onPhoto.padding(Space.m) }
                 .padding(Space.s)
@@ -218,14 +217,16 @@ private struct MessageContent: View {
                         .padding(.horizontal, -Space.s)
                     }
                     if let voice = message.voice {
-                        VoiceNoteView(note: voice, isOwn: isMine, transcript: message.text, messageId: message.id, player: model.player, load: sound, footer: footer)
-                    } else {
+                        VoiceNoteView(note: voice, isOwn: isMine, transcript: message.text, messageId: message.id, load: sound, footer: footer)
+                    }
+                    if !message.named.isEmpty { AttachmentRows(files: message.named, isOwn: isMine, footer: endsWithRow ? footer : nil) }
+                    if message.voice == nil, !endsWithRow {
                         // Below pictures without a word the time still has a line.
                         LongText(text: message.text, isMine: isMine, footer: footer)
                             .frame(maxWidth: photos.isEmpty ? nil : .infinity, alignment: .leading)
                     }
                 }
-                .bubbleFooter(footer)
+                .bubbleFooter(endsWithRow ? nil : footer)
             }
             // The words below one tall photo are as wide as the photo.
             .frame(maxWidth: photos.count == 1 ? PhotoGrid.width(of: photos) + 2 * Space.s : nil)

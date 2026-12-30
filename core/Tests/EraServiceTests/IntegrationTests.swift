@@ -247,6 +247,53 @@ private final class World {
         #expect(try await w.run(["status"]).code == 3)
     }
 
+    @Test(.timeLimit(.minutes(2)), .enabled(if: Tools.ffmpeg() != nil)) func filesFromTheSessionToThePhone() async throws {
+        let w = try await World()
+        try await w.pair()
+        let phone = w.phone
+        func make(_ name: String, seconds: Int) async throws {
+            let made = await Tools.run(Tools.ffmpeg()!, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30", "-f", "lavfi", "-i", "sine", "-t", "\(seconds)", "-c:v", "libvpx",
+                                                         "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", w.root.appendingPathComponent(name).path], timeout: 60)
+            #expect(made.status == 0)
+        }
+        func bytes(_ blob: String) async throws -> Data {
+            phone.write(#"{"cmd":"download","id":"\#(blob)","attachmentId":"\#(blob)"}"#)
+            let file = try await soon("download") { phone.json.last { $0["cmd"]?.string == "download" && $0["id"]?.string == blob }?["file"]?.string }
+            return try Data(contentsOf: URL(fileURLWithPath: file))
+        }
+        let session: [String: JSONValue] = ["sessionId": .string("it-3"), "cwd": .string(w.root.path)]
+        _ = try await w.plugin("session", session.merging(["enabled": .bool(true), "online": .bool(true)]) { $1 })
+        try await make("ekran.webm", seconds: 2)
+        try Data("not".utf8).write(to: w.root.appendingPathComponent("not.txt"))
+
+        let sent = try await w.plugin("files", session.merging(["files": .array(["ekran.webm", "yok.pdf", "not.txt"].map { .string($0) }), "text": .string("Kayıt hazır."), "isHere": .bool(true)]) { $1 })
+        #expect(sent["refused"] == .array([.object(["file": .string("yok.pdf"), "reason": .string("Dosya bulunamadı.")])]))
+        guard case .array(let ids)? = sent["messageIds"], let id = ids.first?.string else { throw EraFailure("no message: \(sent)") }
+        let chat = try await soon("chat") { phone.messages("chat").last { $0["id"]?.string == id } }
+        guard case .array(let files)? = chat["attachments"], files.count == 2, let film = files[0]["id"]?.string, let poster = files[0]["poster"]?.string else { throw EraFailure("no files: \(chat)") }
+        #expect(chat["text"]?.string == "Kayıt hazır." && files[0]["mime"]?.string == "video/mp4" && files[0]["name"]?.string == "ekran.mp4")
+        #expect(try await bytes(film).dropFirst(4).starts(with: Data("ftyp".utf8)))
+        #expect(try await bytes(poster).starts(with: [0xFF, 0xD8]))
+
+        #expect(try await w.run(["message", "--file", "not.txt", "--image", "ekran.webm"]).code == 0)
+        _ = try await soon("message") { phone.messages("chat").last { if case .array(let a)? = $0["attachments"] { a.count == 2 && $0["id"]?.string != id } else { false } } }
+        #expect(try await w.run(["message", "--file", "yok.txt"]).lines == ["yok.txt: Dosya bulunamadı."])
+        #expect(try await w.run(["plugin", "files"], stdin: .object(["sessionId": .string("kapali"), "cwd": .string("/"), "files": .array([.string("/x")])])).code == 1)
+
+        // A restart ends the conversion as well, and the plugin learns that it has to ask again.
+        try await make("uzun.webm", seconds: 60)
+        let waiting = try w.start(["plugin", "files"], stdin: .object(session.merging(["files": .array([.string("uzun.webm")])]) { $1 }))
+        func isConverting() async -> Bool {
+            String(decoding: await Tools.run("/bin/ps", ["-axwwo", "args="], timeout: 5).out, as: UTF8.self).split(separator: "\n").contains { $0.contains(w.root.lastPathComponent) && $0.contains("uzun.webm") }
+        }
+        while waiting.process.isRunning, await !isConverting() { try await Task.sleep(for: .milliseconds(5)) }
+        w.stopDaemon()
+        _ = try await soon("the end") { waiting.process.isRunning ? nil : true }
+        #expect(waiting.process.terminationStatus == 3, "\(waiting.lines)")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await !isConverting(), "ffmpeg is still at work")
+    }
+
     @Test(.timeLimit(.minutes(2))) func callCommandAndPairingAgain() async throws {
         let w = try await World()
         try await w.pair()

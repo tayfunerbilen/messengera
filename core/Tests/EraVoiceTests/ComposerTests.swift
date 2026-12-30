@@ -20,6 +20,19 @@ func request(_ kind: RequestKind, risk: Risk = .medium, prompt: String = "", sum
         #expect(opening(c) == "Merhaba. Hangi renk? Seçenekler: Birinci, Mavi. İkinci, Yeşil.")
     }
 
+    @Test func onlyPicturesAreCalledPictures() {
+        func added(_ mimes: String...) -> String {
+            var r = request(.call, prompt: "Beğendin mi?")
+            r.attachments = mimes.enumerated().map { Attachment(id: "\($0)", number: $0 + 1, name: "a", mime: $1, size: 1) }
+            return opening(r)
+        }
+        #expect(added("video/mp4") == "Merhaba. Videoyu sohbete ekledim. Beğendin mi?")
+        #expect(added("audio/mpeg") == "Merhaba. Ses kaydını sohbete ekledim. Beğendin mi?")
+        #expect(added("video/mp4", "video/mp4") == "Merhaba. Sohbete 2 video ekledim. Beğendin mi?")
+        #expect(added("video/mp4", "image/png") == "Merhaba. Sohbete 2 dosya ekledim. Beğendin mi?")
+        #expect(added("image/png", "video/mp4", "image/png") == "Merhaba. Sohbete 3 dosya ekledim. Birinden söz ederken numarasını söyle, örneğin 3 numaralı fotoğraf. Beğendin mi?")
+    }
+
     @Test func permissionDescribesInsteadOfReading() {
         let r = request(.permission, detail: "git add -A && git commit -m \"x\" && git push --force origin main", tool: "Bash")
         let text = opening(r)

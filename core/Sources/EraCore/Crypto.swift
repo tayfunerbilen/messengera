@@ -73,6 +73,15 @@ public struct SecureChannel: Sendable {
         return e
     }
 
+    /// An envelope of our own with a new number, because a later one was delivered before it.
+    func renumber(_ e: Envelope, seq: Int64) throws -> Envelope {
+        guard e.from == role, let d = Data(base64Encoded: e.box) else { throw EraError.decryptionFailed }
+        var new = e
+        new.seq = seq
+        new.box = try ChaChaPoly.seal(openBox(d, key(from: role), aad(e)), using: key(from: role), authenticating: aad(new)).combined.base64EncodedString()
+        return new
+    }
+
     /// `lastSeq` is the highest sequence number accepted from the peer. Persist `envelope.seq` after success.
     public func open(_ e: Envelope, lastSeq: Int64) throws -> Message {
         guard e.v == 1, e.from == role.peer else { throw EraError.wrongRoom }

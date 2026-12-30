@@ -8,7 +8,7 @@ import UIKit
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
 /// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
-/// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls (InfoDemo),
+/// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
 enum Demo {
     static let screen: String? = {
@@ -35,7 +35,7 @@ enum Demo {
     @MainActor static func modelFromLaunchArguments() -> AppModel? {
         guard let screen else { return nil }
         let (state, requests) = content(), isRefused = screen.hasSuffix("refused")
-        let m = AppModel(useCallKit: false, demo: screen == "empty" ? ChatState(macName: state.macName) : screen == "loading" ? ChatState() : state, demoImages: { $0.hasPrefix(voiceId) ? try sound(seconds: 12) : DemoPicture.png(for: $0) },
+        let m = AppModel(useCallKit: false, demo: screen == "empty" ? ChatState(macName: state.macName) : screen == "loading" ? ChatState() : state, demoImages: { try await blob($0) },
                          permissions: Permissions(microphone: isRefused || screen == "settings-off" ? .denied : .granted, notifications: screen == "settings-off" ? .denied : .granted), demoStatus: isRefused ? .refused : ["offline", "call-connecting", "loading"].contains(screen) ? .connecting : .connected, demoIsMacOnline: !["mac-offline", "mac-away"].contains(screen))
         let pairing = Pairing(config: RelayConfig(relay: "https://relay.example", room: "demo", token: "", rootKey: ""), macName: "MacBook Pro")
         let isPairing = ["pairing", "paste", "scanner"].contains { screen.hasPrefix($0) } && screen != "pairing-refused"
@@ -43,7 +43,7 @@ enum Demo {
 
         func call(_ r: EraRequest, _ phase: CallMachine.Phase, _ expects: CallSay.Expects = .reply, from caller: EraRequest? = nil, route: AudioRoute = .earpiece, notice: String? = nil, _ change: (inout CallMachine.Active) -> Void = { _ in }) {
             let caller = caller ?? r
-            let ring = CallRing(callId: "demo", requestId: caller.id, sessionId: caller.sessionId, callerName: caller.sessionName, hasImages: !r.attachments.isEmpty, expiresAt: .now + 30_000)
+            let ring = CallRing(callId: "demo", requestId: caller.id, sessionId: caller.sessionId, callerName: caller.sessionName, hasImages: r.attachments.contains { $0.kind == .image }, expiresAt: .now + 30_000)
             var a = CallMachine.Active(ring: ring, uuid: UUID())
             a.phase = phase
             a.answeredAt = .now - 49_000
@@ -74,10 +74,11 @@ enum Demo {
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls
             if screen == "calls-empty" { m.store.update { s in s.removeCalls(Set(s.calls.map(\.id))) } }
-        case "info", "info-edit", "info-emoji", "info-crop", "info-pins", "info-photos", "info-calls":
+        case "info", "info-edit", "info-emoji", "info-crop", "info-pins", "info-photos", "info-calls", "info-files", "info-all-files":
             m.chat = site
-            for id in ["m1", "m2", "m4"] { m.setPinned(true, message: id, in: site) }
+            if screen != "info-files" { for id in ["m1", "m2", "m4"] { m.setPinned(true, message: id, in: site) } }
             if ["info-pins", "info-photos"].contains(screen) { InfoDemo.fill(m, site) }
+            if screen.hasSuffix("files") { fillFiles(m, site) }
             if screen == "info-calls" { m.mute(site, until: .distantFuture) }
         case "settings", "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
         case "typing", "typing-list":
@@ -100,6 +101,7 @@ enum Demo {
         case "draft": m.store.update { $0.setDraft("Hafta sonu yerine her gece çalışsın", in: done) }
         case "composer-text", "composer-quote-photos", "composer-problem", "recording", "recording-locked", "recording-stopped", "recording-quote", "voice-note", "photos", "photos-single", "viewer-caption":
             compose(screen, m, in: done)
+        case "files-video", "files-sound", "files-document", "files-mix", "files-many", "files-states", "files-question", "files-list", "viewer-video": openFiles(screen, in: m)
         case "no-microphone": m.needsMicrophone = true
         case "call": call(form, .listening)
         case "call-connecting", "call-ringing": call(form, .connecting)
@@ -141,6 +143,11 @@ enum Demo {
         default: openThread(screen, in: m)
         }
         return m
+    }
+
+    private static func blob(_ id: String) async throws -> Data {
+        if let file = try await file(id) { return file }
+        return id.hasPrefix(voiceId) ? try sound(seconds: 12) : DemoPicture.png(for: id)
     }
 
     /// The third one is dark.

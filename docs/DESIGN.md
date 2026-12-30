@@ -21,9 +21,17 @@ Renkler `ios/EraMessenger/Resources/Assets.xcassets` içinde, ölçüler, yazıl
 
 ## Sohbet
 
-Üstte resim, ad ve durum; dokununca "Bilgi" açılır: ad, resim, sessize alma, sabitlenen mesajlar, fotoğraflar. Sağda telefon düğmesi. Altta mesaj alanı, fotoğraf ve sesli mesaj. Mesaja basılı tutunca menüsü açılır, sağa kaydırınca yanıtlanır.
+Üstte resim, ad ve durum; dokununca "Bilgi" açılır: ad, resim, sessize alma, sabitlenen mesajlar, fotoğraflar ve videolar, dosyalar (en yeni üstte, beşten fazlaysa "Tümünü gör"). Sağda telefon düğmesi. Altta mesaj alanı, fotoğraf ve sesli mesaj. Mesaja basılı tutunca menüsü açılır, sağa kaydırınca yanıtlanır.
 
 **Soru** sıradan bir gelen balondur, düğmeleri hemen altındadır. Evet/hayır yan yana, seçenekler alt alta durur; birden çok soru anket gibi işaretlenir ve tek "Gönder" ile gider. Cevap verilince düğmeler kaybolur, cevap sağda kendi balonun olur. Başka bir şey söylemek için mesaj alanı kullanılır.
+
+**Claude'un gönderdiği dosyalar** tek balonda durur: üstte fotoğraf ve videolar, altında sesler, altında belgeler, en altta yazı. Her tür kendi adıyla anılır: fotoğraf, video, ses kaydı, dosya.
+
+- **Video** ızgarada oynat simgesi ve süresiyle durur, fotoğraflarla aynı tam ekranda açılır ve hemen oynar. Düğmeler oynarken üç saniye sonra çekilir, dokununca ya da durunca geri gelir. Denetimler bizimdir, çünkü sisteminkiler ikinci bir kapatma düğmesi getirir. Sessiz modda da ses verir; başka sayfaya geçince, kapatınca ve arama gelince durur.
+- **Ses** sesli mesaj gibi çalınır, üstünde dosyanın adı yazar.
+- **Belge** satırında simge, ad, tür ve boyut vardır; dokununca sistemin önizlemesi açılır.
+- İnerken simgenin yerinde bekleme işareti döner. İnmeyen dosyaya dokunmak yeniden dener, süresi dolan soluk kalır ve "Süresi dolmuş" yazar.
+- Kaydetme ve paylaşma basılı tutma menüsündedir, fotoğraf ve videoda tam ekranda da vardır: "Fotoğraflar'a kaydet", "Dosyalar'a kaydet".
 
 **Tehlikeli iş:** balonda ne olacağı, komutun tamamı ve "Bu geri alınamaz." yazar. "Onayla" düğmesi Face ID ya da Touch ID simgesi taşır, kırmızı yazılıdır ve öne çıkmaz; onay ister. Diğer sorularda uzun ayrıntı kısalır, "Tamamını gör" ile açılır.
 

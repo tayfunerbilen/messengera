@@ -56,8 +56,15 @@ public actor RelayClient {
     private var state: State
     private var socket: URLSessionWebSocketTask?
     private var isConnected = false
-    /// The envelope the relay has not answered yet. Only one at a time: after a refusal a later one would overtake it and be the only one to arrive.
-    private var inFlight: String?
+    /// Envelopes the relay has not answered yet, in their order. It answers in the same order.
+    private var inFlight: [String] = []
+    /// So many leave without waiting while the other device takes them at once: in a call every wait would be a round trip before the first sound.
+    /// Otherwise one by one, because the relay may run out of room, and then a later one would overtake the one it refused.
+    private var window: Int { isPeerOnline && !isCrowded ? 8 : 1 }
+    private var isPeerOnline = false
+    /// The relay had no room; true until everything is out.
+    private var isCrowded = false
+    private var isFlushing = false
     private var loop: Task<Void, Never>?
     private var retryWait: Task<Void, Error>?
     /// Set while the relay has no room; sending goes on when it ends.
@@ -177,21 +184,28 @@ public actor RelayClient {
         case "hello":
             isConnected = true
             yield.yield(.connected)
-            yield.yield(.peer(online: f.peer ?? false))
+            isPeerOnline = f.peer ?? false
+            yield.yield(.peer(online: isPeerOnline))
             let now = Millis.now
             // Older versions queued envelopes that the relay answers by closing the connection.
             state.outbox.removeAll { $0.expiresAt <= now || $0.box.utf8.count > Self.maxBox }
-            inFlight = nil
+            inFlight = []
             await flush()
         case "peer":
-            yield.yield(.peer(online: f.online ?? false))
+            isPeerOnline = f.online ?? false
+            yield.yield(.peer(online: isPeerOnline))
         case "sent":
-            state.outbox.removeAll { $0.id == f.id }
+            if let i = state.outbox.firstIndex(where: { $0.id == f.id }) {
+                let refused = Array(state.outbox[..<i])
+                state.outbox.removeSubrange(...i)
+                renumber(refused)
+            }
             save()
-            if inFlight == f.id { inFlight = nil }
+            inFlight.removeAll { $0 == f.id }
+            if state.outbox.isEmpty { isCrowded = false }
             await flush()
         case "error":
-            await refused(f.id ?? inFlight, f.code)
+            await refused(f.id ?? inFlight.first, f.code)
         case "msg":
             guard let e = f.env, let cursor = f.cursor else { return }
             // Undecryptable or replayed envelopes are acknowledged too, or they would block the queue forever.
@@ -242,9 +256,23 @@ public actor RelayClient {
 
     /// The only place that sends envelopes, strictly in order.
     private func flush() async {
-        guard isConnected, pause == nil, inFlight == nil, let ws = socket, let e = state.outbox.first else { return }
-        inFlight = e.id
-        await transmit(e, on: ws)
+        guard !isFlushing else { return }
+        isFlushing = true
+        defer { isFlushing = false }
+        while isConnected, pause == nil, inFlight.count < window, let ws = socket, let e = state.outbox.first(where: { !inFlight.contains($0.id) }) {
+            inFlight.append(e.id)
+            await transmit(e, on: ws)
+        }
+    }
+
+    /// The relay had no room for these, but took one behind them. The other device refuses what comes with a lower number, so they get new ones.
+    private func renumber(_ refused: [Envelope]) {
+        for e in refused {
+            let seq = max(state.outSeq + 1, .now)
+            guard let new = try? channel.renumber(e, seq: seq) else { continue }
+            state.outSeq = seq
+            state.outbox.append(new)
+        }
     }
 
     private func refused(_ id: String?, _ code: String?) async {
@@ -255,15 +283,16 @@ public actor RelayClient {
             log("the relay refused an envelope: \(code ?? "")")
             state.outbox.removeAll { $0.id == id }
             save()
-            if inFlight == id { inFlight = nil }
+            inFlight.removeAll { $0 == id }
             await flush()
         default:
             // The relay is full; the same envelope goes out again.
+            isCrowded = true
+            inFlight.removeAll { $0 == id }
             guard pause == nil else { return }
             pause = Task {
                 guard (try? await Task.sleep(for: .seconds(5))) != nil else { return }
                 pause = nil
-                inFlight = nil
                 await flush()
             }
         }

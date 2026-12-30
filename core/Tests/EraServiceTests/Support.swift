@@ -20,6 +20,8 @@ actor FakeLink: PhoneLink {
     private(set) var blobs: [String: Data] = [:]
     private(set) var deleted: [String] = []
     var uploadFailures: [any Error] = []
+    private var refuses: @Sendable (Data) -> Bool = { _ in false }
+    private var refusal: any Error = RelayError.http(413)
     init() { (events, yield) = AsyncStream.makeStream(of: RelayEvent.self) }
 
     func start() { yield.yield(.connected) }
@@ -27,6 +29,7 @@ actor FakeLink: PhoneLink {
     func send(_ m: Message, ttl: TimeInterval) { sent.append(m) }
     func upload(_ d: Data) throws -> String {
         if !uploadFailures.isEmpty { throw uploadFailures.removeFirst() }
+        if refuses(d) { throw refusal }
         let id = UUID().uuidString.lowercased()
         blobs[id] = d
         return id
@@ -43,6 +46,7 @@ actor FakeLink: PhoneLink {
     /// Received in the moment in which the service ends the connection.
     func deliverWhenStopped(_ m: Message) { last = m }
     func failUploads(_ e: [any Error]) { uploadFailures = e }
+    func refuse(_ e: any Error = RelayError.http(413), _ which: @escaping @Sendable (Data) -> Bool) { refusal = e; refuses = which }
     func put(_ d: Data) -> String { let id = UUID().uuidString.lowercased(); blobs[id] = d; return id }
     func keep(_ d: Data, as id: String) { blobs[id] = d }
     func clear() { sent = [] }

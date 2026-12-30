@@ -52,6 +52,11 @@ public struct Dependencies: Sendable {
     public var readVoice: @Sendable (URL, String, [ChatMessage], VoiceConfig) async -> String? = { await VoiceReader(config: $3).read($0, session: $1, context: $2) }
     /// Nil: the phone reads everything itself.
     public var makeSpeaker: @Sendable (EraHome, EraLog) -> (any SpeechMaker)? = { _, _ in nil }
+    /// Loads what listening needs, when the phone rings or a call begins. It rests by itself some minutes after the last call.
+    public var warmUp: @Sendable (VoiceConfig) -> Void = { _ in }
+    public var coolDown: @Sendable () async -> Void = {}
+    /// The first words of a call about a request, so that their sound can be made while the phone rings.
+    public var opening: @Sendable (EraRequest) -> String? = { _ in nil }
     public var uploadRetry: TimeInterval = 2
     /// Tests switch this off and call `tick()`.
     public var runsTimer = true

@@ -2,14 +2,18 @@ import EraCore
 import Foundation
 
 /// The call about one request. The model proposes, this code decides.
-public func makeConversation(request: EraRequest, history: [ChatMessage], config: VoiceConfig) -> any Conversation {
+/// `whisper`: a warm server, shared by all calls.
+public func makeConversation(request: EraRequest, history: [ChatMessage], config: VoiceConfig, whisper: WhisperServer? = nil) -> any Conversation {
     RequestConversation(
         request: request,
-        transcriber: WhisperTranscriber(whisperPath: config.whisperPath, modelPath: config.modelPath),
+        transcriber: WhisperTranscriber(whisperPath: config.whisperPath, modelPath: config.modelPath, server: whisper),
         interpreter: ClaudeInterpreter(claudePath: config.claudePath, model: config.claudeModel, request: request, history: history),
         secondEar: config.earFolder.flatMap(TinyEar.init),
         written: written(before: request, history))
 }
+
+/// The first words of a call about this request, before there is a conversation.
+public func opening(of request: EraRequest) -> String { Composer(request: request).opening(greets: true) }
 
 /// In a call of the user's own: the last messages. Otherwise those of the turn that ended with the request; the danger may stand in one of them.
 func written(before request: EraRequest, _ history: [ChatMessage]) -> String {
@@ -76,28 +80,53 @@ public actor RequestConversation: Conversation {
     /// What the session wrote lately, next to the request itself.
     private let written: String
 
-    private var stage = Stage.reply
-    private var lastSpoken = ""
+    /// All that a turn of the call may change. One value, so that a guess can work on a copy of it.
+    private struct Memory {
+        var stage = Stage.reply
+        var lastSpoken = ""
+        var notes: [Note] = []
+        /// How often the model kept the call going.
+        var turnsBack = 0
+        var failures = 0
+        /// The words being answered were also among those the phone was saying.
+        var mayBeEcho = false
+        /// What the phone can have said at most when the user spoke into it.
+        var cutAt: String?
+        /// The question of `request.questions` that is being asked.
+        var current = 0
+        var answers: [String: [String]] = [:]
+        /// What the user said to each question.
+        var ownWords: [String] = []
+        /// The way of the last utterance, for the log.
+        var trace = ""
+    }
+    private var memory = Memory()
+    private var stage: Stage { get { memory.stage } set { memory.stage = newValue } }
+    private var lastSpoken: String { get { memory.lastSpoken } set { memory.lastSpoken = newValue } }
+    private var notes: [Note] { get { memory.notes } set { memory.notes = newValue } }
+    private var turnsBack: Int { get { memory.turnsBack } set { memory.turnsBack = newValue } }
+    private var failures: Int { get { memory.failures } set { memory.failures = newValue } }
+    private var mayBeEcho: Bool { get { memory.mayBeEcho } set { memory.mayBeEcho = newValue } }
+    private var cutAt: String? { get { memory.cutAt } set { memory.cutAt = newValue } }
+    private var current: Int { get { memory.current } set { memory.current = newValue } }
+    private var answers: [String: [String]] { get { memory.answers } set { memory.answers = newValue } }
+    private var ownWords: [String] { get { memory.ownWords } set { memory.ownWords = newValue } }
+    private var trace: String { get { memory.trace } set { memory.trace = newValue } }
+
+    /// Work on a recording that may go on: another conversation with a copy of the memory, so that it leaves no trace when it is dropped.
+    private struct Guess { let copy: RequestConversation; let work: Task<Step, Never> }
+    private var guess: Guess?
+    /// The model is at work. Its number changes with every turn, for what comes late.
+    private var thinking: Int?
+    private var turnsAsked = 0
+
     /// The last thing said ended with the request's own question, so a bare "evet" answers that question.
     private var hasJustAsked: Bool { lastSpoken.hasSuffix(question) }
     /// It ended with another question, so an "evet" may be about that one.
     private var hasAskedElse: Bool { ownQuestion != nil && !lastSpoken.hasSuffix(shortQuestion) }
     /// The user is not asked for leave to do anything. Whatever they say is simply the next message to the session.
     private let isReport: Bool
-    private var notes: [Note] = []
-    /// How often the model kept the call going.
-    private var turnsBack = 0
     private static let maxTurnsBack = 12
-    private var failures = 0
-    /// The words being answered were also among those the phone was saying.
-    private var mayBeEcho = false
-    /// What the phone can have said at most when the user spoke into it.
-    private var cutAt: String?
-    /// The question of `request.questions` that is being asked.
-    private var current = 0
-    private var answers: [String: [String]] = [:]
-    /// What the user said to each question.
-    private var ownWords: [String] = []
 
     public init(request: EraRequest, transcriber: any Transcriber, interpreter: any Interpreter, secondEar: (any SecondEar)? = nil, written: String = "") {
         self.request = request; self.transcriber = transcriber; self.interpreter = interpreter; self.secondEar = secondEar; self.written = written
@@ -129,27 +158,87 @@ public actor RequestConversation: Conversation {
         // Both warm up while the phone reads the opening.
         Task { await interpreter.warmUp() }
         Task { await transcriber.prepare() }
-        return say(composer.opening(greets: greets), .reply, image: request.attachments.first?.number)
+        return say(composer.opening(greets: greets), .reply, image: request.attachments.first { $0.kind == .image }?.number)
     }
 
-    public func hear(wav: URL) async -> Step { await hear(wav, over: nil) }
-    public func hear(wav: URL, over spoken: String) async -> Step { await hear(wav, over: spoken) }
+    public func hear(wav: URL) async -> Step { await hear(wav: wav, over: nil, early: Early()) }
+    public func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav, over: spoken, early: Early()) }
 
-    private func hear(_ wav: URL, over spoken: String?) async -> Step {
-        var step = await react(to: wav, over: spoken)
+    public func hear(wav: URL, over spoken: String?, early: Early) async -> Step {
+        await dropGuess()
+        let started = ContinuousClock.now
+        var step = await react(to: wav, over: spoken, early)
         if step.commit == nil { (step.toldSoFar, step.asideSoFar) = soFar }
+        step.thinkMs = max(0, Self.ms(since: started) - (step.listenMs ?? 0))
         return step
     }
 
-    private func react(to wav: URL, over spoken: String?) async -> Step {
+    private static func ms(since t: ContinuousClock.Instant) -> Int { Int((ContinuousClock.now - t) / .milliseconds(1)) }
+
+    // MARK: Guessing
+
+    public func guess(wav: URL, over spoken: String?, early: Early) async {
+        await dropGuess()
+        let copy = RequestConversation(request: request, transcriber: transcriber, interpreter: interpreter, secondEar: secondEar, written: written)
+        await copy.take(memory)
+        guess = Guess(copy: copy, work: Task {
+            defer { try? FileManager.default.removeItem(at: wav) }
+            let step = await copy.hear(wav: wav, over: spoken, early: early)
+            if !Task.isCancelled, !step.resumes, !step.text.isEmpty { early.reply(step.text) }
+            return step
+        })
+    }
+
+    public func hearGuessed() async -> Step? {
+        guard let g = guess else { return nil }
+        guess = nil
+        let step = await g.work.value
+        memory = await g.copy.memory
+        return step
+    }
+
+    public func dropGuess() async {
+        guard let g = guess else { return }
+        guess = nil
+        g.work.cancel()
+        // The model has read those words, or is about to.
+        if await g.copy.hasAskedTheModel { await interpreter.forget() }
+    }
+
+    private func take(_ m: Memory) { memory = m }
+    private var hasAskedTheModel: Bool { turnsAsked > 0 }
+
+    /// Runs `work` and forgets what it did.
+    private func trial(_ work: () -> Step?) -> Step? {
+        let before = memory
+        defer { memory = before }
+        return work()
+    }
+
+    public func likelyReplies() async -> [String] {
+        let said = choices.isEmpty ? ["Evet.", "Hayır."] : choices.prefix(3).map(\.label)
+        return said.compactMap { words in trial { if case .step(let s) = plain(words, also: nil) { s } else { nil } }?.text }
+    }
+
+    /// Intent and reply are known, the rest is not. Only what then can be said without a read-back is worth making.
+    private func foresee(_ i: Interpretation, _ text: String, _ turn: Int, _ early: Early) {
+        guard thinking == turn, let step = trial({ decide(i, text) }), step.expects != .confirmation, step.expects != .screenApproval else { return }
+        early.reply(step.text)
+    }
+
+    // MARK: Hearing
+
+    private func react(to wav: URL, over spoken: String?, _ early: Early) async -> Step {
         if case .finished = stage { return Step(text: "Cevabını zaten aldım.", expects: .nothing) }
         async let second = secondEar?.hear(wav: wav)
+        let started = ContinuousClock.now
         let heard: Heard
         do { heard = try await transcriber.transcribe(wav: wav, terms: terms) } catch {
             var step = again("Sesini yazıya dökemedim.")
             step.problem = "transcriber: \(Problem.category(error))"
             return step
         }
+        let listenMs = Self.ms(since: started)
         switch heard {
         case .silence, .unclear:
             if spoken != nil { return resumed }
@@ -163,6 +252,7 @@ public actor RequestConversation: Conversation {
             if isReport, !notes.isEmpty, !isConfirming { return commit(told("Tamam, hepsini aldım.")) }
             return again(heard == .silence ? "Seni duyamadım." : "Söylediğini duyamadım.")
         case .text(let text):
+            early.heard(Completeness.of(text, choices: choices))
             mayBeEcho = spoken.map { Self.isPart(text, of: $0) || Self.isOurAsk(text, in: $0) } ?? false
             cutAt = spoken
             defer { mayBeEcho = false; cutAt = nil }
@@ -172,12 +262,13 @@ public actor RequestConversation: Conversation {
                 if ChoiceMatcher.exact(text, choices: choices) == nil { return resumed }
             }
             let also = await second.flatMap { Text.words($0).isEmpty || Text.words($0) == Text.words(text) ? nil : $0 }
-            var step = await answer(to: text, also: also)
+            var step = await answer(to: text, also: also, early)
             step.heard = text
+            step.listenMs = listenMs
             // They may have meant all of it, or are about to say more: the call does not end on that.
             if step.commit != nil { step.goesOn = step.goesOn || Lexicon.endsWithMore(text) }
             step.trace = [trace, step.commit.map { "commits \($0.verdict.rawValue)" } ?? (step.endsCall ? "ends" : step.expects.rawValue)].joined(separator: ", ")
-            if let n = ChoiceMatcher.imageNumber(text), request.attachments.contains(where: { $0.number == n }) { step.showImage = n }
+            if let n = ChoiceMatcher.imageNumber(text), request.attachments.contains(where: { $0.number == n && $0.kind == .image }) { step.showImage = n }
             return step
         }
     }
@@ -200,18 +291,22 @@ public actor RequestConversation: Conversation {
         return words.contains { $0.hasPrefix("onayliyor") } && words.allSatisfy { Text.matches($0, "^(onayliyor(um|uz)?|mu(sun(uz)?)?)$") } && Text.words(spoken).contains("onayliyor")
     }
 
-    public func close() async { await interpreter.close() }
+    public func close() async {
+        guess?.work.cancel()
+        guess = nil
+        await interpreter.close()
+    }
 
     // MARK: Understanding
 
-    /// The way of the last utterance, for the log.
-    private var trace = ""
+    /// A clear answer needs no model: faster, and nothing to misread. `ask`: only the model can say what it means; `isYes` when only what the yes starts is missing.
+    private enum Plain { case step(Step), ask(isYes: Bool) }
 
-    private func answer(to text: String, also: String?) async -> Step {
+    private func plain(_ text: String, also: String?) -> Plain {
         trace = "matched"
         var isYes = false
-        /// A clear answer needs no model: faster, and nothing to misread. Not when the other recogniser heard the opposite.
-        func plain(about: String) -> YesNo {
+        /// Not when the other recogniser heard the opposite.
+        func match(about: String) -> YesNo {
             let first = YesNo.match(text, about: about), second = also.map { YesNo.match($0, about: about) } ?? .other
             // "Evet, silme" is no plain "no", but it is no yes either.
             if first == .yes, let also, Lexicon.hasNegation(also) { return .other }
@@ -220,37 +315,45 @@ public actor RequestConversation: Conversation {
         // "Evet" to "Başka bir şey var mı?" only says that more is coming.
         if !isConfirming, Text.folded(ownQuestion ?? lastSpoken).contains("baska bir sey var mi"), Lexicon.announcesMore(text) {
             failures = 0
-            return say("Dinliyorum.", .reply)
+            return .step(say("Dinliyorum.", .reply))
         }
         if case .confirming(let pending) = stage {
             // "Yalnızca bunu mu onaylıyorsun?" "Hayır, ikisini de."
             if var whole = pending.whole.first, Lexicon.meansAll(text) || pending.left.contains(where: { ReadBack.alsoNames($0, text) }) {
                 whole.outcome.text = [whole.outcome.text, Text.asSentence(text)].compactMap { $0 }.joined(separator: " ")
-                return confirm(whole)
+                return .step(confirm(whole))
             }
-            switch plain(about: pending.statement) {
-            case .yes: return confirmed(pending, text)
-            case .no: return pending.outcome.verdict == .allow && pending.fresh.isEmpty ? refuse(pending, text) : startOver()
+            switch match(about: pending.statement) {
+            case .yes: return .step(confirmed(pending, text))
+            case .no: return .step(pending.outcome.verdict == .allow && pending.fresh.isEmpty ? refuse(pending, text) : startOver())
             case .other:
-                if Lexicon.missedIt(text) { return say("\(pending.statement) \(pending.ask)", .confirmation) }
-                if isPlainPart(text, also, of: pending.statement, { divided(pending, $0) }) { return confirmed(pending, text) }
+                if Lexicon.missedIt(text) { return .step(say("\(pending.statement) \(pending.ask)", .confirmation)) }
+                if isPlainPart(text, also, of: pending.statement, { divided(pending, $0) }) { return .step(confirmed(pending, text)) }
             }
         } else if request.risk == .high, !isReport, !isQuestionnaire, choices.isEmpty,
                   case let all = composer.riskyApproval(), isPlainPart(text, also, of: all, { ReadBack.divide(composer.steps(all), by: $0) }) {
             // They approve one of several things before anything was read out.
-            return approve(text, isCertain: true)
+            return .step(approve(text, isCertain: true))
         } else if composer.isPlainYesNo, hasJustAsked, !isReport {
-            switch plain(about: composer.approval()) {
+            switch match(about: composer.approval()) {
             // "Devam edeyim mi?" and "Bu adımları uygulayayım mı?" hide what is dangerous: the model can say best what the yes would start.
             case .yes where request.risk == .high && isChat && !WordRisk.actions(composer.approval()): isYes = true
-            case .yes: return approve(text, isCertain: true)
-            case .no: return deny(text, reason: nil)
+            case .yes: return .step(approve(text, isCertain: true))
+            case .no: return .step(deny(text, reason: nil))
             case .other: break
             }
         } else if let i = ChoiceMatcher.exact(text, choices: choices) {
-            return choose([i], text, note: nil)
+            return .step(choose([i], text, note: nil))
         }
+        return .ask(isYes: isYes)
+    }
 
+    private func answer(to text: String, also: String?, _ early: Early) async -> Step {
+        let isYes: Bool
+        switch plain(text, also: also) {
+        case .step(let s): return s
+        case .ask(let yes): isYes = yes
+        }
         let readBack: String? = if case .confirming(let p) = stage { p.statement } else { nil }
         // While several answers are confirmed, a correction may be about any of the questions.
         let isReview = readBack != nil && isQuestionnaire && request.questions.count > 1
@@ -258,8 +361,13 @@ public actor RequestConversation: Conversation {
             question: isReview ? "Cevapların doğru mu?" : question, options: isReview ? [] : choices, allowsMultiple: allowsMultiple,
             readBack: readBack, review: isReview ? request.questions.map { ReviewedAnswer(question: $0, answer: (answers[$0.id] ?? []).joined(separator: ", ")) } : [], lastSpoken: lastSpoken,
             saidBefore: notes.flatMap(\.said), mayAskBack: turnsBack < Self.maxTurnsBack, userSaid: text, alsoHeard: also)
+        turnsAsked += 1
+        let number = turnsAsked
+        thinking = number
+        defer { thinking = nil }
         do {
-            let i = try await interpreter.interpret(turn)
+            let i = try await interpreter.interpret(turn) { i in Task { await self.foresee(i, text, number, early) } }
+            thinking = nil
             trace = i.intent.rawValue + (i.isDone ? "" : "+")
             return isYes ? approve(text, action: trusted(i.action), isCertain: true) : decide(i, text)
         } catch {

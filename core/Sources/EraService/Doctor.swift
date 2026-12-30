@@ -53,6 +53,8 @@ struct Doctor {
 
         if let w = Tools.whisper(configured: config.whisperPath) { add(.ok, "whisper-cli", w) }
         else { add(.failed, "whisper-cli", "bulunamadı. Kur: brew install whisper-cpp") }
+        if let f = Tools.ffmpeg() { add(.ok, "ffmpeg", f) }
+        else { add(.warning, "ffmpeg", "yok; telefona webm, mkv, avi ya da ogg gönderilemez. Kur: brew install ffmpeg") }
 
         let model = config.modelPath.map { URL(fileURLWithPath: $0) } ?? home.model
         if !FileManager.default.fileExists(atPath: model.path) { add(.failed, "Whisper modeli", "yok. İndir: era setup") }

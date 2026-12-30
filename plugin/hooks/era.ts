@@ -37,6 +37,9 @@ export type Draft = {
 
 export type InboxMessage = { id: string; text: string; requestId?: string }
 
+/** A file the service did not take. `file` is its name, `reason` a Turkish sentence. */
+export type RefusedFile = { file: string; reason: string }
+
 type Commands = {
   session: [{ sessionId: string; cwd: string; enabled: boolean; online: boolean; working: boolean }, { enabled: boolean; phonePaired: boolean }]
   request: [Draft & { sessionId: string; cwd: string }, { requestId: string }]
@@ -52,6 +55,8 @@ type Commands = {
    * `isNote`: not Claude's words but something about the session, shown between the messages. An older service shows it as a message.
    */
   message: [{ sessionId: string; cwd: string; text: string; isLast?: boolean; isNote?: boolean }, { messageId: string }]
+  /** Files for the chat on the phone. Answered once they are prepared, which takes a minute or more for a video. `isHere`: the user reads there now. */
+  files: [{ sessionId: string; cwd: string; files: string[]; text?: string; isHere: boolean }, { messageIds: string[]; refused: RefusedFile[] }]
   ack: [{ messageId: string; delivered: boolean }, object]
 }
 
@@ -82,7 +87,7 @@ async function findBinary($: EngineInterface) {
  * Runs a command that takes long. A session without a terminal (the desktop app) keeps every finished
  * turn open for up to a minute while a $.process.run is under way; it does not wait for a spawned child.
  */
-async function runLong($: EngineInterface, argv: string[], input?: string, signal?: AbortSignal) {
+export async function runLong($: EngineInterface, argv: string[], input?: string, signal?: AbortSignal) {
   const child = $.process.spawn({ argv, input })
   const end = () => void child.return(undefined as never).catch(() => undefined)
   if (signal?.aborted) end()
@@ -121,7 +126,7 @@ export async function era<C extends keyof Commands>(
   const argv = [path, 'plugin', command]
   try {
     const ran =
-      'timeoutMs' in input
+      'timeoutMs' in input || command === 'files'
         ? await runLong($, argv, JSON.stringify(input), signal)
         : await $.process.run(argv, { stdin: JSON.stringify(input), timeoutMs: 20_000 })
     if (ran.exitCode === 0) return { value: JSON.parse(ran.stdout) }
@@ -161,13 +166,24 @@ export async function cancelRequest($: EngineInterface, requestId: string, reaso
   }
 }
 
-/** Puts Claude's answer into the chat on the phone. A restart of the service is bridged for about a minute. */
-export async function sendMessage($: EngineInterface, message: Commands['message'][0]) {
-  for (let tries = 0; tries < 30; tries++) {
-    const { failure } = await era($, 'message', message)
-    if (failure !== 'down') return
+/** Bridges a restart of the service, for about a minute. */
+async function insist<C extends keyof Commands>($: EngineInterface, command: C, input: Commands[C][0], most = 30) {
+  let reply = await era($, command, input)
+  for (let tries = 1; reply.failure === 'down' && tries < most; tries++) {
     await rest($, tries)
+    reply = await era($, command, input)
   }
+  return reply
+}
+
+/** Puts Claude's answer into the chat on the phone. */
+export async function sendMessage($: EngineInterface, message: Commands['message'][0]) {
+  await insist($, 'message', message)
+}
+
+/** Puts files into the chat on the phone. */
+export async function sendFiles($: EngineInterface, files: Commands['files'][0], most?: number) {
+  return insist($, 'files', files, most)
 }
 
 /**

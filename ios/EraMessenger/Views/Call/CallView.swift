@@ -50,7 +50,7 @@ struct CallScene: Equatable {
         if let call {
             let card = model.callRequestId.flatMap { model.store.card($0) }
             note = CallNote(call: call, card: card)
-            pictures = card?.request.attachments.filter { $0.mime.hasPrefix("image/") } ?? []
+            pictures = card?.request.attachments.filter { $0.kind == .image } ?? []
         } else if !isUnreachable {
             pictures = lastPictures
         }

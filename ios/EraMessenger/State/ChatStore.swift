@@ -34,6 +34,8 @@ struct SearchHit: Identifiable, Equatable, Sendable {
     let at: Millis
     /// One line; `match(_:)` finds the searched words in it.
     let text: String
+    /// Set when it is the name of a file.
+    var symbol: String?
 }
 
 /// The grey line below the name.
@@ -46,7 +48,9 @@ struct ChatPreview: Equatable, Sendable {
         case own(ChatMessage.Delivery)
         /// The last message is one of the user that did not get through.
         case failed
-        case photos, voice
+        case voice
+        /// `word` says what they are.
+        case files(word: String)
         case missedCall, call
         case draft
     }
@@ -313,12 +317,15 @@ final class ChatStore {
     private nonisolated static func hits(for q: String, in messages: [String: [ChatMessage]], names: [String: String]) async -> [SearchHit] {
         let words = q.split(whereSeparator: \.isWhitespace).map(String.init)
         var out: [SearchHit] = []
-        for m in messages.values.joined().filter({ $0.author != .system && !$0.text.isEmpty }).sorted(by: { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }) {
+        for m in messages.values.joined().filter({ $0.author != .system && (!$0.text.isEmpty || !$0.named.isEmpty) }).sorted(by: { ($0.createdAt, $0.id) > ($1.createdAt, $1.id) }) {
             guard out.count < maxHits, !Task.isCancelled else { break }
             // Taking the marks of Markdown away is slow, so most messages are sorted out before.
-            guard words.allSatisfy(m.text.matches), let name = names[m.sessionId] else { continue }
-            let line = m.summary
-            if line.matches(q) { out.append(SearchHit(id: m.id, chat: m.sessionId, name: name, at: m.createdAt, text: line.starting(near: q))) }
+            guard let name = names[m.sessionId] else { continue }
+            if words.allSatisfy(m.text.matches), case let line = m.summary, line.matches(q) {
+                out.append(SearchHit(id: m.id, chat: m.sessionId, name: name, at: m.createdAt, text: line.starting(near: q)))
+            } else if let file = m.named.first(where: { $0.title.matches(q) }) {
+                out.append(SearchHit(id: m.id, chat: m.sessionId, name: name, at: m.createdAt, text: file.title.starting(near: q), symbol: file.symbol))
+            }
         }
         return out
     }
@@ -472,16 +479,19 @@ extension ChatMessage {
     /// In one line, for quotes, pinned messages and the search.
     var summary: String {
         let words = (author == .user ? text : AgentText.plain(text)).oneLine
-        return !words.isEmpty ? words : voice != nil ? "Sesli mesaj" : attachments.isEmpty ? "" : attachments.count == 1 ? "Fotoğraf" : "\(attachments.count) fotoğraf"
+        return !words.isEmpty ? words : voice != nil ? "Sesli mesaj" : attachments.count == 1 && attachments[0].kind == .file ? attachments[0].title : attachments.summary
     }
+
+    /// Those whose name stands in the chat.
+    var named: [Attachment] { voice == nil ? attachments.filter { !$0.isVisual } : [] }
 }
 
 extension ChatPreview {
     init(_ m: ChatMessage) {
         // A voice message shows its length until the Mac has written down what was said.
         text = if let voice = m.voice, m.text.trimmed.isEmpty { CallTime.clock(max(1, voice.durationMs / 1000)) } else { m.summary }
-        kind = m.isFailed ? .failed : m.author == .user ? .own(m.delivery) : m.voice != nil ? .voice : m.attachments.isEmpty ? .message : .photos
-        if m.author == .user { symbol = m.voice != nil ? "mic.fill" : m.attachments.isEmpty ? nil : "camera.fill" }
+        kind = m.isFailed ? .failed : m.author == .user ? .own(m.delivery) : m.voice != nil ? .voice : m.attachments.isEmpty ? .message : .files(word: m.attachments.word)
+        symbol = m.voice == nil ? m.attachments.symbol : m.author == .user ? "mic.fill" : nil
     }
 }
 

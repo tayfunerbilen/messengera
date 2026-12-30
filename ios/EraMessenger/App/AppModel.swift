@@ -26,6 +26,7 @@ final class AppModel {
     @ObservationIgnored let avatars: AvatarStore
     let recorder = VoiceRecorder()
     let player = VoicePlayer()
+    let video = VideoPlayer()
     let permissions: Permissions
 
     var tab = Tab.chats { didSet { followScreen() } }
@@ -158,7 +159,7 @@ final class AppModel {
         keys = k
         pairing = p
         try? link.configure(p.config, folder: folder)
-        let files = Set(store.state.messages.values.joined().flatMap(\.attachments).map(\.id))
+        let files = Set((store.state.messages.values.joined().flatMap(\.attachments) + store.state.requests.values.flatMap(\.attachments)).flatMap(\.blobs))
         Task { [images] in await images.sweep(keeping: files) }
         if let d = defaults.data(forKey: Self.placeKey), let place = try? EraJSON.decode(Place.self, from: d), .now - place.at < Place.kept {
             tab = place.tab
@@ -200,6 +201,7 @@ final class AppModel {
         if isPaired { updateBadge() }
         isActive = false
         player.stop()
+        video.stop()
         recorder.interrupt()
         store.flush()
         UIApplication.shared.shortcutItems = isPaired ? QuickActions.items(store.rows) : []
@@ -243,7 +245,7 @@ final class AppModel {
 
     private func receive(_ m: Message) {
         switch m {
-        case .callRing, .callSay, .callSpeech, .callEnd:
+        case .callRing, .callSay, .callSpeech, .callHint, .callEnd:
             calls.receive(m)
             followCall()
         case .receipt(let r):
@@ -258,8 +260,8 @@ final class AppModel {
             clearClosed(m)
             // Ready when the user looks, and kept after the relay has deleted them.
             let ids = switch m {
-            case .chat(let c): c.attachments.map(\.id)
-            case .request(let r) where r.status == .open: r.attachments.map(\.id)
+            case .chat(let c): c.attachments.flatMap(\.blobs)
+            case .request(let r) where r.status == .open: r.attachments.flatMap(\.blobs)
             default: [String]()
             }
             if !ids.isEmpty { Task { [images] in await images.prefetch(ids) } }
@@ -641,11 +643,12 @@ final class AppModel {
         }
         let r = store.openRequest(in: session, preferred: request), canTalk = store.state.canCall(session)
         player.stop()
+        video.stop()
         recorder.interrupt()
         // Known beforehand; without a connection of its own the phone cannot know, so it tries.
         let isHopeless = r == nil && !canTalk || link.status == .refused || link.status == .connected && !link.isMacOnline
         calls.dial(CallRing(callId: UUID().uuidString.lowercased(), requestId: r?.id ?? "", sessionId: session, callerName: store.thread(session).name,
-                            hasImages: r?.attachments.contains { $0.mime.hasPrefix("image/") } ?? false, expiresAt: .max), talks: canTalk, isHopeless: isHopeless)
+                            hasImages: r?.attachments.contains { $0.kind == .image } ?? false, expiresAt: .max), talks: canTalk, isHopeless: isHopeless)
         followCall()
     }
 
@@ -681,6 +684,8 @@ final class AppModel {
         // The screen of the call before; this one is still shown by the system.
         if call.phase == .ringing { isCallShown = false }
         if call.isAnswered { player.stop() }
+        // Its picture would go on in silence below the screen of the call.
+        video.stop()
         // The phone rings; what was said until now is kept.
         recorder.interrupt()
         if callRequestId == nil, call.say == nil, !call.ring.requestId.isEmpty { callRequestId = call.ring.requestId }
@@ -744,13 +749,13 @@ final class AppModel {
         player.stop()
         if recorder.chat == id { recorder.cancel() }
         store.thread(id).photos = []
-        let files = store.state.messages[id]?.flatMap(\.attachments).map(\.id) ?? []
+        let files = store.state.messages[id]?.flatMap(\.attachments).flatMap(\.blobs) ?? []
         let photo = store.state.avatars[id]?.photo
         store.update { $0.delete(id) }
         if let photo { avatars.remove(photo) }
         DeliveredAlerts.remove { session, _ in session == id }
         INInteraction.delete(with: id, completion: nil)
-        Task { [images] in for f in files { await images.forget(waiting: f) } }
+        Task { [images] in await images.remove(files) }
     }
 
     @ObservationIgnored private var badge: Set<String>?
@@ -823,6 +828,7 @@ final class AppModel {
     private func endSound() {
         if calls.call != nil { calls.hangUp() }
         player.stop()
+        video.stop()
         recorder.cancel()
     }
 

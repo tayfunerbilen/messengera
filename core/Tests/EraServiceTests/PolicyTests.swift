@@ -191,7 +191,7 @@ import UniformTypeIdentifiers
         #expect(CGImageDestinationFinalize(d))
     }
 
-    @Test func largeImagesShrinkAndLoseMetadata() throws {
+    @Test func largeImagesShrinkAndLoseMetadata() async throws {
         let home = try tempHome(), dir = try tempHome().root
         let photo = dir.appendingPathComponent("foto.jpg"), shot = dir.appendingPathComponent("ekran.png")
         image(4000, 1000, .jpeg, photo)
@@ -199,7 +199,7 @@ import UniformTypeIdentifiers
         let before = CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithURL(photo as CFURL, nil)!, 0, nil) as! [CFString: Any]
         #expect(before[kCGImagePropertyGPSDictionary] != nil)
 
-        let made = try Attachments.prepare(paths: [photo.path, "ekran.png"], cwd: dir.path, home: home)
+        let made = try await Attachments.prepare(paths: [photo.path, "ekran.png"], cwd: dir.path, home: home)
         #expect(made.map(\.number) == [1, 2])
         // Orientation 6 turns the picture, so the long side is now the height.
         #expect(made[0].width == 512 && made[0].height == 2048 && made[0].mime == "image/jpeg")
@@ -211,24 +211,23 @@ import UniformTypeIdentifiers
         #expect(data.count == made[0].size)
     }
 
-    @Test func refusesWhatIsNotAnAttachment() throws {
+    @Test func refusesWhatIsNotAnAttachment() async throws {
         let home = try tempHome(), dir = try tempHome().root
         try Data("x".utf8).write(to: dir.appendingPathComponent(".env"))
-        try Data("x".utf8).write(to: dir.appendingPathComponent("program"))
         try Data("bozuk".utf8).write(to: dir.appendingPathComponent("bozuk.png"))
         try Data().write(to: dir.appendingPathComponent("bos.txt"))
         try Data("not".utf8).write(to: dir.appendingPathComponent("not.txt"))
         try Data("{}".utf8).write(to: home.secrets)
         try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("link.json"), withDestinationURL: home.secrets)
-        for bad in [".env", "program", "bozuk.png", "bos.txt", "yok.png", ".", "link.json"] {
-            #expect(throws: EraFailure.self, "\(bad)") { try Attachments.prepare(paths: ["not.txt", bad], cwd: dir.path, home: home) }
+        for bad in [".env", "bozuk.png", "bos.txt", "yok.png", ".", "link.json"] {
+            await #expect(throws: EraFailure.self, "\(bad)") { try await Attachments.prepare(paths: ["not.txt", bad], cwd: dir.path, home: home) }
         }
         // Nothing is left behind after a failure.
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.files.path).isEmpty)
-        #expect(try Attachments.prepare(paths: ["not.txt"], cwd: dir.path, home: home).first?.mime == "text/plain")
+        #expect(try await Attachments.prepare(paths: ["not.txt"], cwd: dir.path, home: home).first?.mime == "text/plain")
     }
 
-    @Test func credentialFilesAreRefusedButHiddenScreenshotsAndProjectsAreNot() throws {
+    @Test func credentialFilesAreRefusedButHiddenScreenshotsAndProjectsAreNot() async throws {
         let home = try tempHome(), user = try tempHome().root
         func file(_ path: String, _ text: String = "{}") throws -> String {
             let f = user.appendingPathComponent(path)
@@ -236,7 +235,7 @@ import UniformTypeIdentifiers
             try Data(text.utf8).write(to: f)
             return f.path
         }
-        func isAllowed(_ path: String, cwd: String? = nil) -> Bool { (try? Attachments.validate(path, cwd: cwd, home: home, user: user)) != nil }
+        func isAllowed(_ path: String, cwd: String? = nil) -> Bool { (try? Attachments.check(path, cwd: cwd, home: home, user: user)) != nil }
         #expect(try !isAllowed(file(".docker/config.json")))
         #expect(try !isAllowed(file(".config/gcloud/legacy/adc.json")))
         #expect(try !isAllowed(file("proje/auth.json")))
@@ -247,9 +246,14 @@ import UniformTypeIdentifiers
         #expect(isAllowed(note, cwd: user.appendingPathComponent(".worktrees/proje").path))
         #expect(try !isAllowed(file("proje/.gizli/not.md"), cwd: user.appendingPathComponent("proje").path))
         #expect(try isAllowed(file(".cache/ekran.png")))
+        for name in ["sunucu.pem", "AuthKey.p8", "dist.p12", "app.mobileprovision", "prod.env", "login.keychain-db", "id_ed25519", "Login Data", "logins.json", "Şifreler.kdbx"] {
+            #expect(try !isAllowed(file("proje/\(name)")), "\(name)")
+        }
+        #expect(try !isAllowed(file(".config/app/yedek.zip")))
+        #expect(try isAllowed(file("proje/yedek.zip")))
         for text in [#"{"type":"service_account","private_key":"x"}"#, "-----BEGIN RSA PRIVATE KEY-----\nabc"] {
             let f = try file("proje/hesap.json", text)
-            #expect(throws: EraFailure.self) { try Attachments.prepare(paths: [f], cwd: nil, home: home) }
+            await #expect(throws: EraFailure.self) { try await Attachments.prepare(paths: [f], cwd: nil, home: home) }
         }
     }
 }

@@ -4,6 +4,7 @@
 script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds before a request is made,
               "late": seconds until its reply after that, "answers": [{"match": {...}, "after": seconds,
               "status": "decided", "outcome": {...}}]}   the first unused match answers a request
+             "refused": {"name.ext": reason}, "convert": seconds until files are prepared
 answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
 inbox/<messageId>.json   {"text", "requestId"?}          a chat message from the phone
 log.jsonl                every command with its input, written when it starts
@@ -117,6 +118,25 @@ def main():
         return {}
     if command == "message":
         return {"messageId": str(uuid.uuid4())}
+    if command == "files":
+        if not script().get("paired", True):
+            fail("Eşleşmiş telefon yok. Önce: era pair")
+        end = time.time() + script().get("convert", 0)
+        while time.time() < end:
+            if os.getppid() == 1 or script().get("down"):
+                sys.exit(3)
+            time.sleep(0.1)
+        refused = []
+        for file in data["files"]:
+            name = os.path.basename(file)
+            reason = script().get("refused", {}).get(name) or (None if os.path.exists(file) else "Dosya bulunamadı.")
+            if reason:
+                refused.append({"file": name, "reason": reason})
+        taken = len(data["files"]) - len(refused)
+        if taken == 0:
+            fail(" ".join(f"{r['file']}: {r['reason']}" for r in refused))
+        log("files-result", {"files": data["files"], "refused": refused})
+        return {"messageIds": [str(uuid.uuid4()) for _ in range(0, taken, 10)], "refused": refused}
     if command == "ack":
         if data["delivered"] and os.path.exists(path("inbox", data["messageId"] + ".json")):
             os.remove(path("inbox", data["messageId"] + ".json"))

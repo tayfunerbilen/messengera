@@ -1,7 +1,7 @@
 import EraCore
 import SwiftUI
 
-/// The pictures of one message: one in its own shape, more in rows of two.
+/// The pictures and videos of one message: one in its own shape, more in rows of two.
 struct PhotoGrid: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -35,14 +35,14 @@ struct PhotoGrid: View {
 
     private func tile(_ index: Int) -> some View {
         let p = photos[index], more = index == shown - 1 ? photos.count - shown : 0
-        return PhotoTile(photo: p, number: isNumbered && more == 0 ? p.number : nil) { opened = p }
+        return PhotoTile(photo: p, number: isNumbered && more == 0 ? p.number : nil, mark: more > 0 ? nil : photos.count > 1 ? 44 : 52) { opened = p }
             .overlay {
                 if more > 0 {
                     Color.black.opacity(0.5).overlay { Text(verbatim: "+\(more)").font(.title2.weight(.semibold)).foregroundStyle(.white) }.allowsHitTesting(false)
                 }
             }
             .photoSource(p.id, in: zoom)
-            .accessibilityLabel(Text(verbatim: photos.count > 1 ? "Fotoğraf \(index + 1) / \(photos.count)" : "Fotoğraf"))
+            .accessibilityLabel(Text(verbatim: photos.spoken(index)))
     }
 
     private var columns: Int { typeSize.isAccessibilitySize ? 1 : 2 }

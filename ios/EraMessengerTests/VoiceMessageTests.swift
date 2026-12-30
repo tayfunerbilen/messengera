@@ -121,15 +121,16 @@ import Testing
         func configureSession(preferSpeaker: Bool) {}
         func start() {}
         func stop() {}
-        func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool) {}
-        func resumeSpeech(hears: Bool) {}
+        func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool, turn: CallTurn?, live: CallTurn?) {}
+        func resumeSpeech(hears: Bool, live: CallTurn?) {}
         func stopSpeech() {}
         func ringBack() {}
         func think() {}
         func stopThinking() {}
-        func listen(noSpeechSeconds: Double) {}
+        func hint(_ hint: CallHint) {}
+        func listen(noSpeechSeconds: Double, live: CallTurn?) {}
         func stopListening() {}
-        func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int) -> Void) { done(Data([1]), 500) }
+        func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int, _ last: CallVoice?) -> Void) { done(Data([1]), 500, nil) }
         func setMuted(_ muted: Bool) {}
         func setSpeaker(_ on: Bool) {}
     }

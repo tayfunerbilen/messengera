@@ -33,11 +33,18 @@ struct Composer: Sendable {
     }
 
     private func images() -> String {
-        switch request.attachments.count {
-        case 0: return ""
-        case 1: return "Fotoğrafı sohbete ekledim."
-        case let n: return "Sohbete \(n) fotoğraf ekledim. Birinden söz ederken numarasını söyle, örneğin 2 numaralı fotoğraf."
+        let all = request.attachments, images = all.filter { $0.kind == .image }
+        guard let first = all.first else { return "" }
+        guard all.count > 1 else {
+            return switch first.kind {
+            case .image: "Fotoğrafı sohbete ekledim."
+            case .video: "Videoyu sohbete ekledim."
+            case .audio: "Ses kaydını sohbete ekledim."
+            case .file: "Dosyayı sohbete ekledim."
+            }
         }
+        let added = "Sohbete \(all.summary) ekledim."
+        return images.count > 1 ? "\(added) Birinden söz ederken numarasını söyle, örneğin \(images[1].number) numaralı fotoğraf." : added
     }
 
     /// The question is asked right after the summary, which often ends with it.

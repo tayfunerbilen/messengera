@@ -10,7 +10,6 @@ struct VoiceNoteView: View {
     let isOwn: Bool
     let transcript: String
     let messageId: String
-    let player: VoicePlayer
     let load: @Sendable () async throws -> Data
     /// Leaves room for this one.
     var footer: BubbleFooter?
@@ -21,42 +20,14 @@ struct VoiceNoteView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            track
+            SoundTrack(id: messageId, levels: note.levels, seconds: Double(note.durationMs) / 1000, isOwn: isOwn, load: load)
             if !words.isEmpty { VStack(alignment: .leading, spacing: 0) { said } }
         }
         .frame(idealWidth: width, maxWidth: width, alignment: .leading)
     }
 
-    private var seconds: Double { Double(note.durationMs) / 1000 }
     /// What could not be understood is not shown as if it had been said.
     private var words: String { note.isUnclear == true ? "" : transcript.trimmed }
-
-    private var track: some View {
-        HStack(alignment: .top, spacing: Space.m) {
-            PlayButton(id: messageId, load: load)
-            VStack(alignment: .leading, spacing: 1) {
-                PlayedWaveform(id: messageId, levels: note.levels, seconds: seconds, isOwn: isOwn).frame(height: 36)
-                    // The speed button takes touches from further away, but not from here.
-                    .zIndex(1)
-                HStack(spacing: 6) {
-                    PlayedTime(id: messageId, seconds: seconds).font(.footer).foregroundStyle(Color.meta)
-                    // Below a transcript the row belongs to the speed alone, otherwise the time of the message stands at its end.
-                    if isUnderWay { SpeedButton() }
-                }
-                .frame(minHeight: 18)
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel(Text(verbatim: "Sesli mesaj, \(Duration.seconds(PlayedTime.whole(seconds)).formatted(.units(allowed: [.minutes, .seconds], width: .wide).locale(Locale(identifier: "tr_TR"))))"))
-        .accessibilityValue(Text(verbatim: isUnderWay ? CallTime.clock(Int(player.position(messageId))) : ""))
-        .accessibilityAddTraits([.isButton, .startsMediaSession])
-        .accessibilityAction { player.toggle(messageId, load: load) }
-        .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? 5.0 : -5
-            player.seek(messageId, to: (player.position(messageId) + step) / max(seconds, 1), of: seconds)
-        }
-        .accessibilityAction(named: Text(verbatim: "Hız: \(SpeedButton.name(player.rate))")) { player.nextRate() }
-    }
 
     @ViewBuilder private var said: some View {
         let text = AgentText.linked(words), isCut = !showsAll && whole > shown + 1
@@ -82,8 +53,63 @@ struct VoiceNoteView: View {
     private var showAll: some View { ShowAllButton { place?.hold(); showsAll = true } }
 
     private var room: AttributedString { footer?.room ?? AttributedString() }
+}
+
+/// Play, the waveform and how long it is: a voice message, or a sound with its name.
+struct SoundTrack: View {
+    @Environment(AppModel.self) private var model
+    /// For the player.
+    let id: String
+    var title: String?
+    let levels: [Int]
+    let seconds: Double
+    var isOwn = false
+    /// Why it cannot be played.
+    var failure: ImageStore.Failure?
+    /// In a list of files, where the time of the message does not stand below.
+    var date: String?
+    /// Nil when the bubble places it.
+    var footer: BubbleFooter?
+    let load: @Sendable () async throws -> Data
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            PlayButton(id: id, failure: failure, load: load)
+            VStack(alignment: .leading, spacing: 1) {
+                if let title { Text(verbatim: title).font(.fileName).foregroundStyle(Color(.label)).lineLimit(1).truncationMode(.middle) }
+                PlayedWaveform(id: id, levels: levels, seconds: seconds, isOwn: isOwn).frame(height: title == nil ? 36 : 30)
+                    // The speed button takes touches from further away, but not from here.
+                    .zIndex(1)
+                RowLine(footer: footer) {
+                    HStack(spacing: Space.s) {
+                        if let failure {
+                            Text(verbatim: failure.text).font(.footer).foregroundStyle(Color.danger)
+                        } else {
+                            PlayedTime(id: id, seconds: seconds).font(.footer).foregroundStyle(Color.meta)
+                            // Below a transcript the row belongs to the speed alone, otherwise the time of the message stands at its end.
+                            if isUnderWay { SpeedButton() }
+                        }
+                        if let date { Text(verbatim: "· " + date).font(.footer).foregroundStyle(Color.meta) }
+                    }
+                }
+                .frame(minHeight: 18)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: "\(title.map { "Ses kaydı, \($0)" } ?? "Sesli mesaj"), \(Attachment.spoken(seconds))"))
+        .accessibilityValue(Text(verbatim: failure?.text ?? (isUnderWay ? CallTime.clock(Int(player.position(id))) : "")))
+        .accessibilityAddTraits([.isButton, .startsMediaSession])
+        .accessibilityAction { player.toggle(id, load: load) }
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 5.0 : -5
+            player.seek(id, to: (player.position(id) + step) / max(seconds, 1), of: seconds)
+        }
+        .accessibilityAction(named: Text(verbatim: "Hız: \(SpeedButton.name(player.rate))")) { player.nextRate() }
+    }
+
+    private var player: VoicePlayer { model.player }
     /// It plays, or was left somewhere in the middle.
-    private var isUnderWay: Bool { player.isPlaying(messageId) || player.position(messageId) > 0 }
+    private var isUnderWay: Bool { player.isPlaying(id) || player.position(id) > 0 }
 }
 
 /// Play and pause; a second look for a voice message that could not be loaded.
@@ -91,12 +117,14 @@ struct PlayButton: View {
     @Environment(AppModel.self) private var model
     let id: String
     var side: CGFloat = 36
+    /// It could not be fetched before anybody wanted to hear it.
+    var failure: ImageStore.Failure?
     let load: @Sendable () async throws -> Data
 
     var body: some View {
         let player = model.player, isLoading = player.playing == id && player.isLoading
         Button { player.toggle(id, load: load) } label: {
-            Image(systemName: player.isPlaying(id) ? "pause.fill" : player.failed == id ? "arrow.clockwise" : "play.fill")
+            Image(systemName: player.isPlaying(id) ? "pause.fill" : player.failed == id || failure == .offline ? "arrow.clockwise" : "play.fill")
                 .font(.system(size: side * 0.44, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
                 .opacity(isLoading ? 0 : 1)
@@ -107,11 +135,13 @@ struct PlayButton: View {
                 .contentShape(.circle.inset(by: (side - Hit.min) / 2))
         }
         .buttonStyle(.plain)
-        // A call has the sound for itself.
-        .disabled(model.calls.call != nil)
-        .opacity(model.calls.call != nil ? 0.4 : 1)
+        .disabled(!isUsable)
+        .opacity(isUsable ? 1 : 0.4)
         .accessibilityLabel(player.isPlaying(id) ? "Duraklat" : "Oynat")
     }
+
+    /// A call has the sound for itself.
+    private var isUsable: Bool { model.calls.call == nil && (failure == nil || failure == .offline) }
 }
 
 /// The waveform fills up while its sound plays. Dragging over it goes to another place.
@@ -130,7 +160,7 @@ struct PlayedWaveform: View {
         }
         .contentShape(.rect)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
-        .background { GeometryReader { Color.clear.preference(key: SeekArea.self, value: $0.frame(in: .named(SeekArea.space))) } }
+        .background { GeometryReader { Color.clear.preference(key: SeekArea.self, value: [$0.frame(in: .named(SeekArea.space))]) } }
         .modifier(SeekPan(moved: { dragged = min(max($0 / width, 0), 1) }, ended: { isCancelled in
             if !isCancelled, let dragged { model.player.seek(id, to: dragged, of: seconds) }
             dragged = nil
@@ -138,11 +168,11 @@ struct PlayedWaveform: View {
     }
 }
 
-/// Where the waveform of a message is. The swipe that answers the message leaves it alone: of two gestures SwiftUI takes the outer one.
+/// Where the waveforms of a message are. The swipe that answers the message leaves them alone: of two gestures SwiftUI takes the outer one.
 struct SeekArea: PreferenceKey {
     static let space = "message"
-    static let defaultValue: CGRect? = nil
-    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) { value = value ?? nextValue() }
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
 }
 
 /// Follows a finger that moves sideways. Up and down belongs to the chat.
@@ -223,7 +253,7 @@ private struct Playhead<Content: View>: View {
     }
 }
 
-private struct SpeedButton: View {
+struct SpeedButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {

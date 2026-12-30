@@ -1,0 +1,244 @@
+import EraCore
+import EraVoice
+import Foundation
+import Testing
+@testable import EraService
+
+/// Understands every recording as prepared, and keeps guesses apart from what counts.
+private actor LiveConversation: Conversation {
+    private(set) var log: [String] = []
+    private(set) var sizes: [Int] = []
+    private var guessed: Step?
+    let step: Step
+    let isComplete: Bool?
+    init(_ step: Step, isComplete: Bool? = true) { self.step = step; self.isComplete = isComplete }
+    func open(greets: Bool) async -> Step { Step(text: "Form hazır. Göndereyim mi?", expects: .reply) }
+    func hear(wav: URL) async -> Step { log.append("hear"); note(wav); return step }
+    func hear(wav: URL, over spoken: String) async -> Step { log.append("hear over " + spoken); note(wav); return step }
+    func guess(wav: URL, over spoken: String?, early: Early) async {
+        log.append("guess"); note(wav)
+        try? FileManager.default.removeItem(at: wav)
+        guessed = step
+        early.heard(isComplete)
+        early.reply(step.text)
+    }
+    func hearGuessed() async -> Step? { log.append("guessed"); defer { guessed = nil }; return guessed }
+    func dropGuess() async { if guessed != nil { log.append("dropped"); guessed = nil } }
+    func likelyReplies() async -> [String] { ["Gönderiyorum.", "Göndermiyorum."] }
+    func close() async {}
+    private func note(_ wav: URL) { sizes.append(((try? Data(contentsOf: wav))?.count ?? 0)) }
+}
+
+private final class AheadSpeaker: SpeechMaker, @unchecked Sendable {
+    private let lock = NSLock()
+    private var texts: [String] = []
+    var ahead: [String] { lock.withLock { texts } }
+    let voices = [MacVoice(id: "v", name: "Yazgı 1", isFemale: true)]
+    func prepare() {}
+    func makeAhead(_ text: String, voice: String) { lock.withLock { texts.append(text) } }
+    func speak(_ text: String, voice: String) -> AsyncThrowingStream<SpeechPiece, Error> {
+        AsyncThrowingStream { $0.yield(SpeechPiece(audio: Data([1, 0, 0xf8]))); $0.finish() }
+    }
+}
+
+private extension Service {
+    var heardSoFar: Int? { recording?.samples.count }
+}
+
+@Suite struct ListeningTests {
+    private let yes: Step = {
+        var s = Step(text: "Tamam, gönderiyorum.", expects: .nothing, heard: "Evet.", commit: Outcome(verdict: .allow, text: "Evet.", spoken: true))
+        s.listenMs = 200; s.thinkMs = 3
+        return s
+    }()
+
+    private func start(_ c: LiveConversation, speaker: AheadSpeaker? = nil) async throws -> (Bench, CallRing) {
+        let b = try await Bench { d in
+            d.makeConversation = { _, _, _ in c }
+            if let speaker { d.makeSpeaker = { _, _ in speaker } }
+        }
+        if speaker != nil {
+            var h = b.phone.hello
+            h.voice = "v"
+            b.link.phone(.hello(h))
+            _ = try await eventually("voice") { await b.service.macVoice }
+        }
+        _ = try await b.request()
+        await b.pass(6)
+        let r = try await b.ring()
+        b.link.phone(.callAnswer(CallRef(callId: r.callId)))
+        #expect(try await b.say(1).listensLive == true)
+        return (b, r)
+    }
+
+    /// 0.2 s of sound per piece.
+    private struct Voice {
+        let encoder = VoiceEncoder(rate: VoiceCodec.micRate)!
+        let call: String
+        var take = 1, seq = 0, ms = 0
+        mutating func piece(isPause: Bool = false, isLast: Bool = false, isEmpty: Bool = false, isCancelled: Bool? = nil, over: Bool? = nil, turn: Int = 1) -> Message {
+            defer { seq += 1 }
+            var audio = Data()
+            if !isEmpty {
+                ms += 200
+                let sound = (0..<3200).map { Int16(8000 * sin(Double($0) * 0.17)) }
+                audio = encoder.encode(sound.withUnsafeBytes { Data($0) }, isLast: isLast)
+            }
+            return .callAudio(CallVoice(callId: call, turn: turn, take: take, seq: seq, audio: audio, isPause: isPause, isLast: isLast, durationMs: ms, interrupts: over, isCancelled: isCancelled))
+        }
+    }
+
+    private func hints(_ b: Bench) async -> [CallHint] { await b.link.sent.compactMap { if case .callHint(let h) = $0 { h } else { nil } } }
+    private func hint(_ b: Bench, _ check: @escaping (CallHint) -> Bool) async throws -> CallHint { try await eventually("hint") { await hints(b).last(where: check) } }
+    private func temp(_ b: Bench) throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: b.home.temp.path) }
+
+    @Test func theAnswerIsReadyWhenTheSilenceIsOver() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece()); b.link.phone(v.piece()); b.link.phone(v.piece(isPause: true))
+        #expect(try await hint(b) { $0.isComplete != nil } == CallHint(callId: r.callId, turn: 1, take: 1, seq: 2, isComplete: true))
+        // Understood, but nothing has happened: no words in the chat, no decision, nothing said.
+        try await b.settle()
+        #expect(await b.link.says.count == 1)
+        #expect(await b.service.state.requests.first?.request.status == .open)
+        #expect(await b.link.chats.allSatisfy { !$0.text.contains("Evet") })
+        b.link.phone(v.piece(isLast: true, isEmpty: true))
+        #expect(try await b.say(2).text.hasPrefix(yes.text))
+        #expect(await b.service.state.requests.first?.request.status == .decided)
+        #expect(await c.log == ["guess", "guessed"])
+        let received = try await hint(b) { $0.isReceived == true }
+        #expect(received.seq == 3 && received.take == 1)
+        // About 0.6 s at 16 kHz, 16 bits, as a WAV file.
+        #expect(await c.sizes.allSatisfy { (15_000...20_000).contains($0) })
+        #expect(try temp(b).isEmpty)
+    }
+
+    @Test func whoGoesOnIsHeardToTheEnd() async throws {
+        let c = LiveConversation(yes, isComplete: false), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(isPause: true))
+        #expect(try await hint(b) { $0.isComplete != nil }.isComplete == false)
+        b.link.phone(v.piece()); b.link.phone(v.piece(isLast: true))
+        _ = try await b.say(2)
+        #expect(await c.log == ["guess", "dropped", "hear"])
+        #expect(await c.sizes[1] > c.sizes[0] * 2)
+        #expect(try temp(b).isEmpty)
+    }
+
+    /// A cough: nothing counts, and the next take is a new answer to the same text.
+    @Test func aCancelledTakeIsNoAnswer() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(isPause: true)); b.link.phone(v.piece(isLast: true, isEmpty: true, isCancelled: true))
+        try await b.settle()
+        #expect(await b.link.says.count == 1)
+        #expect(await hints(b).allSatisfy { $0.isReceived == nil })
+        var w = Voice(call: r.callId, take: 2)
+        b.link.phone(w.piece(isPause: true)); b.link.phone(v.piece()); b.link.phone(w.piece(isLast: true, isEmpty: true))
+        _ = try await b.say(2)
+        #expect(await c.log == ["guess", "dropped", "guess", "guessed"])
+    }
+
+    @Test func aMissingPieceIsToldOnceAndTheRecordingCounts() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece()); _ = v.piece(); b.link.phone(v.piece()); b.link.phone(v.piece()); b.link.phone(v.piece(isLast: true, isEmpty: true))
+        #expect(try await hint(b) { $0.isReceived != nil }.isReceived == false)
+        try await b.settle()
+        #expect(await hints(b).count == 1)
+        #expect(await b.link.says.count == 1)
+        await b.speak(r, turn: 1)
+        _ = try await b.say(2)
+        #expect(await c.log == ["hear"])
+    }
+
+    /// The same piece again is ignored; so is a recording that comes after the whole take.
+    @Test func theFirstWholeAnswerCounts() async throws {
+        let c = LiveConversation(Step(text: "Ne zaman?", expects: .reply, heard: "Sonra gönder.")), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        let first = v.piece()
+        b.link.phone(first); b.link.phone(first); b.link.phone(v.piece(isPause: true)); b.link.phone(v.piece(isLast: true, isEmpty: true))
+        let blob = await b.speak(r, turn: 1)
+        _ = try await b.say(2)
+        _ = try await eventually("the recording is deleted") { await b.link.deleted.contains(blob) ? true : nil }
+        try await b.settle()
+        #expect(await c.log == ["guess", "guessed"])
+        #expect(await b.link.says.count == 2)
+    }
+
+    @Test func aRecordingBeatsHalfATake() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(isPause: true))
+        _ = try await hint(b) { $0.isComplete != nil }
+        await b.speak(r, turn: 1)
+        _ = try await b.say(2)
+        b.link.phone(v.piece(isLast: true, isEmpty: true))
+        try await b.settle()
+        #expect(await c.log == ["guess", "dropped", "hear"])
+        #expect(await hints(b).allSatisfy { $0.isReceived == nil })
+    }
+
+    @Test func aTakeThatStopsIsDroppedAndTheTurnStaysOpen() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(isPause: true))
+        _ = try await hint(b) { $0.isComplete != nil }
+        await b.pass(11)
+        #expect(await b.service.heardSoFar == 0)
+        #expect(await b.service.call != nil)
+        b.link.phone(v.piece())
+        #expect(try await hint(b) { $0.isReceived != nil }.isReceived == false)
+        await b.speak(r, turn: 1)
+        _ = try await b.say(2)
+        #expect(await c.log == ["guess", "dropped", "hear"])
+    }
+
+    /// The first piece gives the full time for an answer again.
+    @Test func speakingRenewsTheTime() async throws {
+        let (b, r) = try await start(LiveConversation(yes))
+        let before = try #require(await b.service.call?.deadline)
+        b.clock.advance(30)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece())
+        _ = try await eventually("later deadline") { await b.service.call.map { $0.deadline > before } == true ? true : nil }
+    }
+
+    @Test func anUnknownCallIsEndedOnce() async throws {
+        let b = try await Bench()
+        var v = Voice(call: "eski")
+        for _ in 0..<3 { b.link.phone(v.piece()) }
+        _ = try await eventually("end") { await b.link.ends.first }
+        try await b.settle()
+        #expect(await b.link.ends == [CallEnd(callId: "eski", reason: .failed)])
+    }
+
+    /// Heard is what was spoken before the first sound of the user, however late the end of the answer comes.
+    @Test func theHeardPartEndsWhereTheUserBegan() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        b.clock.advance(1.2)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(over: true))
+        _ = try await eventually("piece") { await b.service.heardSoFar.flatMap { $0 > 0 ? true : nil } }
+        b.clock.advance(5)
+        b.link.phone(v.piece(isLast: true, over: true))
+        _ = try await b.say(2)
+        let over = try #require(await c.log.last).replacingOccurrences(of: "hear over ", with: "")
+        #expect("Form hazır. Göndereyim mi?".hasPrefix(over) && over.count < 26, "\(over)")
+    }
+
+    @Test func soundIsMadeAheadAndTheLogHoldsNoWords() async throws {
+        let speaker = AheadSpeaker(), c = LiveConversation(yes), (b, r) = try await start(c, speaker: speaker)
+        _ = try await eventually("likely replies") { speaker.ahead.suffix(2) == ["Göndermiyorum.", "Gönderiyorum."] ? true : nil }
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(isPause: true))
+        _ = try await eventually("reply") { speaker.ahead.last == yes.text ? true : nil }
+        b.link.phone(v.piece(isLast: true, isEmpty: true))
+        _ = try await b.say(2)
+        _ = try await eventually("sound") { await b.service.times[2]?.soundMs }
+        b.link.phone(.callStats(CallStats(callId: r.callId, turn: 2, waitMs: 900, silenceMs: 500, gaps: 1, gapMs: 40, holds: 1, falseHolds: 1)))
+        let line = try await eventually("line") { try String(contentsOf: b.home.log, encoding: .utf8).split(separator: "\n").first { $0.contains("turn 2:") } }
+        for part in ["live, understood ahead", "waited 900 ms", "silence 500 ms", "transcription 200 ms", "understanding 3 ms", "gaps 1 (40 ms)", "false 1"] { #expect(line.contains(part), "\(line)") }
+        #expect(!line.contains("Evet") && !line.contains("gönder"))
+    }
+}

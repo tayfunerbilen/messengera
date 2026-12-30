@@ -20,8 +20,8 @@ class Session:
     def __init__(self, root, args=(), script=None, plugin=PLUGIN, env=None):
         self.root, self.plugin = root, plugin
         self.cwd, self.era, self.api = (os.path.join(root, d) for d in ("project", "era", "api"))
-        self.cfg = os.path.join(root, "config")
-        for d in (self.cwd, self.era, self.api, self.cfg):
+        self.cfg, self.probe = (os.path.join(root, d) for d in ("config", "probe"))
+        for d in (self.cwd, self.era, self.api, self.cfg, self.probe + "/do"):
             os.makedirs(d, exist_ok=True)
         self.script(script or {})
         if not os.path.exists(self.cfg + "/.claude.json"):
@@ -35,17 +35,18 @@ class Session:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "ERA"))}
         self.env.update(CLAUDE_CONFIG_DIR=self.cfg, ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL="http://127.0.0.1:" + port,
                         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", TERM="xterm-256color",
-                        FAKE_ERA_DIR=self.era, ERA_BIN=PLUGIN + "/test/fake-era")
+                        PROBE_DIR=self.probe, FAKE_ERA_DIR=self.era, ERA_HOME=root + "/era-home", ERA_BIN=PLUGIN + "/test/fake-era")
         self.env.update(env or {})
         self.pid = None
         self.start(args)
 
     def start(self, args=()):
+        """`args` come first: a plugin named there stands above this one and can rewrite what it hears."""
         self.screen = ""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(self.cwd)
-            os.execvpe(CLAUDE, [CLAUDE, "--plugin-dir", self.plugin, "--debug-file", self.root + "/debug.log", *args], self.env)
+            os.execvpe(CLAUDE, [CLAUDE, *args, "--plugin-dir", self.plugin, "--debug-file", self.root + "/debug.log"], self.env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
 
     def script(self, value):
@@ -111,6 +112,32 @@ class Session:
         rows = [json.load(open(f)) for f in sorted(glob.glob(self.api + "/req-*.json"))]
         return [r for r in rows if r.get("tools")]
 
+    # ---- The probe plugin (test/e2e/probe) instead of this one
+
+    def saw(self, *names, **match):
+        """What the probe saw, oldest first."""
+        rows = []
+        for file in glob.glob(self.probe + "/events-*.jsonl"):
+            try:
+                rows += [json.loads(l) for l in open(file)]
+            except json.JSONDecodeError:
+                pass  # being written
+        return sorted((r for r in rows if (not names or r["event"] in names) and all(r.get(k) == v for k, v in match.items())), key=lambda r: r["at"])
+
+    def seen(self, name, count=1, seconds=25, **match):
+        """Waits for an event and gives the last one."""
+        return self.until(lambda: len(self.saw(name, **match)) >= count and self.saw(name, **match)[-1], seconds, f"{count} x {name} {match}\n" + "\n".join(map(str, self.saw()[-15:])))
+
+    def do(self, *tasks):
+        """Tasks for the probe, done in the same moment."""
+        file = f"{self.probe}/do/{time.time():.6f}"
+        json.dump(tasks, open(file + ".tmp", "w"))
+        os.replace(file + ".tmp", file + ".json")
+
+    def stop(self):
+        """The person stops Claude on the Mac."""
+        self.keys("\x1b")
+
     def tool_results(self):
         found = {}
         for r in self.api_requests():
@@ -145,7 +172,7 @@ class DesktopSession(Session):
         self.screen, self.events = "", []
         self.process = subprocess.Popen(
             [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio",
-             "--plugin-dir", self.plugin, "--debug-file", self.root + "/debug.log", *args],
+             *args, "--plugin-dir", self.plugin, "--debug-file", self.root + "/debug.log"],
             cwd=self.cwd, env={**self.env, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}, text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.root + "/stderr.txt", "w"))
         threading.Thread(target=self.read, args=(self.process.stdout,), daemon=True).start()
@@ -162,6 +189,9 @@ class DesktopSession(Session):
 
     def control(self, subtype):
         self.send({"type": "control_request", "request_id": f"r{time.time()}", "request": {"subtype": subtype}})
+
+    def stop(self):
+        self.control("interrupt")
 
     def pump(self, seconds):
         time.sleep(seconds)

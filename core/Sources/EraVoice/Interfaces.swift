@@ -29,6 +29,9 @@ public struct Step: Sendable, Hashable {
     public var goesOn = false
     /// How the utterance was understood, for the log: "tell", "approve, high risk". Never holds words of the user or the request.
     public var trace: String?
+    /// How long writing it down and understanding it took, for the log.
+    public var listenMs: Int?
+    public var thinkMs: Int?
     public init(text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, commit: Outcome? = nil, problem: String? = nil) {
         self.text = text; self.expects = expects; self.heard = heard; self.showImage = showImage; self.commit = commit; self.problem = problem
     }
@@ -59,12 +62,37 @@ public protocol Conversation: Sendable {
     func hear(wav: URL) async -> Step
     /// `spoken`: what the phone was saying when the user began to speak.
     func hear(wav: URL, over spoken: String) async -> Step
+    /// The same, and tells what is known before the step is. `spoken` is nil when the phone was silent.
+    func hear(wav: URL, over spoken: String?, early: Early) async -> Step
+    /// The user may be done: works on what there is of the recording so far. Nothing of it counts, and the conversation stays as it is, until `hearGuessed`.
+    /// Removes the file when it is done with it.
+    func guess(wav: URL, over spoken: String?, early: Early) async
+    /// The recording ended just there. Nil when nothing was guessed.
+    func hearGuessed() async -> Step?
+    /// The user went on, or it was no answer.
+    func dropGuess() async
+    /// What will probably be said next: the replies to a plain yes and no, or to the options.
+    func likelyReplies() async -> [String]
     /// Ends helper processes. Safe to call twice.
     func close() async
 }
 
+/// What the service can use before a step is complete. Both may come from a guess that is dropped later, so they must have no effect on the call.
+public struct Early: Sendable {
+    /// The words sound finished, or end in the middle; nil when nobody can say.
+    public var heard: @Sendable (Bool?) -> Void
+    /// This will probably be said, at least as the beginning.
+    public var reply: @Sendable (String) -> Void
+    public init(heard: @escaping @Sendable (Bool?) -> Void = { _ in }, reply: @escaping @Sendable (String) -> Void = { _ in }) { self.heard = heard; self.reply = reply }
+}
+
 public extension Conversation {
     func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav) }
+    func hear(wav: URL, over spoken: String?, early: Early) async -> Step { if let spoken { await hear(wav: wav, over: spoken) } else { await hear(wav: wav) } }
+    func guess(wav: URL, over spoken: String?, early: Early) async { try? FileManager.default.removeItem(at: wav) }
+    func hearGuessed() async -> Step? { nil }
+    func dropGuess() async {}
+    func likelyReplies() async -> [String] { [] }
 }
 
 /// Added to an instruction that touches something risky, so the agent does not read it as an approval.

@@ -2,17 +2,19 @@ import AVFAudio
 import CryptoKit
 import Foundation
 
-/// Speech on its way from the Mac to the phone: 24 kHz mono Opus, 20 ms per packet.
+/// Speech on its way between the devices: mono Opus, 20 ms per packet, 24 kHz for the voice of the Mac and 16 kHz for the user's.
 /// Packets are stored one after the other, each behind its length as a little-endian UInt16.
 public enum VoiceCodec {
     public static let rate = 24_000.0
-    static let frames: AVAudioFrameCount = 480
-    public static let pcm = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
-    static let opus: AVAudioFormat = {
-        var d = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: frames,
+    /// What the recognisers want, so nobody has to convert it.
+    public static let micRate = 16_000.0
+    static func frames(_ rate: Double) -> AVAudioFrameCount { AVAudioFrameCount(rate / 50) }
+    static func pcm(_ rate: Double) -> AVAudioFormat { AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)! }
+    static func opus(_ rate: Double) -> AVAudioFormat {
+        var d = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0, mFramesPerPacket: frames(rate),
                                             mBytesPerFrame: 0, mChannelsPerFrame: 1, mBitsPerChannel: 0, mReserved: 0)
         return AVAudioFormat(streamDescription: &d)!
-    }()
+    }
 
     /// Name of a fixed sentence whose sound comes with the app.
     public static func key(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
@@ -29,12 +31,14 @@ public enum VoiceCodec {
     }
 }
 
-/// One per text; keeps its state from chunk to chunk.
+/// One per text or recording; keeps its state from chunk to chunk.
 public final class VoiceEncoder {
     private let converter: AVAudioConverter
+    private let pcm: AVAudioFormat, opus: AVAudioFormat
 
-    public init?() {
-        guard let c = AVAudioConverter(from: VoiceCodec.pcm, to: VoiceCodec.opus) else { return nil }
+    public init?(rate: Double = VoiceCodec.rate) {
+        pcm = VoiceCodec.pcm(rate); opus = VoiceCodec.opus(rate)
+        guard let c = AVAudioConverter(from: pcm, to: opus) else { return nil }
         c.bitRate = 32_000
         converter = c
     }
@@ -43,7 +47,7 @@ public final class VoiceEncoder {
     public func encode(_ samples: Data, isLast: Bool = false) -> Data {
         let n = samples.count / 2
         var input: AVAudioPCMBuffer?
-        if n > 0, let b = AVAudioPCMBuffer(pcmFormat: VoiceCodec.pcm, frameCapacity: AVAudioFrameCount(n)) {
+        if n > 0, let b = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(n)) {
             b.frameLength = AVAudioFrameCount(n)
             samples.withUnsafeBytes { raw in
                 for i in 0..<n { b.floatChannelData![0][i] = Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32768 }
@@ -52,7 +56,7 @@ public final class VoiceEncoder {
         }
         var out = Data()
         while true {
-            let packets = AVAudioCompressedBuffer(format: VoiceCodec.opus, packetCapacity: 64, maximumPacketSize: max(converter.maximumOutputPacketSize, 1500))
+            let packets = AVAudioCompressedBuffer(format: opus, packetCapacity: 64, maximumPacketSize: max(converter.maximumOutputPacketSize, 1500))
             nonisolated(unsafe) var next = input
             input = nil
             var error: NSError?
@@ -76,18 +80,20 @@ public final class VoiceEncoder {
 
 public final class VoiceDecoder {
     private let converter: AVAudioConverter
+    private let pcm: AVAudioFormat, opus: AVAudioFormat
 
-    public init?() {
-        guard let c = AVAudioConverter(from: VoiceCodec.opus, to: VoiceCodec.pcm) else { return nil }
+    public init?(rate: Double = VoiceCodec.rate) {
+        pcm = VoiceCodec.pcm(rate); opus = VoiceCodec.opus(rate)
+        guard let c = AVAudioConverter(from: opus, to: pcm) else { return nil }
         converter = c
     }
 
     public func decode(_ data: Data) -> AVAudioPCMBuffer? {
         let packets = VoiceCodec.split(data)
         guard !packets.isEmpty else { return nil }
-        let input = AVAudioCompressedBuffer(format: VoiceCodec.opus, packetCapacity: AVAudioPacketCount(packets.count), maximumPacketSize: packets.map(\.count).max()!)
+        let input = AVAudioCompressedBuffer(format: opus, packetCapacity: AVAudioPacketCount(packets.count), maximumPacketSize: packets.map(\.count).max()!)
         guard let descriptions = input.packetDescriptions,
-              let out = AVAudioPCMBuffer(pcmFormat: VoiceCodec.pcm, frameCapacity: AVAudioFrameCount(packets.count + 2) * VoiceCodec.frames) else { return nil }
+              let out = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(packets.count + 2) * VoiceCodec.frames(pcm.sampleRate)) else { return nil }
         var offset = 0
         for (i, p) in packets.enumerated() {
             p.withUnsafeBytes { input.data.advanced(by: offset).copyMemory(from: $0.baseAddress!, byteCount: p.count) }

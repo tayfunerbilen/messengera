@@ -33,7 +33,7 @@ public struct CLI: Sendable {
 
     Arama ve mesaj
       call "soru"      Telefonu arar ve cevabı bekler
-      message "metin"  Telefona mesaj ya da fotoğraf gönderir
+      message "metin"  Telefona mesaj, fotoğraf, video, ses ya da dosya gönderir
       test-call        Deneme araması yapar
 
     Bir komutun seçenekleri için: era <komut> --help
@@ -79,7 +79,7 @@ public struct CLI: Sendable {
           --title <metin>       Kısa başlık
           --detail <metin>      Ekranda aynen gösterilecek komut, alıcı ya da metin
           --option <metin>      Seçenek; birden çok kez yazılabilir
-          --image <dosya>       Fotoğraf; birden çok kez yazılabilir
+          --image <dosya>       Fotoğraf, video, ses ya da başka bir dosya; birden çok kez yazılabilir
           --risk <düzey>        low, medium ya da high. Riski yalnızca yükseltebilir.
           --wait <saniye>       En uzun bekleme (varsayılan 1800). 0 yazarsan beklemeden çıkar.
           --json                Sonucu JSON olarak yazar
@@ -88,9 +88,11 @@ public struct CLI: Sendable {
         Cevap yoksa ya da talimat geldiyse bu bir onay değildir.
         """,
         "message": """
-        era message "metin" [--image <dosya>]…
+        era message "metin" [--file <dosya>]…
 
         Telefona mesaj gönderir; aramaz.
+
+          --file <dosya>        Fotoğraf, video, ses ya da başka bir dosya; en fazla 10 kez yazılabilir
         """,
         "status": "era status [--json]",
         "doctor": "era doctor [--json]",
@@ -169,8 +171,8 @@ public struct CLI: Sendable {
             Terminal.out(String(decoding: (try? EraJSON.encode(["error": message])) ?? Data("{}".utf8), as: UTF8.self))
             return code
         }
-        guard args.count == 1, ["session", "request", "wait", "cancel", "inbox", "message", "ack"].contains(args[0]) else {
-            return fail("Kullanım: era plugin session|request|wait|cancel|inbox|message|ack", Code.error)
+        guard args.count == 1, ["session", "request", "wait", "cancel", "inbox", "message", "files", "ack"].contains(args[0]) else {
+            return fail("Kullanım: era plugin session|request|wait|cancel|inbox|message|files|ack", Code.error)
         }
         guard let input = try? EraJSON.decode(JSONValue.self, from: FileHandle.standardInput.readDataToEndOfFile()), case .object = input else {
             return fail("Girdi geçerli bir JSON nesnesi değil.", Code.error)
@@ -294,10 +296,11 @@ public struct CLI: Sendable {
     }
 
     private func message(_ args: [String]) throws {
-        let o = try Options(args, values: ["image"])
-        guard o.words.count <= 1, !o.words.isEmpty || !o.all("image").isEmpty else { throw EraFailure("Mesajı tırnak içinde yaz: era message \"Bitti\"") }
+        // `--image` is the older name of `--file`.
+        let o = try Options(args, values: ["file", "image"]), files = o.all("image") + o.all("file")
+        guard o.words.count <= 1, !o.words.isEmpty || !files.isEmpty else { throw EraFailure("Mesajı tırnak içinde yaz: era message \"Bitti\"") }
         let c = caller
-        _ = try client.call("message", JSONValue(encoding: Service.MessageArgs(sessionId: c.sessionId, cwd: c.cwd, text: o.words.first ?? "", images: o.all("image"))))
+        _ = try client.call("message", JSONValue(encoding: Service.MessageArgs(sessionId: c.sessionId, cwd: c.cwd, text: o.words.first ?? "", images: files)))
         Terminal.out("Mesaj gönderildi.")
     }
 
@@ -455,7 +458,7 @@ public struct CLI: Sendable {
                 var all: [String: Data] = [:]
                 for text in lines {
                     var sound = Data()
-                    for try await d in worker.speak(text, voice: v.id) { sound.append(d) }
+                    for try await d in worker.speak(text, voice: v.id) { sound.append(d.audio) }
                     all[VoiceCodec.key(text)] = sound
                 }
                 let file = URL(fileURLWithPath: args[1]).appendingPathComponent("speech-\(v.id).json")

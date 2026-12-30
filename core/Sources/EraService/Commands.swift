@@ -10,6 +10,7 @@ extension Service {
     private struct CancelArgs: Decodable { var requestId, sessionId, by: String?; var reason: RequestStatus? }
     private struct InboxArgs: Decodable { var sessionId: String; var timeoutMs: Millis? }
     private struct AckArgs: Decodable { var messageId: String; var delivered: Bool }
+    private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [String]; var text: String?; var isHere: Bool? }
     private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote: Bool? }
     struct CallArgs: Codable { var request: RequestInput; var waits: Bool; var graceMs: Millis? }
     struct MessageArgs: Codable { var sessionId, cwd, text: String; var images: [String] }
@@ -49,6 +50,10 @@ extension Service {
             let a = try args.decode(ReplyArgs.self)
             if a.isNote == true { return SocketReply(.object(["messageId": .string(try await note(sessionId: a.sessionId, cwd: a.cwd, text: a.text))])) }
             return SocketReply(.object(["messageId": .string(try await reply(sessionId: a.sessionId, cwd: a.cwd, text: a.text, isLast: a.isLast ?? false))]))
+        case "plugin.files":
+            try requirePhone()
+            let a = try args.decode(FilesArgs.self)
+            return SocketReply(try JSONValue(encoding: await files(a.files, sessionId: a.sessionId, cwd: a.cwd, text: a.text, isHere: a.isHere ?? false)))
 
         case "call":
             try requirePhone()

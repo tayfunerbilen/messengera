@@ -142,6 +142,32 @@ import UIKit
         #expect(m.store.state.message("p", in: "s")?.attachments.first?.id == new && !asked.withLock { $0 }.contains(new))
     }
 
+    /// Pictures, sounds and files in one message, also with very large text.
+    @Test(arguments: [DynamicTypeSize.large, .accessibility3]) func aMessageWithEveryKindFitsTheChat(text: DynamicTypeSize) async throws {
+        let id = { UUID().uuidString.lowercased() }
+        let files = [
+            EraCore.Attachment(id: id(), number: 1, name: "a.png", mime: "image/png", size: 1, width: 1200, height: 900),
+            EraCore.Attachment(id: id(), number: 2, name: "film.mp4", mime: "video/mp4", size: 1, width: 1280, height: 720, durationMs: 42_000, poster: id()),
+            EraCore.Attachment(id: id(), number: 3, name: "ezgi.mp3", mime: "audio/mpeg", size: 1, durationMs: 3_905_000, levels: [10, 80, 40]),
+            EraCore.Attachment(id: id(), number: 4, name: String(repeating: "uzun-bir-ad-", count: 12) + ".pdf", mime: "application/pdf", size: 1),
+        ]
+        var state = ChatState()
+        for i in 0..<20 { state.add(ChatMessage(id: "m\(i)", sessionId: "s", author: .agent, text: "Tamam.", createdAt: .now - Int64(60 - i) * 60_000)) }
+        state.add(ChatMessage(id: "f", sessionId: "s", author: .agent, text: "Hepsi burada.", attachments: files, createdAt: .now))
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state, demoImages: { _ in Self.picture() })
+        m.demo(pairing: Pairing(config: RelayConfig(relay: "http://127.0.0.1:1", room: "oda", token: "", rootKey: ""), macName: "Mac"), callRequest: nil)
+        m.chat = "s"
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m).dynamicTypeSize(text))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(2))
+        #expect(abs(try pointsBelow(window)) < 2)
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        let list = try #require(scrolls(window).filter { !($0 is UICollectionView) && !($0 is UITextView) }.max { $0.contentSize.height < $1.contentSize.height })
+        #expect(list.contentSize.width <= window.bounds.width, "nothing pushes the chat over the edge")
+    }
+
     /// The folded iPhone Duo has its status bar at the side.
     @Test func aPhotoFillsItsPageAndStaysWhenThePhoneIsFolded() async throws {
         struct Viewer: View {

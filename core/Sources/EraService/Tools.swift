@@ -7,6 +7,9 @@ enum Tools {
     }
     static func whisper(configured: String? = nil) -> String? { find("whisper-cli", configured: configured) }
 
+    /// For the sounds and videos that macOS cannot read.
+    static func ffmpeg() -> String? { find("ffmpeg", configured: nil) }
+
     static func find(_ name: String, configured: String?, extra: [String] = []) -> String? {
         if let configured { return isExecutable(configured) ? expand(configured) : nil }
         let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -28,9 +31,10 @@ enum Tools {
 
     struct Output: Sendable { var status: Int32; var out: Data; var err: Data; var timedOut = false }
 
-    /// Runs a program without a shell. Never throws: a failed start is status -1.
+    /// Runs a program without a shell. Never throws: a failed start is status -1. It ends with the task that waits for it.
     static func run(_ path: String, _ args: [String], env: [String: String] = [:], folder: URL? = nil, timeout: TimeInterval) async -> Output {
-        await withCheckedContinuation { done in
+        let isUnwanted = Flag(), running = Box<Process?>(nil), lock = NSLock()
+        return await withTaskCancellationHandler { await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 let p = Process(), out = Pipe(), err = Pipe()
                 p.executableURL = URL(fileURLWithPath: path)
@@ -48,7 +52,13 @@ enum Tools {
                 // `waitUntilExit` can miss the end of the child when many processes run at once.
                 let ended = DispatchSemaphore(value: 0)
                 p.terminationHandler = { _ in ended.signal() }
-                do { try p.run() } catch { return done.resume(returning: Output(status: -1, out: Data(), err: Data())) }
+                do {
+                    try lock.withLock {
+                        if isUnwanted.isSet { throw CancellationError() }
+                        try p.run()
+                        running.value = p
+                    }
+                } catch { return done.resume(returning: Output(status: -1, out: Data(), err: Data())) }
                 let late = Flag()
                 let timer = DispatchWorkItem { late.set(); p.terminate(); usleep(500_000); if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
@@ -60,6 +70,9 @@ enum Tools {
                 timer.cancel()
                 done.resume(returning: Output(status: p.terminationStatus, out: data, err: errData.value, timedOut: late.isSet))
             }
+        } } onCancel: {
+            isUnwanted.set()
+            lock.withLock { running.value?.terminate() }
         }
     }
 

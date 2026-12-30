@@ -81,10 +81,9 @@ private struct PreviewLine: View {
         case .own(let delivery): Ticks(delivery: delivery)
         case .failed: Ticks(delivery: .failed)
         case .voice: Image(systemName: "mic.fill")
-        case .photos: Image(systemName: "camera.fill")
         case .missedCall: Image(systemName: "phone.arrow.down.left.fill").foregroundStyle(Color.danger)
         case .call: Image(systemName: "phone.fill")
-        case .message, .typing, .draft: EmptyView()
+        case .message, .files, .typing, .draft: EmptyView()
         }
         if let symbol = preview.symbol { Image(systemName: symbol) }
     }
@@ -98,7 +97,7 @@ private extension ChatPreview {
         case .draft: "taslak: \(text)"
         case .failed: "gönderilemedi: \(text)"
         case .voice: "sesli mesaj: \(text)"
-        case .photos: text.localizedStandardContains("fotoğraf") ? text : "fotoğraf: \(text)"
+        case .files(let word): text.localizedStandardContains(word) ? text : "\(word): \(text)"
         case .own: "Sen: \(text)"
         case .message, .typing, .missedCall, .call: text
         }
@@ -121,7 +120,11 @@ struct SearchHitView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(verbatim: When.short(hit.at, now: model.today)).font(.rowText).foregroundStyle(Color.meta)
             }
-            Text(marked).font(.rowText).foregroundStyle(Color.meta).lineLimit(isLarge ? 2 : 1)
+            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                if let symbol = hit.symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
+                Text(marked).lineLimit(isLarge ? 2 : 1)
+            }
+            .font(.rowText).foregroundStyle(Color.meta)
         }
         .accessibilityElement(children: .combine)
     }

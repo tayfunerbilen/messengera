@@ -18,7 +18,7 @@ import Testing
         audio.start()
         try await Task.sleep(for: .seconds(1))
         let began = Date()
-        audio.speak(id: 7, Self.text, from: feed, hears: false)
+        audio.speak(id: 7, Self.text, from: feed, hears: false, turn: nil, live: nil)
         try await during(feed)
         let timeout = Task { try await Task.sleep(for: .seconds(20)); ended.continuation.finish() }
         var id: Int?

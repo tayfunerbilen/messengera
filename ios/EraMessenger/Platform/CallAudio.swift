@@ -16,8 +16,13 @@ enum AudioEvent: Sendable {
     case speechStarted
     /// The user began to talk over text `id`, which is on hold now. An utterance follows.
     case cutIn(id: Int)
-    case utterance(Data, durationMs: Int)
+    /// `last` ends the take that went out as pieces; the caller sends it when the answer counts.
+    case utterance(Data, durationMs: Int, last: CallVoice? = nil)
     case silence
+    /// What the user is saying, while they say it.
+    case piece(CallVoice)
+    /// A text of the Mac is over.
+    case heard(CallStats)
     case interrupted, resumed
     /// The engine cannot run at all.
     case failed
@@ -35,20 +40,23 @@ protocol CallAudio: AnyObject, Sendable {
     func start()
     func stop()
     /// `feed`: the sound of the text, or nil to read it with a voice of the phone. `hears`: the user may talk over it.
-    func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool)
+    /// `turn`: set for a text of the Mac. `live`: the Mac wants to hear the answer while it is spoken.
+    func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool, turn: CallTurn?, live: CallTurn?)
     /// Goes on after a `cutIn` that was no answer.
-    func resumeSpeech(hears: Bool)
+    func resumeSpeech(hears: Bool, live: CallTurn?)
     func stopSpeech()
     /// Plays the tone of a phone that rings at the other end, until something is said or stopped.
     func ringBack()
     /// Plays a quiet sound until something is said, listened to or stopped. A text on hold stays on hold.
     func think()
     func stopThinking()
-    func listen(noSpeechSeconds: Double)
+    func listen(noSpeechSeconds: Double, live: CallTurn?)
+    /// What the Mac makes of the pause the user is in.
+    func hint(_ hint: CallHint)
     /// Drops the recording.
     func stopListening()
     /// Ends the recording and returns what was said so far, for a call that is over.
-    func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int) -> Void)
+    func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int, _ last: CallVoice?) -> Void)
     func setMuted(_ muted: Bool)
     func setSpeaker(_ on: Bool)
 }
@@ -63,8 +71,7 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
     // Everything below is touched on `q` only.
     private let q = DispatchQueue(label: "era.audio")
     private var engine: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
-    /// Plays the sound of thinking next to a text on hold.
+    /// Plays the sound of thinking next to a text on hold, and the tone before an answer.
     private var chime: AVAudioPlayerNode?
     /// Speed of the Mac's voice; the phone's own voices know theirs.
     private var pace: AVAudioUnitTimePitch?
@@ -77,20 +84,25 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
     private var isSettling = false
     private var lastRoute = ""
     private var micFormat: AVAudioFormat?
-    private var speech: (any SpeechSource)?
-    /// Text of `speech`, for the case that its sound does not come.
-    private var speechText = ""
-    private var recorder: UtteranceRecorder?
-    /// The recorder waits for somebody to talk over the phone's own voice.
-    private var isOverSpeech = false
-    /// The user did, so the text is on hold.
-    private var isOnHold = false
+    private let sound: CallSound
+    private var ticker: DispatchSourceTimer?
     private var listenId = 0
-    private var lastLevelAt = Date.distantPast
 
-    private static let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
+    static let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
 
-    @MainActor init() {}
+    @MainActor init() {
+        sound = CallSound(q)
+        q.async {
+            self.sound.onEvent = { [weak self] in self?.emit($0) }
+            self.sound.onSound = { [weak self] in self?.chime?.stop() }
+            self.sound.onSpeed = { [weak self] in self?.setSpeed($0) }
+        }
+    }
+
+    private func setSpeed(_ speed: Double) {
+        pace?.rate = Float(speed)
+        pace?.bypass = speed == 1
+    }
 
     /// For callbacks from the system, which arrive on threads of their own.
     private func onQueue(_ work: @escaping @Sendable (EngineCallAudio) -> Void) { q.async { work(self) } }
@@ -191,11 +203,17 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
             self.observers = []
             self.bringUp += 1
             self.stopEngine()
+            self.sound.end()
         }
     }
 
     private func startEngine() -> Bool {
-        let e = AVAudioEngine(), p = AVAudioPlayerNode(), c = AVAudioPlayerNode(), input = e.inputNode
+        let e = AVAudioEngine(), c = AVAudioPlayerNode(), input = e.inputNode
+        let p = AVAudioSourceNode(format: Self.playFormat) { [sound] _, _, frames, buffers in
+            guard let b = UnsafeMutableAudioBufferListPointer(buffers).first, let out = b.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            sound.render(UnsafeMutableBufferPointer(start: out, count: min(Int(frames), Int(b.mDataByteSize) / MemoryLayout<Float>.size)))
+            return noErr
+        }
         let mayRecord = AVAudioApplication.shared.recordPermission == .granted
         if mayRecord { do { try input.setVoiceProcessingEnabled(true) } catch { Log.call.error("voice processing: \(error.localizedDescription, privacy: .public)") } }
         let t = AVAudioUnitTimePitch()
@@ -218,13 +236,12 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
             e.inputNode.removeTap(onBus: 0)
             return false
         }
-        p.installTap(onBus: 0, bufferSize: 2400, format: nil) { [weak self] buffer, _ in
-            let level = Self.loudness(of: buffer)
-            self?.onQueue { if $0.speech != nil, !$0.isOnHold { $0.emit(.voice(level)) } }
-        }
-        p.play()
+        let clock = DispatchSource.makeTimerSource(queue: q)
+        clock.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(5))
+        clock.setEventHandler { [weak self] in self?.sound.tick() }
+        clock.resume()
+        ticker = clock
         engine = e
-        player = p
         chime = c
         pace = t
         lastRoute = Self.routeName()
@@ -235,45 +252,26 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
         return true
     }
 
-    private static func loudness(of b: AVAudioPCMBuffer) -> Float {
-        guard let p = b.floatChannelData?[0], b.frameLength > 0 else { return 0 }
-        var sum: Float = 0
-        for i in 0..<Int(b.frameLength) { sum += p[i] * p[i] }
-        // A voice lies between -45 dB and -15 dB.
-        return min(1, max(0, (10 * log10(sum / Float(b.frameLength) + 1e-9) + 45) / 30))
-    }
-
     private func tapMicrophone(of e: AVAudioEngine) -> Bool {
         let input = e.inputNode, format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0, let mic = MicConverter(from: format) else { return false }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             let samples = mic.convert(buffer)
-            self?.onQueue { $0.heard(samples) }
+            self?.onQueue { if !$0.isMuted { $0.sound.hear(samples) } }
         }
         micFormat = format
         return true
     }
 
-    /// The sound of thinking goes on until the first piece of the next text is there; it can take a second to arrive.
-    private func dropSpeech(keepsChime: Bool = false) {
-        if !keepsChime { chime?.stop() }
-        speech?.cancel()
-        speech = nil
-        recorder = nil
-        isOverSpeech = false
-        isOnHold = false
-    }
-
     private func stopEngine() {
-        dropSpeech()
+        sound.interrupt()
+        ticker?.cancel()
+        ticker = nil
         engine?.inputNode.removeTap(onBus: 0)
-        player?.removeTap(onBus: 0)
-        player?.stop()
         chime?.stop()
         engine?.stop()
         micFormat = nil
         engine = nil
-        player = nil
         chime = nil
         pace = nil
     }
@@ -318,8 +316,8 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
                 Log.call.error("engine restart: \(error.localizedDescription, privacy: .public)")
                 return rebuild()
             }
-            dropSpeech()
-            player?.play()
+            sound.interrupt()
+            chime?.stop()
             emit(.resumed)
         }
     }
@@ -353,100 +351,27 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
 
     // MARK: Speaking
 
-    func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool) {
+    /// The sound of thinking goes on until the text is heard; it can take a second to arrive.
+    func speak(id: Int, _ text: String, from feed: SpeechFeed?, hears: Bool, turn: CallTurn?, live: CallTurn?) {
         q.async {
-            self.dropSpeech(keepsChime: true)
-            guard self.player != nil else { return }
-            self.speechText = text
-            self.begin(feed.flatMap { FeedRenderer(id: id, feed: $0) } ?? SpeechRenderer(id: id, format: Self.playFormat, text: text))
-            if hears { self.listenOverSpeech() }
+            guard self.engine != nil else { return }
+            // Headphones without a cable can need a quarter of a second.
+            self.sound.latency = min(0.3, AVAudioSession.sharedInstance().outputLatency)
+            self.sound.speak(id: id, text, from: feed, hears: hears && self.micFormat != nil, turn: turn, live: live)
         }
     }
 
-    private func begin(_ s: any SpeechSource) {
-        let speed = s is FeedRenderer ? Float(Voices.speed()) : 1
-        pace?.rate = speed
-        pace?.bypass = speed == 1
-        player?.stop()
-        player?.play()
-        speech = s
-        s.start { [weak self] output in self?.onQueue { $0.rendered(output, by: s) } }
-        watch(s, seen: 0)
-    }
-
-    private func listenOverSpeech() {
-        guard micFormat != nil else { return }
-        recorder = UtteranceRecorder(.overSpeech)
-        isOverSpeech = true
-    }
-
-    func resumeSpeech(hears: Bool) {
+    func resumeSpeech(hears: Bool, live: CallTurn?) {
         q.async {
             self.chime?.stop()
-            guard let s = self.speech, self.isOnHold else { return }
-            self.isOnHold = false
-            self.recorder = nil
-            self.isOverSpeech = false
-            if s.isOver { return self.finished(s) }
-            self.player?.play()
-            if hears { self.listenOverSpeech() }
-        }
-    }
-
-    /// The Mac's sound stopped or never came: the phone reads the text itself, from the beginning.
-    private func replace(_ s: any SpeechSource) {
-        Log.call.error("no sound from the Mac")
-        s.cancel()
-        let own = SpeechRenderer(id: s.id, format: Self.playFormat, text: speechText)
-        begin(own)
-        if isOnHold { player?.pause() }
-    }
-
-    private func rendered(_ output: SpeechOutput, by s: any SpeechSource) {
-        guard speech === s, let player else { return }
-        s.outputs += 1
-        if !isOnHold, !output.isBroken { chime?.stop() }
-        switch output {
-        case .audio(let b): player.scheduleBuffer(b.buffer)
-        case .broken: replace(s)
-        case .end:
-            guard !s.hasEnded else { return }
-            s.hasEnded = true
-            let tail = Self.tone(frequency: 0, seconds: 0.12, volume: 0)
-            player.scheduleBuffer(tail, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                self?.onQueue { $0.finished(s) }
-            }
-        }
-    }
-
-    private func finished(_ s: any SpeechSource) {
-        // A player that is stopped from outside reports its text as played. The text is then said again.
-        guard speech === s, engine?.isRunning == true else { return }
-        if isOnHold { return s.isOver = true }
-        dropSpeech()
-        emit(.speechFinished(id: s.id))
-    }
-
-    /// A voice that is broken or still downloading never calls back; the call must go on.
-    private func watch(_ s: any SpeechSource, seen: Int) {
-        q.asyncAfter(deadline: .now() + 4) { [weak self] in
-            guard let self, self.speech === s, !s.hasEnded else { return }
-            if s.outputs == seen, s is FeedRenderer {
-                self.replace(s)
-            } else if s.outputs == seen {
-                Log.call.error("the voice stopped rendering")
-                self.rendered(.end, by: s)
-            } else {
-                self.watch(s, seen: s.outputs)
-            }
+            self.sound.resume(hears: hears && self.micFormat != nil, live: live)
         }
     }
 
     func stopSpeech() {
         q.async {
-            self.dropSpeech()
-            self.player?.stop()
-            self.player?.play()
+            self.chime?.stop()
+            self.sound.stopSpeech()
         }
     }
 
@@ -499,73 +424,44 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
 
     // MARK: Listening
 
-    func listen(noSpeechSeconds: Double) {
+    func listen(noSpeechSeconds: Double, live: CallTurn?) {
         q.async {
             guard AVAudioApplication.shared.recordPermission == .granted else { return self.emit(.microphoneDenied) }
             // The permission came after the sound had started without a microphone. `.resumed` asks to listen again.
             if self.engine != nil, self.micFormat == nil { return self.rebuild() }
             self.listenId += 1
             let id = self.listenId
-            self.player?.scheduleBuffer(Self.tone(frequency: 880, seconds: 0.09, volume: 0.12))
+            if let chime = self.chime, self.engine?.isRunning == true {
+                chime.stop()
+                chime.scheduleBuffer(Self.tone(frequency: 880, seconds: 0.09, volume: 0.12))
+                chime.play()
+            }
             // Start after the tone, so that it is not taken for an answer.
             self.q.asyncAfter(deadline: .now() + 0.2) {
-                guard self.listenId == id, self.engine != nil, self.speech == nil else { return }
-                self.recorder = UtteranceRecorder(.init(noSpeech: noSpeechSeconds))
+                guard self.listenId == id, self.engine != nil, !self.sound.isSpeaking else { return }
+                self.sound.listen(noSpeechSeconds: noSpeechSeconds, live: live)
             }
         }
     }
 
+    func hint(_ hint: CallHint) { q.async { self.sound.hint(hint) } }
+
     func stopListening() {
-        q.async { self.listenId += 1; self.recorder = nil }
+        q.async { self.listenId += 1; self.sound.stopListening() }
     }
 
-    func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int) -> Void) {
+    func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int, _ last: CallVoice?) -> Void) {
         q.async {
-            guard !self.isOverSpeech || self.isOnHold, case .utterance(let d, let ms)? = self.recorder?.stop() else { return done(nil, 0) }
-            self.recorder = nil
-            done(d, ms)
+            let words = self.sound.lastWords()
+            // On the way of the events, so that it comes after the pieces before it.
+            DispatchQueue.main.async {
+                guard case .utterance(let d, let ms, let last)? = words else { return done(nil, 0, nil) }
+                done(d, ms, last)
+            }
         }
     }
 
     func setMuted(_ muted: Bool) { q.async { self.isMuted = muted } }
-
-    private func heard(_ samples: [Int16]) {
-        guard recorder != nil, !samples.isEmpty else { return }
-        if isMuted { return }
-        if isOverSpeech, !isOnHold { return heardOverSpeech(samples) }
-        if lastLevelAt.timeIntervalSinceNow < -0.05 {
-            lastLevelAt = Date()
-            // -55 dB is a quiet room, -15 dB a close voice.
-            emit(.level(Float(min(1, max(0, (UtteranceRecorder.level(samples[...]) + 55) / 40)))))
-        }
-        guard let out = recorder?.add(samples) else { return }
-        if out != .speechStarted {
-            recorder = nil
-            isOverSpeech = false
-        }
-        emit(out)
-    }
-
-    private func heardOverSpeech(_ samples: [Int16]) {
-        switch recorder?.add(samples) {
-        case nil: break
-        case .speechStarted:
-            guard let speech else { return }
-            isOnHold = true
-            player?.pause()
-            emit(.cutIn(id: speech.id))
-        // Steady noise.
-        default: recorder = UtteranceRecorder(.overSpeech)
-        }
-    }
-
-    private func emit(_ o: UtteranceRecorder.Output) {
-        switch o {
-        case .speechStarted: emit(AudioEvent.speechStarted)
-        case .utterance(let d, let ms): emit(AudioEvent.utterance(d, durationMs: ms))
-        case .silence: emit(AudioEvent.silence)
-        }
-    }
 
     private static func tone(frequency: Double, seconds: Double, volume: Float) -> AVAudioPCMBuffer {
         let n = Int(playFormat.sampleRate * seconds)
@@ -582,21 +478,14 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
 enum SpeechOutput: Sendable {
     /// A buffer that nobody else touches after it was made.
     struct Box: @unchecked Sendable { let buffer: AVAudioPCMBuffer }
-    case audio(Box), end
+    /// `textEnd`: so many characters of the text have been said at the end of it.
+    case audio(Box, textEnd: Int? = nil), end
     /// No more sound will come, though the text is not over.
     case broken
-
-    var isBroken: Bool { if case .broken = self { true } else { false } }
 }
 
 /// Turns one text into buffers for the engine.
 protocol SpeechSource: AnyObject, Sendable {
-    var id: Int { get }
-    // Used by the owner on its queue.
-    var outputs: Int { get set }
-    var hasEnded: Bool { get set }
-    /// Played to the end while the user began to talk.
-    var isOver: Bool { get set }
     func start(_ output: @escaping @Sendable (SpeechOutput) -> Void)
     func cancel()
 }
@@ -630,17 +519,14 @@ final class SpeechFeed: @unchecked Sendable {
 }
 
 final class FeedRenderer: SpeechSource, @unchecked Sendable {
-    let id: Int
-    var outputs = 0
-    var hasEnded = false
-    var isOver = false
     private let feed: SpeechFeed
     private let decoder: VoiceDecoder
-    private let q = DispatchQueue(label: "era.feed")
+    private let q: DispatchQueue
 
-    init?(id: Int, feed: SpeechFeed) {
+    /// `q`: where the sound is decoded and handed over.
+    init?(_ feed: SpeechFeed, on q: DispatchQueue) {
         guard let d = VoiceDecoder() else { return nil }
-        self.id = id; self.feed = feed; decoder = d
+        self.feed = feed; self.q = q; decoder = d
     }
 
     func start(_ output: @escaping @Sendable (SpeechOutput) -> Void) {
@@ -650,7 +536,7 @@ final class FeedRenderer: SpeechSource, @unchecked Sendable {
                 if s.isBroken == true { return output(.broken) }
                 if !s.audio.isEmpty {
                     guard let b = self.decoder.decode(s.audio) else { return output(.broken) }
-                    output(.audio(.init(buffer: b)))
+                    output(.audio(.init(buffer: b), textEnd: s.textEnd))
                 }
                 if s.isLast { output(.end) }
             }
@@ -662,20 +548,13 @@ final class FeedRenderer: SpeechSource, @unchecked Sendable {
 
 /// Renders one text with the system synthesizer.
 final class SpeechRenderer: NSObject, SpeechSource, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-    let id: Int
-    // Used by the owner on its queue.
-    var outputs = 0
-    var hasEnded = false
-    /// Played to the end while the user began to talk.
-    var isOver = false
-
     private let format: AVAudioFormat
     private let synthesizer = AVSpeechSynthesizer()
     private var converter: AVAudioConverter?
     private let text: String
     private var output: @Sendable (SpeechOutput) -> Void = { _ in }
 
-    init(id: Int, format: AVAudioFormat, text: String) { self.id = id; self.format = format; self.text = text }
+    init(format: AVAudioFormat, text: String) { self.format = format; self.text = text }
 
     func start(_ output: @escaping @Sendable (SpeechOutput) -> Void) {
         self.output = output

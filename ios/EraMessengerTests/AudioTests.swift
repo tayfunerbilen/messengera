@@ -105,13 +105,13 @@ import Testing
     /// The real Turkish system voice, through the same renderer and converters as in a call, with room noise around it.
     @Test func recordsARenderedTurkishAnswer() async throws {
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
-        let renderer = SpeechRenderer(id: 1, format: format, text: "Evet, onaylıyorum. Formu gönderebilirsin.")
+        let renderer = SpeechRenderer(format: format, text: "Evet, onaylıyorum. Formu gönderebilirsin.")
         let (stream, yield) = AsyncStream.makeStream(of: SpeechOutput.self)
         renderer.start { yield.yield($0); if case .end = $0 { yield.finish() } }
         let timeout = Task { try await Task.sleep(for: .seconds(20)); yield.finish() }
         let mic = try #require(MicConverter(from: format))
         var voice: [Int16] = []
-        for await o in stream { if case .audio(let b) = o { voice += mic.convert(b.buffer) } }
+        for await o in stream { if case .audio(let b, _) = o { voice += mic.convert(b.buffer) } }
         timeout.cancel()
         try #require(voice.count > 16_000, "no Turkish voice on this system, \(voice.count) samples")
 
@@ -119,11 +119,11 @@ import Testing
         var r = UtteranceRecorder(), outputs: [UtteranceRecorder.Output] = []
         let input = noise(1) + zip(voice, noise(Double(voice.count) / 16_000 + 1)).map { $0 &+ $1 } + noise(2)
         for start in stride(from: 0, to: input.count, by: 341) {
-            if let o = r.add(Array(input[start..<min(start + 341, input.count)])) { outputs.append(o) }
+            outputs += r.add(Array(input[start..<min(start + 341, input.count)]))
             if outputs.count == 2 { break }
         }
         #expect(outputs.first == .speechStarted)
-        guard case .utterance(let wav, let ms) = outputs.last else { Issue.record("\(outputs.count) outputs"); return }
+        guard case .utterance(let wav, let ms, nil) = outputs.last else { Issue.record("\(outputs.count) outputs"); return }
         let spoken = voice.count / 16
         #expect(ms > spoken - 900 && ms < spoken + 900, "voice \(spoken) ms, recorded \(ms) ms")
         #expect(wav.count == 44 + ms * 32 || abs(wav.count - 44 - ms * 32) < 32)

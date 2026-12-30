@@ -58,6 +58,8 @@ extension Font {
     static let footer = Font.caption2.monospacedDigit()
     static let quoteAuthor = Font.footnote.weight(.semibold)
     static let quoteText = Font.footnote
+    /// Of a sound or a document in a chat.
+    static let fileName = Font.subheadline.weight(.medium)
     /// Below a voice message.
     static let transcript = Font.subheadline
     static let dayLabel = Font.footnote.weight(.medium)

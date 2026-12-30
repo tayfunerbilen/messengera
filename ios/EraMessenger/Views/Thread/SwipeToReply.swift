@@ -8,7 +8,7 @@ struct SwipeToReply: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let message: ChatMessage
     @State private var offset: CGFloat = 0
-    @State private var seekArea: CGRect?
+    @State private var seekAreas: [CGRect] = []
     static let far: CGFloat = 60, farthest: CGFloat = 72
 
     /// Follows the finger and becomes slower at the end.
@@ -22,9 +22,9 @@ struct SwipeToReply: ViewModifier {
             .offset(x: offset)
             .background(alignment: .leading) { if offset > 0 { ReplySymbol(progress: min(1, offset / Self.far)) } }
             .contentShape(.rect)
-            .modifier(RightPan(excluded: seekArea, moved: moved, ended: ended))
+            .modifier(RightPan(excluded: seekAreas, moved: moved, ended: ended))
             .coordinateSpace(.named(SeekArea.space))
-            .onPreferenceChange(SeekArea.self) { [$seekArea] in $seekArea.wrappedValue = $0 }
+            .onPreferenceChange(SeekArea.self) { [$seekAreas] in $seekAreas.wrappedValue = $0 }
             #if DEBUG
             .onAppear { if Demo.screen == "swipe" { offset = ["t6": 64, "t7": 40, "t8": 18][message.id] ?? 0 } }
             #endif
@@ -60,7 +60,7 @@ private struct ReplySymbol: View {
 
 /// Begins only when the finger clearly moves to the right, so that the list scrolls as if it were not there.
 private struct RightPan: ViewModifier {
-    let excluded: CGRect?
+    let excluded: [CGRect]
     let moved: (CGFloat) -> Void
     /// True: the system took the touch away.
     let ended: (Bool) -> Void
@@ -76,7 +76,7 @@ private struct RightPan: ViewModifier {
 
 @available(iOS 18, *)
 private struct RightPanGesture: UIGestureRecognizerRepresentable {
-    let excluded: CGRect?
+    let excluded: [CGRect]
     let moved: (CGFloat) -> Void
     let ended: (Bool) -> Void
 
@@ -103,13 +103,13 @@ private struct RightPanGesture: UIGestureRecognizerRepresentable {
 }
 
 final class RightPanDelegate: NSObject, UIGestureRecognizerDelegate {
-    var excluded: CGRect?
+    var excluded: [CGRect] = []
     private let location: () -> CGPoint
 
     init(location: @escaping () -> CGPoint) { self.location = location }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard let pan = gesture as? UIPanGestureRecognizer, excluded?.contains(location()) != true else { return false }
+        guard let pan = gesture as? UIPanGestureRecognizer, !excluded.contains(where: { $0.contains(location()) }) else { return false }
         return Self.isMeant(pan.velocity(in: pan.view))
     }
 
@@ -117,7 +117,7 @@ final class RightPanDelegate: NSObject, UIGestureRecognizerDelegate {
 }
 
 private struct RightDrag: ViewModifier {
-    let excluded: CGRect?
+    let excluded: [CGRect]
     let moved: (CGFloat) -> Void
     let ended: (Bool) -> Void
     /// Decided with the first movement.
@@ -128,11 +128,11 @@ private struct RightDrag: ViewModifier {
         content
             .simultaneousGesture(DragGesture(minimumDistance: 12)
                 .updating($isActive) { _, isActive, _ in isActive = true }
-                .onChanged {
+                .onChanged { drag in
                     if isMeant == nil {
-                        isMeant = excluded?.contains($0.startLocation) != true && RightPanDelegate.isMeant(CGPoint(x: $0.translation.width, y: $0.translation.height))
+                        isMeant = !excluded.contains { $0.contains(drag.startLocation) } && RightPanDelegate.isMeant(CGPoint(x: drag.translation.width, y: drag.translation.height))
                     }
-                    if isMeant == true { moved($0.translation.width - 12) }
+                    if isMeant == true { moved(drag.translation.width - 12) }
                 }
                 .onEnded { _ in if isMeant == true { ended(false) } })
             // Also when the system ends it without `onEnded`.

@@ -34,6 +34,19 @@ public actor Service {
     /// Sends the sound of the current sentence.
     var speech: Task<Void, Never>?
 
+    /// What the user is saying right now.
+    var recording: Recording?
+    /// Guessing, dropping and hearing, one after the other.
+    var ears: Task<Void, Never>?
+    /// How long the answers took, by the turn of the text that answers.
+    var times: [Int: TurnTimes] = [:]
+    /// Of the answer that is being worked on.
+    var answerTimes: TurnTimes?
+    /// The call that ended last, while its numbers are still open.
+    var timesOf: String?
+    /// Told once that its call is over.
+    var refusedCall: String?
+
     var link: (any PhoneLink)?
     var channel: SecureChannel?
     /// Changes with every new pairing; work that belongs to an older link stops.
@@ -58,6 +71,8 @@ public actor Service {
     /// Why the last spoken answer could not be understood; a category, never what was said.
     var voiceProblem: String?
     private var uploading: Set<String> = []
+    /// Files that are being converted. A restart of the service must not leave an ffmpeg behind.
+    private var preparing: [UUID: @Sendable () -> Void] = [:]
     private var fetching: Set<String> = []
     /// Never the same number twice, so late work of one call cannot touch another.
     var generations = 0
@@ -139,6 +154,7 @@ public actor Service {
 
     public func stop() async {
         timer?.cancel(); timer = nil
+        preparing.values.forEach { $0() }
         for c in leaving.values { settleTold(c) }
         if let c = call {
             settleTold(c)
@@ -156,10 +172,11 @@ public actor Service {
         await link?.stop()
         try? await Task.sleep(for: .milliseconds(50))
         await detachLink()
+        await deps.coolDown()
     }
 
     private func removeUnusedFiles() {
-        let used = Set(state.requests.flatMap(\.files).map(\.file) + state.messages.flatMap(\.files).map(\.file))
+        let used = Set((state.requests.flatMap(\.files) + state.messages.flatMap(\.files)).flatMap(\.localNames))
         for f in (try? FileManager.default.contentsOfDirectory(atPath: home.files.path)) ?? [] where !used.contains(f) {
             try? FileManager.default.removeItem(at: home.files.appendingPathComponent(f))
         }
@@ -276,7 +293,9 @@ public actor Service {
         case .callAnswer(let r): phoneAnswered(r.callId)
         case .callUtterance(let u): phoneSpoke(u)
         case .callEnd(let e): phoneEnded(e)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .receipt: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt: break
+        case .callAudio(let v): phoneSpeaks(v)
+        case .callStats(let s): phoneTells(s)
         }
     }
 
@@ -336,7 +355,7 @@ public actor Service {
     public func createRequest(_ i: RequestInput, fromPlugin: Bool, needsWaiter: Bool = false, grace: Millis? = nil) async throws -> String {
         guard !i.sessionId.isEmpty, i.kind != .talk else { throw EraFailure("sessionId boş olamaz.") }
         let paths = i.images ?? [], home = home
-        let files = paths.isEmpty ? [] : try await Task.detached { try Attachments.prepare(paths: paths, cwd: i.cwd, home: home) }.value
+        let files = paths.isEmpty ? [] : try await prepare { try await Attachments.prepare(paths: paths, cwd: i.cwd, home: home) }
         let wasOn = session(i.sessionId)?.info.isEnabled
         touch(i.sessionId, cwd: i.cwd, plugin: fromPlugin, name: nil)
         await refreshName(i.sessionId, wait: true)
@@ -395,24 +414,73 @@ public actor Service {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty || !images.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
         let home = home
-        let files = images.isEmpty ? [] : try await Task.detached { try Attachments.prepare(paths: images, cwd: cwd, home: home) }.value
+        let files = images.isEmpty ? [] : try await prepare { try await Attachments.prepare(paths: images, cwd: cwd, home: home) }
         touch(sessionId, cwd: cwd, plugin: fromPlugin, name: nil)
         await refreshName(sessionId, wait: true)
-        let m = ChatMessage(sessionId: sessionId, author: .agent, text: RequestTexts.cut(body, ChatMessage.maxText), createdAt: stamp(sessionId))
+        return add(body, files: files, session: sessionId, isQuiet: isQuiet)
+    }
+
+    /// `place`: among several that are added at once. The phone sorts by time.
+    private func add(_ text: String, files: [LocalFile], session: String, isQuiet: Bool, place: Int = 0) -> String {
+        let m = ChatMessage(sessionId: session, author: .agent, text: RequestTexts.cut(text, ChatMessage.maxText), createdAt: stamp(session) + Millis(place))
         state.messages.append(StoredMessage(message: m, files: files, isPublished: false, isQuiet: isQuiet))
         changed()
         publish(m.id)
         return m.id
     }
 
+    /// Off this actor: a video takes a minute.
+    private func prepare<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let id = UUID(), task = Task.detached(operation: work)
+        preparing[id] = { task.cancel() }
+        defer { preparing[id] = nil }
+        return try await task.value
+    }
+
+    struct FilesReply: Codable, Sendable, Equatable { var messageIds: [String]; var refused: [RefusedFile] }
+
+    /// What Claude handed over in the session. `isHere`: the user reads on the phone now; otherwise it arrives without a sound.
+    func files(_ paths: [String], sessionId: String, cwd: String, text: String?, isHere: Bool) async throws -> FilesReply {
+        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
+        guard !paths.isEmpty else { throw EraFailure("Dosya seçilmedi.") }
+        touch(sessionId, cwd: cwd, plugin: true, name: nil)
+        let home = home, phone = state.phone?.pairedAt
+        let (files, refused) = try await prepare { try await Attachments.take(paths: paths, cwd: cwd, home: home) }
+        await refreshName(sessionId, wait: true)
+        do {
+            guard !files.isEmpty else { throw Attachments.failure(refused) }
+            // Much can happen during a minute.
+            guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapatıldı.") }
+            guard state.phone?.pairedAt == phone else { throw EraFailure("Telefonla eşleştirme bu sırada değişti.") }
+        } catch {
+            Attachments.remove(files, home: home)
+            throw error
+        }
+        updateSession(sessionId) { $0.info.lastActivityAt = now }
+        let isQuiet = isHere ? !sounds(sessionId) : true
+        var ids: [String] = []
+        for start in stride(from: 0, to: files.count, by: Attachments.maxCount) {
+            var some = Array(files[start..<min(start + Attachments.maxCount, files.count)])
+            for i in some.indices { some[i].number = i + 1 }
+            let words = start == 0 ? text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" : ""
+            ids.append(add(words, files: some, session: sessionId, isQuiet: isQuiet || start > 0, place: start))
+        }
+        log.write("\(files.count) files for \(ids.count) messages, \(refused.count) refused")
+        return FilesReply(messageIds: ids, refused: refused)
+    }
+
     /// What Claude answered to someone who writes from the phone. A turn may end just after `/callme off`: then it stays on the Mac.
     /// The phone makes a sound for the first message after a silence, and for the end of a turn that took a while.
     func reply(sessionId: String, cwd: String, text: String, isLast: Bool = false) async throws -> String {
         guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
+        return try await message(sessionId: sessionId, cwd: cwd, text: text, images: [], fromPlugin: true, isQuiet: !sounds(sessionId, isLast: isLast))
+    }
+
+    private func sounds(_ sessionId: String, isLast: Bool = false) -> Bool {
         let last = replies[sessionId] ?? (at: 0, soundAt: 0)
         let sounds = now - last.at >= Self.quietAfter || isLast && now - last.soundAt >= Self.quietAfter
         replies[sessionId] = (at: now, soundAt: sounds ? now : last.soundAt)
-        return try await message(sessionId: sessionId, cwd: cwd, text: text, images: [], fromPlugin: true, isQuiet: !sounds)
+        return sounds
     }
 
     /// Something about the session that Claude did not write: "Kullanım sınırına ulaşıldı." It asks nothing, but the user has to know.
@@ -447,27 +515,37 @@ public actor Service {
         else if let i = state.messages.firstIndex(where: { $0.message.id == id }) { change(&state.messages[i].files) }
     }
 
-    private func dropFile(_ id: String, _ f: LocalFile) {
+    /// True when the user has to know. Without its still picture a video is as good as before.
+    private func drop(_ part: LocalFile.Part, _ id: String, _ f: LocalFile) -> Bool {
+        guard part == .itself else {
+            setFiles(id) { all in for i in all.indices where all[i].file == f.file { all[i].posterFile = nil } }
+            if let poster = f.posterFile { try? FileManager.default.removeItem(at: home.files.appendingPathComponent(poster)) }
+            return false
+        }
         setFiles(id) { $0.removeAll { $0.file == f.file } }
         Attachments.remove([f], home: home)
+        return true
     }
 
     private func runPublish(_ id: String, link lid: UUID) async {
         defer { if lid == linkId { uploading.remove(id) } }
         var wait = deps.uploadRetry, lost = 0
-        while lid == linkId, let l = link, let next = pendingFiles(id)?.first(where: { $0.blobId == nil }) {
-            guard let data = try? Data(contentsOf: home.files.appendingPathComponent(next.file)) else {
-                dropFile(id, next); lost += 1
+        while lid == linkId, let l = link, let next = pendingFiles(id)?.first(where: { $0.missing != nil }), let (part, file) = next.missing {
+            guard let data = try? Data(contentsOf: home.files.appendingPathComponent(file)) else {
+                if drop(part, id, next) { lost += 1 }
                 continue
             }
             do {
                 let blob = try await l.upload(data)
                 guard lid == linkId else { return }
-                setFiles(id) { f in if let i = f.firstIndex(where: { $0.file == next.file }) { f[i].blobId = blob } }
+                setFiles(id) { f in
+                    guard let i = f.firstIndex(where: { $0.file == next.file }) else { return }
+                    if part == .itself { f[i].blobId = blob } else { f[i].posterBlobId = blob }
+                }
                 save()
             } catch RelayError.http(let code) where (400..<500).contains(code) && ![401, 408, 429].contains(code) || code == 507 {
                 log.write("upload refused with \(code)")
-                dropFile(id, next); lost += 1
+                if drop(part, id, next) { lost += 1 }
             } catch {
                 try? await Task.sleep(for: .seconds(wait))
                 wait = min(wait * 2, 30)
@@ -475,6 +553,8 @@ public actor Service {
         }
         guard lid == linkId, let files = pendingFiles(id) else { return }
         let attachments = files.compactMap(\.attachment)
+        let sid = index(id).map { state.requests[$0].request.sessionId } ?? state.messages.first { $0.message.id == id }?.message.sessionId
+        let lostWords = lost == 1 ? "Bir dosya gönderilemedi; Mac'te bakabilirsin." : "\(lost) dosya gönderilemedi; Mac'te bakabilirsin."
         if let i = index(id) {
             state.requests[i].request.attachments = attachments
             state.requests[i].isPublished = true
@@ -492,15 +572,14 @@ public actor Service {
             state.messages[i].isPublished = true
             Attachments.remove(state.messages[i].files, home: home)
             state.messages[i].files = []
+            let isGone = state.messages[i].message.text.isEmpty && attachments.isEmpty
             let m = state.messages[i].message, s = session(m.sessionId), isQuiet = state.messages[i].isQuiet ?? false
             if let s { post(.session(s.info)) }
-            post(.chat(m))
-            let photos = attachments.count == 1 ? "Fotoğraf" : "\(attachments.count) fotoğraf"
-            alert(title: s?.info.name ?? "Messengera", body: m.text.isEmpty ? photos : m.text, sessionId: m.sessionId, collapseId: m.id, kind: .message, urgency: isQuiet ? .quiet : .normal)
+            // An empty bubble would say nothing; the line below does.
+            if isGone { state.messages.remove(at: i) } else { post(.chat(m)) }
+            alert(title: s?.info.name ?? "Messengera", body: isGone ? lostWords : m.text.isEmpty ? attachments.summary : m.text, sessionId: m.sessionId, collapseId: m.id, kind: .message, urgency: isQuiet ? .quiet : .normal)
         }
-        if lost > 0, let sid = index(id).map({ state.requests[$0].request.sessionId }) ?? state.messages.first(where: { $0.message.id == id })?.message.sessionId {
-            systemMessage(lost == 1 ? "Bir dosya gönderilemedi; Mac'te bakabilirsin." : "\(lost) dosya gönderilemedi; Mac'te bakabilirsin.", session: sid)
-        }
+        if lost > 0, let sid { systemMessage(lostWords, session: sid) }
         changed()
         tick()
     }
@@ -846,7 +925,7 @@ public actor Service {
             result.text = await deps.readVoice(file, session(m.sessionId)?.info.name ?? "", context, config.voice(home: home)) ?? ""
         } else {
             let home = home, ids = m.attachments.map { _ in UUID().uuidString.lowercased() }
-            let paths = await Task.detached { zip(parts, ids).compactMap { try? Attachments.store(picture: $0, id: $1, home: home) } }.value
+            let paths = await Task.detached { zip(parts, ids).compactMap { try? Pictures.store($0, id: $1, home: home) } }.value
             guard !paths.isEmpty else { return fetched(id, nil) }
             result.pictures = paths
         }
@@ -1167,6 +1246,7 @@ public actor Service {
         let old = secrets.pairing
         await detachLink()
         state.phone = nil
+        Attachments.remove(state.messages.flatMap(\.files), home: home)
         state.messages = []
         state.inbox = []
         state.heldDecisions = nil
@@ -1179,7 +1259,7 @@ public actor Service {
         for i in state.requests.indices {
             state.requests[i].isPublished = false
             state.requests[i].request.attachments = []
-            for f in state.requests[i].files.indices { state.requests[i].files[f].blobId = nil }
+            for f in state.requests[i].files.indices { state.requests[i].files[f].blobId = nil; state.requests[i].files[f].posterBlobId = nil }
         }
         uploading = []
         if let old {
@@ -1337,7 +1417,7 @@ public actor Service {
         }
         times += state.inbox.compactMap { $0.handedOutAt.map { $0 + Self.handoutLimit } }
         times += state.inbox.compactMap(\.heldUntil).filter { $0 > t }
-        if let c = call { times += c.nextWake(policy) }
+        if let c = call { times += c.nextWake(policy) + (recording?.nextWake ?? []) }
         else if let from = canRingFrom { times += candidates().map { max($0.ringAt, from) } }
         if isLinkUp { times += (state.heldDecisions ?? []).map(\.until) }
         return max(times.min()!, t + 20)

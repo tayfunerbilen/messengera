@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Loads, decrypts and shows one attachment at a suitable size.
 struct AttachmentImage: View {
-    enum Phase { case loading, ready(UIImage), failed(String, canRetry: Bool) }
+    /// `ready(nil)`: a video without a still.
+    enum Phase { case loading, ready(UIImage?), failed(String, canRetry: Bool) }
 
     @Environment(AppModel.self) private var model
     let attachment: Attachment
@@ -19,7 +20,8 @@ struct AttachmentImage: View {
         ZStack {
             switch phase {
             case .loading: ProgressView()
-            case .ready(let image):
+            case .ready(nil): Color.clear
+            case .ready(let image?):
                 if isZoomable {
                     ZoomableImage(image: image, onTap: onTap)
                 } else {
@@ -36,7 +38,7 @@ struct AttachmentImage: View {
         }
         .task(id: attempt) {
             phase = .loading
-            if let new = await Self.load(attachment.id, maxPixels: maxPixels, from: model.images) { phase = new }
+            if let new = await Self.load(attachment, maxPixels: maxPixels, from: model.images) { phase = new }
         }
         // Large pictures of other pages would fill the memory.
         .onDisappear { if isZoomable { phase = .loading } }
@@ -45,15 +47,13 @@ struct AttachmentImage: View {
     }
 
     /// Nil when nobody waits for it any more.
-    static func load(_ id: String, maxPixels: Int, from images: ImageStore) async -> Phase? {
+    static func load(_ a: Attachment, maxPixels: Int, from images: ImageStore) async -> Phase? {
+        guard let picture = a.picture else { return .ready(nil) }
         do {
-            return .ready(try await images.image(id, maxPixels: maxPixels))
-        } catch ImageStore.Failure.gone {
-            return .failed("Fotoğrafın süresi dolmuş", canRetry: false)
-        } catch ImageStore.Failure.unreadable {
-            return .failed("Fotoğraf açılamadı", canRetry: false)
+            return .ready(try await images.image(picture, maxPixels: maxPixels))
         } catch {
-            return Task.isCancelled ? nil : .failed("Fotoğraf indirilemedi", canRetry: true)
+            let failure = error as? ImageStore.Failure ?? .offline
+            return Task.isCancelled ? nil : .failed(a.text(for: failure), canRetry: failure == .offline)
         }
     }
 }

@@ -36,11 +36,19 @@ import UIKit
         func photo(_ id: String, _ mime: String = "image/jpeg") -> EraCore.Attachment { EraCore.Attachment(id: id, number: 1, name: id, mime: mime, size: 1) }
         m.store.update { s in
             s.add(ChatMessage(id: "1", sessionId: "s", author: .user, text: "", attachments: [photo("a")], createdAt: .now - 5000))
-            s.add(ChatMessage(id: "2", sessionId: "s", author: .user, text: "", attachments: [photo("ses", VoiceNote.mime)], createdAt: .now - 4000))
+            s.add(ChatMessage(id: "2", sessionId: "s", author: .user, text: "", attachments: [photo("ses", VoiceNote.mime)], createdAt: .now - 4000, voice: VoiceNote(durationMs: 900, levels: [])))
             s.apply(.request(EraRequest(id: "r", sessionId: "s", sessionName: "", kind: .question, risk: .low, title: "", summary: "", prompt: "Hangisi?", attachments: [photo("b"), photo("c")],
                                         createdAt: .now - 3000, expiresAt: .now + 60_000)))
         }
         #expect(m.store.thread("s").allPhotos.map(\.id) == ["c", "b", "a"])
+        #expect(m.store.thread("s").allFiles.isEmpty, "a voice message is not a file")
+        let now = Millis.now
+        m.store.update {
+            $0.add(ChatMessage(id: "4", sessionId: "s", author: .agent, text: "", attachments: [photo("film", "video/mp4"), photo("plan", "application/pdf"), photo("ezgi", "audio/mpeg")], createdAt: now))
+        }
+        #expect(m.store.thread("s").allPhotos.map(\.id) == ["film", "c", "b", "a"])
+        #expect(m.store.thread("s").allFiles.map(\.id) == ["ezgi", "plan"])
+        #expect(m.store.thread("s").allFiles.first?.at == now)
     }
 
     /// Red on the left, blue on the right.
