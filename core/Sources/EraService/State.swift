@@ -116,6 +116,8 @@ struct StoredMessage: Codable, Sendable {
     var arrivesBy: Millis?
     /// Pictures from the phone, in the inbox folder.
     var pictures: [String]?
+    /// Videos from there.
+    var videos: [PhoneVideo]?
 }
 
 struct InboxItem: Codable, Sendable {
@@ -166,6 +168,10 @@ struct ServiceState: Codable, Sendable {
     /// The last rings, oldest first.
     var recentRings: [RecentRing]?
     var heldDecisions: [HeldDecision]?
+    /// The account of each copy of Claude, by the folder in which it keeps its data.
+    var accounts: [String: String]?
+    /// Sessions that begin on the Mac come to the phone by themselves.
+    var startsAutomatically: Bool?
 
     static let maxMessages = 400
     static let maxClosed = 40

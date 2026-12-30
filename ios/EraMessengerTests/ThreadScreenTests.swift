@@ -76,14 +76,53 @@ import UIKit
         ChatMessage(id: "m\(i)", sessionId: "s", author: i % 3 == 0 ? .user : .agent, text: "Tamam.", createdAt: .now - Int64(200 - i) * 60_000)
     }
 
-    @Test func manyUnreadMessagesAreReadFromTheFirst() async throws {
-        let (_, window) = try await open { state in
-            for i in 0..<40 { state.add(message(i)) }
-            state.markRead("s")
-            for i in 0..<40 { state.add(ChatMessage(id: "n\(i)", sessionId: "s", author: .agent, text: "Yeni", createdAt: .now - Int64(40 - i) * 1000)) }
+    @MainActor private final class Frames: NSObject {
+        var seen: [CGFloat] = []
+        let look: () -> CGFloat?
+        private var link: CADisplayLink?
+        init(_ look: @escaping () -> CGFloat?) {
+            self.look = look
+            super.init()
+            link = CADisplayLink(target: self, selector: #selector(tick))
+            link?.add(to: .main, forMode: .common)
         }
+        @objc private func tick() { if let y = look() { seen.append(y) } }
+        func stop() { link?.invalidate() }
+    }
+
+    /// From the first frame on, and nothing moves afterwards: also with unread messages, and when more arrives while the page slides in.
+    @Test(arguments: [(290, 0, false), (290, 40, false), (290, 3, true), (60, 25, true), (12, 2, false)]) func aChatIsAtItsEndInEveryFrame(count: Int, unread: Int, arrives: Bool) async throws {
+        var state = ChatState()
+        state.apply(.session(SessionInfo(id: "s", name: "Yedek", project: "", isEnabled: true, isOnline: true)))
+        for i in 0..<count {
+            let text = i % 4 == 1 ? "İlk deneme **42 saniye** sürdü. Dosyaların çoğu değişmediği için ikincisi çok daha hızlı olacak.\n\n- Birinci adım\n- İkinci adım\n\nSonra `build` ile devam ederim." : "Tamam."
+            state.add(ChatMessage(id: "m\(i)", sessionId: "s", author: i % 3 == 0 && i < count - unread ? .user : .agent, text: text, createdAt: .now - Int64(count - i) * 600_000))
+            if i == count - unread - 1 { state.markRead("s") }
+        }
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state)
+        m.demo(pairing: Pairing(config: RelayConfig(relay: "http://127.0.0.1:1", room: "oda", token: "", rootKey: ""), macName: "Mac"), callRequest: nil)
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m))
+        window.isHidden = false
         defer { window.isHidden = true }
-        #expect(try pointsBelow(window) > 300)
+        try await Task.sleep(for: .seconds(1))
+        let frames = Frames {
+            func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+            guard let list = scrolls(window).filter({ !($0 is UICollectionView) && !($0 is UITextView) && $0.bounds.height > 300 }).max(by: { $0.contentSize.height < $1.contentSize.height }), list.contentSize.height > 100 else { return nil }
+            return list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.maxY
+        }
+        m.store.visible = "s"
+        m.chat = "s"
+        if arrives {
+            try await Task.sleep(for: .milliseconds(300))
+            m.store.update { $0.add(ChatMessage(id: "late", sessionId: "s", author: .agent, text: "Bu arada bir şey daha buldum, onu da düzeltiyorum.", createdAt: .now)) }
+        }
+        try await Task.sleep(for: .seconds(3))
+        frames.stop()
+        // In the first one the page is still outside of the screen.
+        let off = frames.seen.enumerated().dropFirst().filter { abs($0.element) > 2 }
+        print("M: \(count) \(unread) \(arrives) frames \(frames.seen.count) off \(off.count): \(off.prefix(60).map { "\($0.offset):\(Int($0.element))" }.joined(separator: " "))")
+        #expect(off.isEmpty)
     }
 
     @Test func aJumpLeavesTheEndAndIsDoneOnce() async throws {
@@ -97,6 +136,26 @@ import UIKit
         try await Task.sleep(for: .seconds(2))
         #expect(try pointsBelow(window) > 1000)
         #expect(m.store.thread("s").target == nil)
+    }
+
+    /// They are not there when the chat opens, and what is being read does not move when they come.
+    @Test func olderEntriesComeBeforeTheFirstOneIsReached() async throws {
+        let (_, window) = try await open { state in
+            for i in 0..<200 { state.add(message(i)) }
+            state.markRead("s")
+        }
+        defer { window.isHidden = true }
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        let list = try #require(scrolls(window).max { $0.contentSize.height < $1.contentSize.height })
+        for _ in 0..<40 {
+            let height = list.contentSize.height
+            list.contentOffset.y = 200
+            let below = list.contentSize.height - list.contentOffset.y
+            try await Task.sleep(for: .milliseconds(150))
+            guard list.contentSize.height > height else { break }
+            #expect(abs(list.contentSize.height - list.contentOffset.y - below) < 2)
+        }
+        #expect(list.contentSize.height > 200 * 30)
     }
 
     /// The end of the chat stays in sight, whatever comes and goes below the last message, and nothing moves for somebody who reads further up.

@@ -241,6 +241,30 @@ import UniformTypeIdentifiers
         #expect(try await b.inbox().text.hasPrefix("[Telefondan bir görsel gönderdim, dosyadan bak: "))
     }
 
+    @Test func aVideoComesWithPicturesOfItsMoments() async throws {
+        let b = try await bench()
+        let gif = NSMutableData(), d = CGImageDestinationCreateWithData(gif, UTType.gif.identifier as CFString, 20, nil)!
+        for _ in 0..<20 {
+            let frame = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png(90, 160) as CFData, nil)!, 0, nil)!
+            CGImageDestinationAddImage(d, frame, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2]] as CFDictionary)
+        }
+        #expect(CGImageDestinationFinalize(d))
+        let url = b.home.temp.appendingPathComponent("a.gif")
+        try gif.write(to: url)
+        let moving = try #require(Pictures.animation(at: url)), made = try await Media.prepare(animation: moving, of: url, home: b.home)
+        let film = try #require(made)
+        let blob = await b.link.put(film.data), poster = await b.link.put(png())
+        send(b, user("Kayıyor.", id: "v", attachments: [EraCore.Attachment(id: blob, number: 1, name: "video-1.mp4", mime: "video/mp4", size: film.data.count, durationMs: film.durationMs, poster: poster)]))
+        let text = try await b.inbox().text
+        #expect(text.hasPrefix("Kayıyor.\n\n[Telefondan 4 saniyelik bir video gönderdim. Videodan kareler, sırayla: "))
+        let video = try #require(await b.service.state.messages.last { $0.message.id == "v" }?.videos?.first)
+        #expect(video.sheets.count == 2 && (video.sheets + [video.path]).allSatisfy { text.contains($0) && FileManager.default.fileExists(atPath: $0) })
+        _ = try await eventually { await Set(b.link.deleted).isSuperset(of: [blob, poster]) ? true : nil }
+        // One that is none.
+        send(b, user("", id: "w", attachments: [EraCore.Attachment(id: await b.link.put(Data("yok".utf8)), number: 1, name: "video-1.mp4", mime: "video/mp4", size: 3)]))
+        _ = try await shown(b, "w") { $0.delivery == .failed }
+    }
+
     @Test func aPictureThatCannotBeUsedFails() async throws {
         let b = try await bench()
         let broken = await b.link.put(Data("bu bir görsel değil".utf8))

@@ -6,7 +6,7 @@ extension Service {
     static let maxPluginWait: Millis = 540_000
     static let hasEnded = "Bu sohbet kapandı."
 
-    private struct SessionArgs: Decodable { var sessionId, cwd: String; var name: String?; var enabled, online, working: Bool?; var endReason: String?; var pid: Int32? }
+    private struct SessionArgs: Decodable { var sessionId, cwd: String; var name: String?; var enabled, online, working: Bool?; var endReason: String?; var pid: Int32?; var account: String? }
     private struct WaitArgs: Decodable { var requestId: String; var timeoutMs: Millis? }
     private struct CancelArgs: Decodable { var requestId, sessionId, by: String?; var reason: RequestStatus? }
     private struct InboxArgs: Decodable { var sessionId: String; var timeoutMs: Millis?; var pid: Int32? }
@@ -24,8 +24,10 @@ extension Service {
 
         case "plugin.session":
             let a = try args.decode(SessionArgs.self)
+            learnAccount(a.account, process: a.pid)
             return SocketReply(try JSONValue(encoding: await updateSession(id: a.sessionId, cwd: a.cwd, name: a.name, enabled: a.enabled, online: a.online ?? true, working: a.working ?? false,
                                                                                 endReason: a.endReason, pid: a.pid)))
+        case "plugin.starts": return SocketReply(try JSONValue(encoding: startSettings))
         case "plugin.activity":
             try updateActivity(args.decode(ActivityInput.self))
             return SocketReply()

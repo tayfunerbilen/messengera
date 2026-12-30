@@ -227,6 +227,7 @@ Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 | `[Şu mesajına cevap: “…”]`, `[Daha önce yazdığım mesaja ek: “…”]` | the quote: Claude's message, or an earlier one of the user |
 | `[Sesli mesaj, yazıya döküldü] …` | a voice message |
 | `[Telefondan bir görsel gönderdim, dosyadan bak: /path]`, `[Telefondan 2 görsel gönderdim, dosyadan bak: /path, /path]` | pictures |
+| `[Telefondan 11 saniyelik bir video gönderdim. Videodan kareler, sırayla: /path, /path. Videonun kendisi: /path]` | a video (`video/mp4`, at most 14 MB, with a `poster`). The sheets are JPEGs in the inbox folder with up to 8 moments each, at most 3 of them |
 | `[Telefonda söyledi] …` | said in a call, but no answer to a request; see section 6 |
 | the notes of `ApprovalNote` | section 4 |
 
@@ -234,6 +235,14 @@ Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 - `name` (one line, at most 40 characters) replaces the session's own name everywhere: `SessionInfo.name`, `EraRequest.sessionName`, the caller, notifications. Without it the session's own name is back.
 - `mutedUntil`: no rings and no sound until then. Requests still arrive in the chat, and the user can still call.
 - `pinnedMessages`: at most 20 ids, the one pinned last at the end. The Mac keeps these messages beyond its limit of 400, and a pinned chat beyond 7 days of silence. A session that is open on the Mac with `/callme on` stays as well.
+
+**Starting a session** from the phone. All of it is passing, ttl 60 s, and none of it is written to disk but the setting.
+
+- `startQuery`, phone to Mac: what can be started? The answer is `startOptions` `{projects: [{id, name, place}], apps: [{id, name, chats}]}`: only folders that Claude Code already trusts, and the Claude apps that are open. The phone asks for the account when there are two or more.
+- `start` `{id, projectId, appId?, text}`, phone to Mac. `id` is a lowercase UUID and becomes the id of the session; the same one again starts nothing. `text` may be empty. An unknown `projectId` is refused.
+- `startState` `{id, phase, failure?}`, Mac to phone: `opening`, `waitsForMac` (macOS asks the user something at the Mac; the service waits 150 s), `started`, `failed` with `folder`, `folderAccess`, `appClosed`, `appAccess`, `noClaude`, `noPlugin`, `notOpened` or `other`.
+- The service makes the session with `claude -p --session-id … --permission-mode default "/callme on"`, which asks no model, and opens it in the Claude app with its link. The first message then goes the way of every message.
+- `startSettings` `{isAutomatic}`, both ways, also as `Snapshot.starts` (missing: an older Mac without all this): new conversations on the Mac switch calls on by themselves. Off at first. The plugin asks with `era plugin starts`.
 
 ## 6. A call
 

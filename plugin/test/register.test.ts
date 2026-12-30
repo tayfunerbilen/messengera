@@ -69,3 +69,47 @@ describe('the last words of a turn', () => {
     })
   }
 })
+
+describe('a new conversation', () => {
+  const APP = { HOME, CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDE_CODE_SESSION_ATTENDED: '1' }
+  for (const [name, { env = APP, isAutomatic = true, isOn, messages = [], text = 'Merhaba' }, isTurnedOn] of [
+    ['comes to the phone', {}, true],
+    ['stays here when the switch is off', { isAutomatic: false }, false],
+    ['stays here when calls were switched off in it', { isOn: false }, false],
+    ['is not one that goes on', { messages: [{}] }, false],
+    ['is not a scheduled run', { text: '<scheduled-task name="a">' }, false],
+    ['is not one that nobody attends', { env: { HOME, CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' } }, false],
+    ['is not one of a program', { env: { ...APP, CLAUDE_CODE_CHILD_SESSION: '1' } }, false],
+  ] as [string, { env?: Record<string, string>; isAutomatic?: boolean; isOn?: boolean; messages?: object[]; text?: string }, boolean][]) {
+    test(name, async ($, on) => {
+      const state: Record<string, unknown> = { isOn }
+      const commands: string[] = []
+      on('state.get', (_, e) => ({ value: { value: state[e.key], version: 1 } }))
+      on('state.set', (_, e) => {
+        state[e.key] = e.value
+        return { value: { isSet: true, version: 1 } }
+      })
+      mock.env(on, env)
+      mock.clock(on)
+      on('fs.exists', () => ({ value: true }))
+      on('session.id', () => ({ value: 's1' }))
+      on('session.cwd', () => ({ value: '/work' }))
+      on('session.messages', () => ({ value: messages as never }))
+      on('ui.status', () => ({ value: undefined }))
+      on('tool.register', () => ({ value: {} }))
+      on('process.run', (_, e) => {
+        commands.push(e.argv[2] ?? '')
+        return { value: { exitCode: 0, stdout: JSON.stringify({ isAutomatic, enabled: true, phonePaired: true }), stderr: '' } }
+      })
+      on('process.spawn', async function* () {
+        await new Promise(() => undefined)
+        return { value: { code: 0, signal: null } }
+      })
+      on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+      const entered = await $.prompt.submit({ text, origin: { kind: 'sdk' } } as never)
+      expect(state.isOn).toEqual(isTurnedOn ? true : isOn)
+      expect((entered as { context?: string[] }).context?.length ?? 0).toEqual(isTurnedOn ? 1 : 0)
+      expect(commands.includes('session')).toEqual(isTurnedOn)
+    })
+  }
+})

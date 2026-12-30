@@ -2,7 +2,7 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The text field of a chat. UIKit, because the one of SwiftUI takes no pictures from the pasteboard.
+/// The text field of a chat. UIKit, because the one of SwiftUI takes no pictures and videos from the pasteboard.
 struct MessageField: UIViewRepresentable {
     let text: String
     let placeholder: String
@@ -63,13 +63,14 @@ struct MessageField: UIViewRepresentable {
         /// A picture copied from a web page brings its address along.
         private var copiesPictures: Bool {
             let board = UIPasteboard.general
+            if board.types.contains(where: { UTType($0)?.conforms(to: .movie) == true }) { return true }
             return board.hasImages && (!board.hasStrings || board.hasURLs)
         }
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             action == #selector(paste(_:)) && copiesPictures || super.canPerformAction(action, withSender: sender)
         }
         override func paste(_ sender: Any?) {
-            if copiesPictures { onPictures(UIPasteboard.general.itemProviders.filter(\.hasPicture)) } else { super.paste(sender) }
+            if copiesPictures { onPictures(UIPasteboard.general.itemProviders.filter(\.hasMedia)) } else { super.paste(sender) }
         }
     }
 
@@ -85,35 +86,45 @@ struct MessageField: UIViewRepresentable {
         func textView(_ v: UITextView, shouldChangeTextIn range: NSRange, replacementText: String) -> Bool { !field.isLocked }
 
         func textDroppableView(_ v: UIView & UITextDroppable, proposalForDrop drop: UITextDropRequest) -> UITextDropProposal {
-            guard drop.dropSession.items.contains(where: \.itemProvider.hasPicture) else { return drop.suggestedProposal }
+            guard drop.dropSession.items.contains(where: \.itemProvider.hasMedia) else { return drop.suggestedProposal }
             let proposal = UITextDropProposal(operation: .copy)
             proposal.dropPerformer = .delegate
             return proposal
         }
         func textDroppableView(_ v: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest) {
-            let pictures = drop.dropSession.items.map(\.itemProvider).filter(\.hasPicture)
+            let pictures = drop.dropSession.items.map(\.itemProvider).filter(\.hasMedia)
             if !pictures.isEmpty { field.onPictures(pictures) }
         }
     }
 }
 
 extension NSItemProvider {
-    var hasPicture: Bool { hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+    var hasMedia: Bool { hasItemConformingToTypeIdentifier(UTType.image.identifier) || isVideo }
+    /// The moving part of a Live Photo does not make it a video.
+    private var isVideo: Bool { hasItemConformingToTypeIdentifier(UTType.movie.identifier) && !hasItemConformingToTypeIdentifier(UTType.image.identifier) }
 
     /// Begins at once: after a drop there is no second chance.
-    @MainActor func picture() -> Task<Data?, Never> {
-        // Other apps also offer pictures in forms of their own, which are no image files.
-        let files = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
-        guard let type = registeredTypeIdentifiers.first(where: files.contains) else { return Task { nil } }
-        let (stream, end) = AsyncStream<Data?>.makeStream()
-        _ = loadDataRepresentation(forTypeIdentifier: type) { data, _ in
-            end.yield(data)
-            end.finish()
+    @MainActor func chosen() -> Task<Chosen?, Never> {
+        let (stream, end) = AsyncStream<Chosen?>.makeStream()
+        if isVideo {
+            _ = loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { file, _ in
+                // The file is gone as soon as this returns.
+                end.yield(file.flatMap { try? ChosenVideo.copy($0) }.map(Chosen.video))
+                end.finish()
+            }
+        } else {
+            // Other apps also offer pictures in forms of their own, which are no image files.
+            let files = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
+            guard let type = registeredTypeIdentifiers.first(where: files.contains) else { return Task { nil } }
+            _ = loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+                end.yield(data.map(Chosen.picture))
+                end.finish()
+            }
         }
         return Task {
             // Without its provider the loading stops.
             defer { withExtendedLifetime(self) {} }
-            for await data in stream { return data }
+            for await chosen in stream { return chosen }
             return nil
         }
     }

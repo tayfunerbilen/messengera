@@ -113,7 +113,11 @@ claude plugin install callme@era-messenger
 
 **Sen de arayabilirsin.** Sohbetteki telefon düğmesine dokun. Bekleyen bir soru varsa önce o konuşulur, sonra ne istediğini söylersin.
 
-**Sohbetten yazdıkların** oturuma senin mesajın olarak girer; Claude çalışıyorsa işi bitince okur. Fotoğraf ve sesli mesaj da gönderebilirsin. Bekleyen bir izne yazarak verdiğin cevap talimattır, izin yerine geçmez. Claude işini bir soruyla bitirip durduysa yazdığın o sorunun cevabıdır.
+**Sohbetten yazdıkların** oturuma senin mesajın olarak girer; Claude çalışıyorsa işi bitince okur. Fotoğraf, video ve sesli mesaj da gönderebilirsin; video 14 MB'a sığacak kadar küçültülür (en fazla 15 dakika) ve Claude onu kareler halinde görür. Bekleyen bir izne yazarak verdiğin cevap talimattır, izin yerine geçmez. Claude işini bir soruyla bitirip durduysa yazdığın o sorunun cevabıdır.
+
+**Telefondan yeni sohbet:** "+" düğmesine dokun, projeyi seç, istersen ilk mesajını yaz. Oturum Mac'indeki Claude uygulamasında, izin soran modda ve aramalar açık olarak başlar. Yalnızca Claude'u daha önce kullandığın klasörler çıkar; birden fazla Claude açıksa hesabı da seçersin. macOS ilk seferde Mac'inde izin isteyebilir (proje klasörü, birden fazla Claude varsa onu denetleme); telefon o sırada bunu söyler.
+
+**Mac'te açtığın sohbetler de kendiliğinden gelsin** istersen Ayarlar'dan "Yeni sohbetler kendiliğinden gelsin"i aç. Kapalıyken her oturumda `/callme on` yazarsın.
 
 Claude dışından da kullanabilirsin:
 

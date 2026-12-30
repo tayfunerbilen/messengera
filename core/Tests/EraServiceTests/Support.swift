@@ -119,6 +119,37 @@ actor FakePusher: PushSender {
     func answer(_ r: PushResult) { result = r }
 }
 
+/// A Mac with one folder and as many copies of Claude as the test wants.
+final class FakeStarter: SessionStarter, @unchecked Sendable {
+    struct Opened: Equatable { var id: String; var folder: String? }
+    let running = Shared<[ClaudeCopy]>([])
+    /// Which copy a process belongs to.
+    let homes = Shared<[Int32: String]>([:])
+    let created = Shared<[String]>([])
+    let opened = Shared<[Opened]>([])
+    let mayRead = Shared(true), mayOpen = Shared(true), takes = Shared(Duration.zero)
+    /// What Claude does when it is asked: the plugin of the new session reports in.
+    let onCreate = Shared<(@Sendable (String) async throws -> Void)?>(nil)
+    let onOpen = Shared<(@Sendable (String) async throws -> Void)?>(nil)
+    let problem = Shared<StartProblem?>(nil)
+
+    func projects() async -> [StartProject] { [StartProject(id: "/tmp/proje", name: "proje", place: "/tmp")] }
+    func apps() async -> [ClaudeCopy] { running.value }
+    func app(of process: Int32) -> ClaudeCopy? { homes.value[process].flatMap { f in running.value.first { $0.folder == f } } }
+    func canRead(_ folder: String) async -> Bool { try? await Task.sleep(for: takes.value); return mayRead.value }
+    func canOpen(in app: ClaudeCopy) async -> Bool { mayOpen.value }
+    func create(id: String, name: String, folder: String, claude: String?) async throws(StartProblem) {
+        created.value.append(name)
+        try? await onCreate.value?(id)
+    }
+    func open(id: String, in app: ClaudeCopy?) async throws(StartProblem) {
+        if let p = problem.value { throw p }
+        opened.value.append(Opened(id: id, folder: app?.folder))
+        try? await onOpen.value?(id)
+    }
+    func run(_ folders: String...) { running.value = folders.enumerated().map { ClaudeCopy(process: ProcessMark(id: Int32(900 + $0), startedAt: UInt64($0 + 1)), folder: $1) } }
+}
+
 struct Phone: Sendable {
     var clock = TestClock()
     let tap = P256.Signing.PrivateKey(), bio = P256.Signing.PrivateKey()
@@ -178,6 +209,7 @@ struct Bench {
     let processes = Shared<[Int32: UInt64]>([:])
     /// macOS asks for a permission.
     let asksPermission = Shared(false)
+    let starter = FakeStarter()
 
     init(home: EraHome? = nil, paired: Bool = true, risk: Risk = .low, asks: Bool = true, push: Bool = true, name: String? = "Ödeme sayfası",
          adjust: (inout Dependencies) -> Void = { _ in }) async throws {
@@ -193,6 +225,7 @@ struct Bench {
         }, assessRisk: { max($0.requested ?? .low, risk) }, needsAnswer: { _ in asks })
         d.now = { clock.now }
         d.sessionName = { _, _ in name }
+        d.starter = starter
         d.makeLink = { _, _, _ in link }
         d.makePusher = { _, _ in push ? pusher : nil }
         d.createRoom = { _, _ in try EraJSON.decode(RelayClient.NewRoom.self, from: Data(#"{"room":"r2","macToken":"t2","code":"c2"}"#.utf8)) }

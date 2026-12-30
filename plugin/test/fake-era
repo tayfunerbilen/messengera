@@ -5,6 +5,7 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
               "late": seconds until its reply after that, "answers": [{"match": {...}, "after": seconds,
               "status": "decided", "outcome": {...}}]}   the first unused match answers a request
              "refused": {"name.ext": reason}, "convert": seconds until files are prepared,
+             "automatic": new conversations come to the phone by themselves,
              "old": a service that knows neither `activity` nor `files` nor ids of the plugin,
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
@@ -104,6 +105,10 @@ def main():
         fail("Kullanım: era plugin session|request|wait|cancel|inbox|message|ack")
     if command == "activity":
         return {}
+    if command == "starts":
+        if script().get("old"):
+            fail("Bilinmeyen komut: plugin.starts")
+        return {"isAutomatic": script().get("automatic", False)}
     if command == "session":
         if data.get("endReason") and not script().get("old"):
             close("cancelled", lambda r: r["input"]["sessionId"] == data["sessionId"])

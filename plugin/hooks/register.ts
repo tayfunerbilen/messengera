@@ -214,7 +214,8 @@ function sayUnreachable($: EngineInterface, failure: Failure) {
 
 async function announce($: EngineInterface, state: { enabled: boolean; online: boolean; endReason?: 'closed' }, sessionId?: string) {
   const working = service.isOld ? { working: isTurnRunning } : {}
-  const reply = await era($, 'session', { sessionId: sessionId ?? (await $.session.id()), cwd: await $.session.cwd(), ...working, ...state })
+  const account = state.online ? await $.env.get('CLAUDE_CODE_USER_EMAIL') : undefined
+  const reply = await era($, 'session', { sessionId: sessionId ?? (await $.session.id()), cwd: await $.session.cwd(), ...working, ...state, ...(account && { account }) })
   if (reply.value) isPhonePaired = reply.value.phonePaired
   return reply
 }
@@ -309,6 +310,22 @@ async function turnOn($: EngineInterface) {
     ? `Ama şu an arayamaz: ${SETUP[failure]}`
     : !value?.phonePaired && `Ama şu an arayamaz: ${SETUP.unpaired}`
   return ['Aramalar açık. Claude sana ihtiyaç duyduğunda iPhone\'un çalacak.', problem].filter(Boolean).join('\n')
+}
+
+/** The user began this conversation just now: no scheduled run, no `claude -p` of a program, and nobody has switched calls on or off in it. */
+async function isNewHere($: EngineInterface, text: string) {
+  if ((await $.state.get(IS_ON)).value !== undefined || text.startsWith('<scheduled-task')) return false
+  if (await $.env.get('CLAUDE_CODE_CHILD_SESSION')) return false
+  const isInApp = (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'claude-desktop' && (await $.env.get('CLAUDE_CODE_SESSION_ATTENDED')) === '1'
+  return (isTerminal || isInApp) && (await $.session.messages()).length === 0
+}
+
+/** The user can have new conversations come to the phone without `/callme on`. True: this one does from now on. */
+async function turnOnByItself($: EngineInterface, text: string) {
+  if (tools !== undefined || !(await isNewHere($, text))) return false
+  if (!(await era($, 'starts', {})).value?.isAutomatic) return false
+  await turnOn($)
+  return true
 }
 
 async function turnOff($: EngineInterface) {
@@ -1194,6 +1211,7 @@ export const register: Register = on => {
     if (isTurnRunning && isPhoneHere) isLeaving = true
     else await setOnPhone($, false)
     await dropStopped($)
+    if (await turnOnByItself($, e.text).catch(() => false)) return next({ ...e, context: [...(e.context ?? []), RULE] })
     return next(e)
   })
 

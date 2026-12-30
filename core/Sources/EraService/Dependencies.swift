@@ -54,6 +54,7 @@ public struct Dependencies: Sendable {
     /// Not on battery.
     public var isOnMains: @Sendable () -> Bool = { IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String? == kIOPMACPowerKey }
     public var process: @Sendable (Int32) -> ProcessMark? = { ProcessMark(id: $0) }
+    public var starter: any SessionStarter = ClaudeDesktop()
     /// macOS asks the user at the Mac for a permission.
     public var permissionWindow: @Sendable () async -> Bool = { await PermissionWindow.shared.isOpen() }
     /// Writes down a voice message: file, session name, the chat before it.

@@ -5,30 +5,37 @@ struct MessageList: View {
     let thread: ThreadModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var place = ListPlace()
-    /// At first only the newest entries, so that the chat opens at once. The rest follows before anybody scrolls: later the text would jump.
-    @State private var showsAll = false
+    /// Older entries that are not there yet. They come while the user scrolls up, well before the first one is reached.
+    /// Every entry costs time whenever the list moves, so a long chat would open and answer late with all of them.
+    @State private var hidden: Int
     /// The bubble that somebody jumped to lights up.
     @State private var flashed: String?
+    @State private var need = Need()
     @State private var shownPin: String?
     @State private var isUnderHeader = false
     /// Questions that were there when the chat was opened. A later one may have moved under a finger.
     @State private var knownQuestions: Set<String>
-    fileprivate static let firstEntries = 40, end = "end", divider = "unread"
+    fileprivate static let atFirst = 24, step = 12, end = "end"
 
     init(thread: ThreadModel) {
         self.thread = thread
+        _hidden = State(initialValue: Self.start(thread, max(0, thread.items.count - Self.atFirst)))
         _knownQuestions = State(initialValue: Set(thread.items.compactMap { $0.card?.request.actionHash }))
     }
 
-    /// Only the newest entries are there yet.
-    private var isShortened: Bool { !showsAll && thread.items.count > Self.firstEntries }
+    /// The message that was looked for has to be there.
+    private static func start(_ thread: ThreadModel, _ hidden: Int, target: String? = nil) -> Int {
+        guard let target = target ?? thread.target, let i = thread.items.firstIndex(where: { $0.id == target }) else { return hidden }
+        return min(hidden, max(0, i - 10))
+    }
+
     /// Dots, line and waiting row: each of them moves the end of the list.
     private var foot: [Bool] { [thread.showsDots, thread.line != nil, thread.waiting != nil, thread.waiting?.urgent != nil] }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                MessageRows(thread: thread, showsAll: showsAll, flashed: flashed, knownQuestions: knownQuestions)
+                MessageRows(thread: thread, hidden: hidden, flashed: flashed, knownQuestions: knownQuestions, keepsEnd: place.isOpening && thread.target == nil)
                     .onGeometryChange(for: Bool.self) { p in
                         // A short chat reports a wrong place while it opens, but never reaches the header.
                         p.frame(in: .scrollView).minY < 0 && p.size.height > p.bounds(of: .scrollView)?.height ?? .infinity
@@ -40,13 +47,16 @@ struct MessageList: View {
                     } action: {
                         place.moved(to: $0)
                     }
+                    .onGeometryChange(for: Need.self) { [hidden] p in
+                        let height = p.bounds(of: .scrollView)?.height ?? .infinity
+                        return Need(hidden: hidden, isMore: hidden > 0 && p.size.height > 0 && -p.frame(in: .scrollView).minY < 2 * height)
+                    } action: { need = $0 }
             }
             // What the user reads stays where it is, whatever arrives below.
             .defaultScrollAnchor(place.isFollowing || place.isOpening ? .bottom : .top)
             .modifier(ShortChatAtBottom())
             .modifier(UserScrolling(place: place))
-            // The rest is added above, which would move what is being read.
-            .scrollDisabled(isShortened)
+            .scrollDisabled(place.isOpening && thread.target != nil)
             .scrollDismissesKeyboard(.interactively)
             // Clearing a FocusState did not close it on iOS 26.2.
             .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
@@ -56,7 +66,7 @@ struct MessageList: View {
                 }
             }
             .animation(Motion.quick(reduceMotion), value: place.end == .far || place.newBelow > 0)
-            .overlay(alignment: .top) { DayChip(place: place) }
+            .overlay(alignment: .top) { DayChip(place: place, first: firstDay) }
             .modifier(TopBar { if !thread.pinned.isEmpty { PinBar(thread: thread, shown: $shownPin) { show($0, proxy) } } })
             .task { await open(proxy) }
             .task(id: thread.items.last?.id) { await catchUp(proxy) }
@@ -65,6 +75,8 @@ struct MessageList: View {
                 withAnimation(.fade) { flashed = nil }
             }
             .onChange(of: thread.items) { old, new in arrived(old, new, proxy) }
+            .onChange(of: need) { more() }
+            .onChange(of: place.isOpening) { more() }
             .onChange(of: foot) { if place.isFollowing, !place.isOpening { scrollDown(proxy) } }
             .modifier(Announcing(thread: thread))
             .onChange(of: thread.target) { followTarget(proxy) }
@@ -72,26 +84,42 @@ struct MessageList: View {
         .environment(place)
     }
 
+    // MARK: Older entries
+
+    private struct Need: Equatable {
+        var hidden = 0
+        var isMore = false
+    }
+
+    private func more() {
+        if need.isMore, need.hidden == hidden, !place.isOpening { hidden = max(0, hidden - Self.step) }
+    }
+
+    /// Its label may be among those that are not there yet.
+    private var firstDay: Date? {
+        guard hidden > 0 else { return nil }
+        for item in thread.items.prefix(hidden).reversed() { if case .day(let d) = item.kind { return d } }
+        return nil
+    }
+
     // MARK: Opening
 
-    /// At the message that was looked for, at the first unread one, or at the end. An end that leaves the divider on the screen is the end.
+    /// At the end, or at the message that was looked for.
     private func open(_ proxy: ScrollViewProxy) async {
         // Coming back from another tab keeps the place.
         guard place.isOpening else { return }
+        hidden = Self.start(thread, hidden)
         goToStart(proxy)
-        // The layout of a long chat takes a moment, which would show while the page still slides in.
-        try? await Task.sleep(for: .milliseconds(isShortened ? 500 : 120))
-        showsAll = true
+        // Bars and keyboard come and go while the page slides in. It appears twice, and the first time ends early.
+        guard (try? await Task.sleep(for: .milliseconds(500))) != nil, place.isOpening else { return }
         // On a cold start the layout takes longer than any fixed pause, so the place is asked for until it is there.
         for turn in 0..<20 {
             try? await Task.sleep(for: .milliseconds(50))
-            // The page appears twice while it slides in. The second time has to find the target.
             guard !Task.isCancelled else { return }
             if place.isUserScrolling { break }
             if goToStart(proxy) ? place.end == .here : turn > 3 { break }
         }
         place.isFollowing = place.end == .here
-        if !place.isFollowing, thread.target == nil { place.newBelow = thread.unread?.count ?? 0 }
         place.isOpening = false
         if let target = thread.target {
             thread.target = nil
@@ -104,8 +132,6 @@ struct MessageList: View {
     @discardableResult private func goToStart(_ proxy: ScrollViewProxy) -> Bool {
         if let target = thread.target, thread.items.contains(where: { $0.id == target }) {
             proxy.scrollTo(target, anchor: .center)
-        } else if thread.unread != nil {
-            proxy.scrollTo(Self.divider, anchor: .top)
         } else {
             proxy.scrollTo(Self.end, anchor: .bottom)
             return true
@@ -137,8 +163,14 @@ struct MessageList: View {
         guard !place.isOpening, thread.items.contains(where: { $0.id == target }) else { return }
         // A chat that fits on the screen stays at its end.
         if isUnderHeader { place.isFollowing = false }
-        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .center) }
-        flash(target)
+        let start = Self.start(thread, hidden, target: target), isThere = start == hidden
+        hidden = start
+        Task {
+            // An entry that has just been added has no place yet.
+            if !isThere { try? await Task.sleep(for: .milliseconds(50)) }
+            withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .center) }
+            flash(target)
+        }
     }
 
     private func flash(_ id: String) {
@@ -150,6 +182,8 @@ struct MessageList: View {
         guard let last = new.last, last.id != old.last?.id else { return }
         let known = Set(old.map(\.id)), others = new.filter { $0.side == .theirs && !known.contains($0.id) }
         for case .message(let m, _) in others.map(\.kind) { AccessibilityNotification.Announcement(m.summary).post() }
+        // Without an animation, which would lose its way when the older entries come in.
+        if place.isOpening { return _ = goToStart(proxy) }
         if place.isFollowing || last.side == .mine { return scrollDown(proxy) }
         place.newBelow += others.count
     }
@@ -198,6 +232,8 @@ final class ListPlace {
 
     fileprivate func userScrolls(_ isActive: Bool) {
         isUserScrolling = isActive
+        // Whoever moves the list already is not taken back to its end.
+        if isActive { isOpening = false }
         if !isActive { isFollowing = end == .here }
         resting?.cancel()
         if isActive { return isMoving = true }
@@ -219,28 +255,23 @@ final class ListPlace {
 /// Reads only what changes the entries, so that nothing here is compared while the list scrolls.
 private struct MessageRows: View {
     let thread: ThreadModel
-    let showsAll: Bool
+    let hidden: Int
     let flashed: String?
     let knownQuestions: Set<String>
+    let keepsEnd: Bool
 
     var body: some View {
         // Not lazy: only real heights keep a long question anchored at the bottom. A chat has 300 messages at most.
         VStack(spacing: 0) {
-            ForEach(ThreadLine.lines(showsAll ? thread.items[...] : thread.items.suffix(first))) { line in
+            ForEach(ThreadLine.lines(thread.items.dropFirst(hidden))) { line in
                 ThreadLineView(line: line, session: thread.id, canCall: line.isCall && thread.canCall, isNew: line.item.card.map { !knownQuestions.contains($0.request.actionHash) } ?? false)
                     .environment(\.isFlashed, line.id == flashed)
                     .padding(.top, line.gap)
             }
             ThreadFoot(thread: thread)
-            Color.clear.frame(height: 10).id(MessageList.end)
+            Color.clear.frame(height: 10).id(MessageList.end).background { EndKeeper(isOn: keepsEnd, hidden: hidden) }
         }
         .padding(.horizontal, Space.l)
-    }
-
-    /// Enough to open at the first unread message, or at the one that was looked for.
-    private var first: Int {
-        let start = thread.items.firstIndex { $0.id == thread.target || $0.id == MessageList.divider } ?? thread.items.endIndex
-        return max(MessageList.firstEntries, thread.items.endIndex - start + 10)
     }
 }
 
@@ -257,10 +288,12 @@ private struct DayPlace: ViewModifier {
 /// The day that is being read, while the list moves. Stands where the label of the day goes out of sight.
 private struct DayChip: View {
     let place: ListPlace
+    /// Of the first entry that is there.
+    let first: Date?
 
     var body: some View {
         ZStack {
-            if place.isMoving, let day = place.topDay {
+            if place.isMoving, let day = place.topDay ?? first {
                 DayLabel(day: day, isFloating: true).padding(.top, Space.m).transition(.opacity)
             }
         }

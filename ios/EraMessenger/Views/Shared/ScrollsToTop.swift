@@ -41,8 +41,3 @@ extension UIView {
         return nil
     }
 }
-
-extension UICollectionView {
-    /// How far a swipe has pushed its row to the side.
-    var swipedAside: Double { visibleCells.first { $0.configurationState.isSwiped }.map { Double($0.frame.minX) } ?? 0 }
-}

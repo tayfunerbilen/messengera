@@ -92,6 +92,8 @@ public actor Service {
     var window = WindowWatch()
     /// Of the last activity.
     var lastRev: Int64 = 0
+    /// How it goes with the sessions that the phone has started since the service runs.
+    var starts: [String: StartState] = [:]
     /// Messages the user wants read now, until the session has been told.
     private var urgent: Set<String> = []
     /// Requests that are being made, by the id that the caller gave them.
@@ -327,7 +329,10 @@ public actor Service {
         case .callAnswer(let r): phoneAnswered(r.callId)
         case .callUtterance(let u): phoneSpoke(u)
         case .callEnd(let e): phoneEnded(e)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity: break
+        case .startQuery: Task { await self.tellStartOptions() }
+        case .start(let r): start(r)
+        case .startSettings(let s): change(s)
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         }
@@ -363,7 +368,7 @@ public actor Service {
         var closed = state.requests.filter { $0.isPublished && !$0.request.status.isOpen }
             .sorted { ($0.closedAt ?? 0) > ($1.closedAt ?? 0) }.prefix(20).map(\.request)
         var messages = Array(state.messages.filter(\.isPublished).map(\.message).suffix(200))
-        var s = Snapshot(macName: macName, sessions: state.sessions.map { wire($0, inSnapshot: true) }, requests: open + closed, messages: messages, voices: speaker?.voices)
+        var s = Snapshot(macName: macName, sessions: state.sessions.map { wire($0, inSnapshot: true) }, requests: open + closed, messages: messages, voices: speaker?.voices, starts: startSettings)
         func fits() -> Bool { ((try? EraJSON.encode(Message.snapshot(s)).count) ?? .max) <= Self.maxMessageBytes }
         while !fits(), !closed.isEmpty || !messages.isEmpty {
             if messages.count > 20 || closed.isEmpty { messages.removeFirst(max(1, messages.count / 3)) } else { closed.removeLast() }
@@ -927,7 +932,7 @@ public actor Service {
 
     // MARK: Chat
 
-    private func receive(_ c: ChatMessage) {
+    func receive(_ c: ChatMessage) {
         if let old = state.messages.first(where: { $0.message.id == c.id }) { return post(.chat(old.message)) }
         var m = c
         m.author = .user
@@ -941,7 +946,7 @@ public actor Service {
             m.voice = VoiceNote(durationMs: min(max(v.durationMs, 0), VoiceNote.maxDurationMs), levels: v.levels.prefix(60).map { min(max($0, 0), 100) })
         } else {
             m.voice = nil
-            m.attachments = Array(c.attachments.filter { $0.mime.hasPrefix("image/") && $0.size <= Self.maxPicture }.prefix(Attachments.maxCount))
+            m.attachments = Array(c.attachments.filter { ($0.mime.hasPrefix("image/") || $0.kind == .video) && $0.size <= Self.maxFile }.prefix(Attachments.maxCount))
         }
         // Swiping a question to answer it means the question.
         if m.requestId == nil, let quoted = m.quote?.messageId, let id = state.messages.first(where: { $0.message.id == quoted })?.message.requestId, openRequest(id) != nil { m.requestId = id }
@@ -970,7 +975,7 @@ public actor Service {
         feedInbox(m.sessionId)
         changed()
     }
-    private static let maxPicture = 14 << 20
+    private static let maxFile = 14 << 20
 
     /// What the user set for a chat: its name, pins, mute. The Mac keeps it; the newest change wins.
     private func receive(_ c: ChatChange) {
@@ -1016,7 +1021,7 @@ public actor Service {
             }
         }
         guard lid == linkId, stored() != nil else { return }
-        var result: (text: String?, pictures: [String]) = (nil, [])
+        var result = Fetched()
         if m.voice != nil {
             if let i = state.messages.firstIndex(where: { $0.message.id == id }) {
                 state.messages[i].message.stage = .transcribing
@@ -1030,20 +1035,33 @@ public actor Service {
             guard let sound = parts.first, (try? SafeFile.write(sound, to: file)) != nil else { return fetched(id, nil) }
             result.text = await deps.readVoice(file, session(m.sessionId)?.info.name ?? "", context, config.voice(home: home)) ?? ""
         } else {
-            let home = home, ids = m.attachments.map { _ in UUID().uuidString.lowercased() }
-            let paths = await Task.detached { zip(parts, ids).compactMap { try? Pictures.store($0, id: $1, home: home) } }.value
-            guard !paths.isEmpty else { return fetched(id, nil) }
-            result.pictures = paths
+            let home = home, files = Array(zip(m.attachments.map(\.kind), parts))
+            result = await Task.detached {
+                var made = Fetched()
+                for (kind, data) in files {
+                    if kind == .video {
+                        if let video = try? await PhoneVideo.store(data, home: home) { made.videos.append(video) }
+                    } else if let path = try? Pictures.store(data, id: UUID().uuidString.lowercased(), home: home) { made.pictures.append(path) }
+                }
+                return made
+            }.value
+            guard !result.pictures.isEmpty || !result.videos.isEmpty else { return fetched(id, nil) }
         }
         guard lid == linkId else { return }
         fetched(id, result)
         // The phone keeps its own copy.
         let l = link
-        for a in m.attachments { try? await l?.deleteBlob(a.id) }
+        for blob in m.attachments.flatMap(\.blobs) { try? await l?.deleteBlob(blob) }
+    }
+
+    private struct Fetched: Sendable {
+        var text: String?
+        var pictures: [String] = []
+        var videos: [PhoneVideo] = []
     }
 
     /// `result` is nil when it could not be fetched; an empty text means that nobody understood the voice.
-    private func fetched(_ id: String, _ result: (text: String?, pictures: [String])?) {
+    private func fetched(_ id: String, _ result: Fetched?) {
         guard let i = state.messages.firstIndex(where: { $0.message.id == id && $0.isArriving == true }) else { return }
         state.messages[i].isArriving = nil
         state.messages[i].arrivesBy = nil
@@ -1057,6 +1075,7 @@ public actor Service {
             setDelivery(id, .failed, result == nil ? .file : .unclear)
         } else {
             if let p = result?.pictures, !p.isEmpty { state.messages[i].pictures = p }
+            if let v = result?.videos, !v.isEmpty { state.messages[i].videos = v }
             post(.chat(state.messages[i].message))
         }
         feedInbox(sid)
@@ -1067,12 +1086,12 @@ public actor Service {
     private func dropLateFiles(_ t: Millis) {
         for m in state.messages where m.isArriving == true && (m.arrivesBy ?? .max) <= t {
             // Without the relay it could not arrive, and the phone could not be told.
-            if m.message.stage == .transcribing { fetched(m.message.id, ("", [])) } else if isLinkUp { fetched(m.message.id, nil) }
+            if m.message.stage == .transcribing { fetched(m.message.id, Fetched(text: "")) } else if isLinkUp { fetched(m.message.id, nil) }
         }
     }
 
     /// The session is switched off: nobody will read these.
-    private func refuseWaiting(_ sessionId: String) {
+    func refuseWaiting(_ sessionId: String) {
         let waiting = state.inbox.filter { $0.sessionId == sessionId }
         state.inbox.removeAll { $0.sessionId == sessionId }
         for item in waiting {
@@ -1140,9 +1159,10 @@ public actor Service {
         if let q = m.quote { parts.append(q.author == .user ? "[Daha önce yazdığım mesaja ek: “\(q.text)”]" : "[Şu mesajına cevap: “\(q.text)”]") }
         if m.voice != nil { parts.append("[Sesli mesaj, yazıya döküldü] \(m.text)") } else if !m.text.isEmpty { parts.append(m.text) }
         if let p = s.pictures, !p.isEmpty { parts.append("[Telefondan \(p.count == 1 ? "bir görsel" : "\(p.count) görsel") gönderdim, dosyadan bak: \(p.joined(separator: ", "))]") }
+        parts += (s.videos ?? []).map(\.words)
         if isAboutHighRisk(m, receivedAt: at) { parts.append(ApprovalNote.text) }
         // One line for a plain message, as if it had been typed.
-        return parts.joined(separator: parts.count == 2 && m.quote == nil && s.pictures == nil ? " " : "\n\n")
+        return parts.joined(separator: parts.count == 2 && m.quote == nil && s.pictures == nil && s.videos == nil ? " " : "\n\n")
     }
 
     /// A dialog on the Mac waits for a button, and high risk needs Face ID there: words in the chat must not pass for it. That does not end with

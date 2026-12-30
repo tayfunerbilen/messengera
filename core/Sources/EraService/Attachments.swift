@@ -86,13 +86,7 @@ public enum Attachments {
                                            "cookies.binarycookies", "web data", "passwords.csv", "chrome passwords.csv", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
     private static let secretWords = ["PRIVATE KEY-----", "PRIVATE KEY BLOCK-----", "PuTTY-User-Key-File", "\"private_key\""]
 
-    /// A reason in Turkish, without the name of the file.
-    struct Refusal: Error, Equatable {
-        var reason: String
-        init(_ reason: String) { self.reason = reason }
-        static let secret = Refusal("Gizli bilgi içerebileceği için gönderilmez.")
-        static let tooLarge = Refusal("Dosya çok büyük; en fazla 14 MB gönderilebilir.")
-    }
+    typealias Refusal = MediaRefusal
 
     enum Sort: String, Codable, Sendable { case picture, video, sound, other }
     struct Checked { var url: URL; var sort: Sort; var isHidden: Bool }
@@ -215,4 +209,9 @@ public enum Attachments {
         let known = documents[ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
         return Attachment(id: "", number: 0, name: "", mime: known, size: 0).kind == .file ? known : "application/octet-stream"
     }
+}
+
+extension MediaRefusal {
+    static let secret = MediaRefusal("Gizli bilgi içerebileceği için gönderilmez.")
+    static let tooLarge = MediaRefusal("Dosya çok büyük; en fazla 14 MB gönderilebilir.")
 }

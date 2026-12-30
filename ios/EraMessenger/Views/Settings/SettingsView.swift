@@ -66,6 +66,14 @@ private struct SettingsList: View {
             Section {
                 NavigationLink(value: SettingsPage.voice) { SettingsRow(title: "Ses", symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
             }
+            if let settings = model.starts.settings {
+                Section {
+                    Toggle(isOn: Binding { settings.isAutomatic } set: { model.starts.setAutomatic($0) }) { SettingsLabel(title: "Yeni sohbetler kendiliğinden gelsin", symbol: "sparkles") }
+                } footer: {
+                    Text("Mac'inde açtığın her yeni sohbet, /callme on yazmadan buraya gelir.")
+                }
+                .listRowBackground(card(nil))
+            }
             if model.permissions.isRead { MissingPermissions(permissions: model.permissions).listRowBackground(card(nil)) }
         }
         .listStyle(.insetGrouped)

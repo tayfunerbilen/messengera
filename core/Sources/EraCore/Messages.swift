@@ -225,8 +225,10 @@ public struct Snapshot: Codable, Sendable, Hashable {
     public var messages: [ChatMessage]
     /// Voices of the Mac, for the settings of the phone.
     public var voices: [MacVoice]?
-    public init(macName: String, sessions: [SessionInfo], requests: [EraRequest], messages: [ChatMessage], voices: [MacVoice]? = nil) {
-        self.macName = macName; self.sessions = sessions; self.requests = requests; self.messages = messages; self.voices = voices
+    /// Nil: an older Mac, which cannot start sessions either.
+    public var starts: StartSettings?
+    public init(macName: String, sessions: [SessionInfo], requests: [EraRequest], messages: [ChatMessage], voices: [MacVoice]? = nil, starts: StartSettings? = nil) {
+        self.macName = macName; self.sessions = sessions; self.requests = requests; self.messages = messages; self.voices = voices; self.starts = starts
     }
 }
 
@@ -284,6 +286,8 @@ public enum Message: Sendable, Hashable {
     case receipt(DecisionReceipt)
     /// What a session does now.
     case activity(SessionActivity)
+    case startOptions(StartOptions)
+    case startState(StartState)
     // Phone to Mac
     case hello(PhoneHello)
     case callRequest(CallRequest)
@@ -295,7 +299,11 @@ public enum Message: Sendable, Hashable {
     case syncRequest
     case chatChange(ChatChange)
     case chatUrgent(ChatUrgent)
+    /// What can be started? Answered with `startOptions`.
+    case startQuery
+    case start(StartRequest)
     // Both ways
+    case startSettings(StartSettings)
     case chat(ChatMessage)
     /// From the Mac: stop ringing or hang up. From the phone: declined, missed or hung up. Never a decision.
     case callEnd(CallEnd)
@@ -306,6 +314,7 @@ extension Message: Codable {
     private enum Kind: String, Codable {
         case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
+        case startOptions, startState, startQuery, start, startSettings
     }
 
     public init(from decoder: Decoder) throws {
@@ -333,6 +342,11 @@ extension Message: Codable {
         case .chatUrgent: self = .chatUrgent(try body(ChatUrgent.self))
         case .chat: self = .chat(try body(ChatMessage.self))
         case .callEnd: self = .callEnd(try body(CallEnd.self))
+        case .startOptions: self = .startOptions(try body(StartOptions.self))
+        case .startState: self = .startState(try body(StartState.self))
+        case .startQuery: self = .startQuery
+        case .start: self = .start(try body(StartRequest.self))
+        case .startSettings: self = .startSettings(try body(StartSettings.self))
         }
     }
 
@@ -363,6 +377,11 @@ extension Message: Codable {
         case .chatUrgent(let b): try put(.chatUrgent, b)
         case .chat(let b): try put(.chat, b)
         case .callEnd(let b): try put(.callEnd, b)
+        case .startOptions(let b): try put(.startOptions, b)
+        case .startState(let b): try put(.startState, b)
+        case .startQuery: try c.encode(Kind.startQuery, forKey: .type)
+        case .start(let b): try put(.start, b)
+        case .startSettings(let b): try put(.startSettings, b)
         }
     }
 }

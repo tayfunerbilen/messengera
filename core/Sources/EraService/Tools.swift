@@ -1,3 +1,4 @@
+import EraCore
 import Foundation
 
 /// Finds and runs the programs we depend on. A LaunchAgent gets a bare PATH, so known folders are checked first.
@@ -84,13 +85,6 @@ enum Tools {
 }
 
 final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
-
-final class Flag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var on = false
-    func set() { lock.lock(); on = true; lock.unlock() }
-    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
-}
 
 /// Session names as Claude Code knows them.
 enum ClaudeSessions {

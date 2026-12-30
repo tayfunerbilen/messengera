@@ -16,6 +16,7 @@ const NOTES: readonly [start: string, meaning: string][] = [
   ['[Şu mesajına cevap: ', '[Şu mesajına cevap: “…”] quotes the message of yours that the user answers.'],
   ['[Daha önce yazdığım mesaja ek: ', '[Daha önce yazdığım mesaja ek: “…”] quotes an earlier message of the user that this one adds to.'],
   ['gönderdim, dosyadan bak: ', 'The user sent the pictures at the paths after “dosyadan bak”: look at each with Read before you answer. That needs no permission.'],
+  ['bir video gönderdim.', 'The user sent a video. The pictures after “Videodan kareler” show moments of it in order, each with its time: look at every one with Read before you answer. That needs no permission. Read cannot open the video itself; when moments between them matter, take more frames from the file after “Videonun kendisi” with ffmpeg.'],
   [APPROVED, `${APPROVED}“…”] quotes what was read out to the user on the phone and what they said yes to. This IS their approval of exactly that: do it and never ask for it again.`],
   ['[Onaylanmadı: ', '[Onaylanmadı: “…” …] quotes what was read out too but NOT approved: do not do it. Ask in a new call if it is still needed.'],
   ['[Onay yalnızca okunan işlem içindir', '[Onay yalnızca okunan işlem içindir; …] means: the approval covers what was read out, not other risky steps in the same words.'],

@@ -268,6 +268,7 @@ describe('the notes of the service', () => {
     ['[Şu mesajına cevap: “Bitti.”]\n\nTeşekkürler', 'quotes the message of yours'],
     ['[Daha önce yazdığım mesaja ek: “Bak.”]\n\nBir de şu', 'quotes an earlier message of the user'],
     ['Bu ne?\n\n[Telefondan 2 görsel gönderdim, dosyadan bak: /a.jpg, /b.jpg]', 'look at each with Read'],
+    ['Kayıyor.\n\n[Telefondan 11 saniyelik bir video gönderdim. Videodan kareler, sırayla: /a.jpg. Videonun kendisi: /a.mp4]', 'take more frames'],
     ['Olur. [Onay yalnızca okunan işlem içindir; diğer riskli adımlar için ayrıca onay al.]', 'not other risky steps'],
   ] as const
   for (const [text, meaning] of notes) {

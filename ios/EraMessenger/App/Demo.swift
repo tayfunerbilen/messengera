@@ -6,7 +6,7 @@ import UIKit
 ///
 /// Screens: chats, chats-all, mac-offline, search-all, search-none, loading, empty, thread, long, high, question, form, stopped, answered, viewer, calls, call, call-connecting, call-images, call-high,
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
-/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
+/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-accounts, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
 /// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
@@ -71,6 +71,7 @@ enum Demo {
             m.chat = site
             m.store.update { $0.decided(design.decision(.choice(design.choices[1]), now: .now - 90_000)) }
             if screen == "offline" { m.chat = nil }
+        case "new-chat", "new-chat-accounts", "new-chat-loading", "new-chat-opening", "new-chat-mac", "new-chat-failed", "settings": m.starts.demo(screen)
         case "chats-all": m.showEveryRow()
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls
@@ -81,7 +82,7 @@ enum Demo {
             if ["info-pins", "info-photos"].contains(screen) { InfoDemo.fill(m, site) }
             if screen.hasSuffix("files") { fillFiles(m, site) }
             if screen == "info-calls" { m.mute(site, until: .distantFuture) }
-        case "settings", "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
+        case "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
         case "typing", "typing-list":
             m.store.update { $0.apply(.session(SessionInfo(id: done, name: "Yedekleme betiği", project: "yedek", isEnabled: true, isOnline: true))) }
             act(done, "writing", in: m)
@@ -144,6 +145,7 @@ enum Demo {
             m.showChatDuringCall()
         default: if !showStatus(screen, in: m) { openThread(screen, in: m) }
         }
+        if screen == "settings" { m.tab = .settings }
         return m
     }
 

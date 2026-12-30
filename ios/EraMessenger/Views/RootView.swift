@@ -68,12 +68,14 @@ private struct ChatsTab: View {
             ChatsView(isBesideChat: width != .compact)
                 // Narrower ones cut the names.
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
+                // Gone before the chat slides in: the message field would stand above the tabs and then drop.
+                .toolbar(tabBar, for: .tabBar)
         } detail: {
             NavigationStack {
                 if let chat = model.chat {
                     ThreadView(thread: model.store.thread(chat), isInfoShown: $isInfoShown)
                         .id(chat)
-                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+                        .toolbar(tabBar, for: .tabBar)
                 } else {
                     Color.canvas.ignoresSafeArea()
                 }
@@ -82,6 +84,8 @@ private struct ChatsTab: View {
         .navigationSplitViewStyle(.balanced)
         .onChange(of: model.chat) { isInfoShown = false }
     }
+
+    private var tabBar: Visibility { width == .compact && model.chat != nil ? .hidden : .automatic }
 
     /// The selection alone does not open a chat that is not in the list, as during a search.
     /// Going back from the chat info also reports the list, although the chat is what comes next.

@@ -4,11 +4,11 @@ import Foundation
 import ImageIO
 
 /// The loops over samples and frames. They run on threads of their own and end with the task that waits for them.
-enum Transcoder {
+package enum Transcoder {
     /// AVFoundation could not do it. ffmpeg may.
-    struct Failure: Error {}
+    package struct Failure: Error { package init() {} }
 
-    private static func onThread<T: Sendable>(_ desk: Media.Desk, _ work: @escaping @Sendable (_ mayGoOn: () -> Bool) throws -> T) async throws -> T {
+    private static func onThread<T: Sendable>(_ desk: MediaDesk, _ work: @escaping @Sendable (_ mayGoOn: () -> Bool) throws -> T) async throws -> T {
         let isUnwanted = Flag(), end = desk.end
         let result: Result<T, any Error> = await withTaskCancellationHandler {
             await withCheckedContinuation { done in
@@ -23,7 +23,7 @@ enum Transcoder {
     }
 
     /// The same pictures and sounds in a new mp4 that can start before all of it is there.
-    static func remux(_ asset: AVAsset, to file: URL) async -> Bool {
+    package static func remux(_ asset: AVAsset, to file: URL) async -> Bool {
         guard let e = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough), e.supportedFileTypes.contains(.mp4) else { return false }
         e.outputURL = file
         e.outputFileType = .mp4
@@ -34,7 +34,7 @@ enum Transcoder {
         return e.status == .completed
     }
 
-    static func run(_ s: MediaSource, to file: URL, video: VideoPlan?, sound: SoundPlan?, desk: Media.Desk) async throws {
+    package static func run(_ s: MediaSource, to file: URL, video: VideoPlan?, sound: SoundPlan?, desk: MediaDesk) async throws {
         let duration = try await s.asset.load(.duration)
         try await onThread(desk) { mayGoOn in
             let reader = try AVAssetReader(asset: s.asset), writer = try AVAssetWriter(outputURL: file, fileType: video == nil ? .m4a : .mp4)
@@ -120,11 +120,11 @@ enum Transcoder {
 
     // MARK: Loudness
 
-    struct Loudness { var seconds: Double; var levels: [Int] }
-    static let bars = 48
+    package struct Loudness: Sendable { package var seconds: Double; package var levels: [Int] }
+    package static let bars = 48
 
     /// Decodes everything. Nil when that is not possible, so it is no sound.
-    static func measure(_ s: MediaSource, desk: Media.Desk) async throws -> Loudness? {
+    package static func measure(_ s: MediaSource, desk: MediaDesk) async throws -> Loudness? {
         try await onThread(desk) { mayGoOn in
             let rate = 16_000.0, window = 1_600
             guard let reader = try? AVAssetReader(asset: s.asset) else { return nil }
@@ -158,7 +158,7 @@ enum Transcoder {
     }
 
     /// Each bar is the loudest of its part.
-    static func summary(_ parts: [Float]) -> [Int] {
+    package static func summary(_ parts: [Float]) -> [Int] {
         let n = min(bars, parts.count)
         return (0..<n).map { i in Int(((parts[i * parts.count / n..<max(i * parts.count / n + 1, (i + 1) * parts.count / n)].max() ?? 0) * 100).rounded()) }
     }
@@ -166,7 +166,7 @@ enum Transcoder {
     // MARK: Animated GIF
 
     /// False when it cannot be done.
-    static func write(animation source: CGImageSource, to file: URL, desk: Media.Desk) async throws -> Bool {
+    package static func write(animation source: CGImageSource, to file: URL, desk: MediaDesk) async throws -> Bool {
         nonisolated(unsafe) let source = source
         do {
             return try await onThread(desk) { mayGoOn in
@@ -210,7 +210,7 @@ enum Transcoder {
         guard let c = CGContext(data: CVPixelBufferGetBaseAddress(made), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(made),
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         let all = CGRect(x: 0, y: 0, width: width, height: height)
-        c.setFillColor(.white)
+        c.setFillColor(CGColor(gray: 1, alpha: 1))
         c.fill(all)
         c.draw(image, in: all)
         return made

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Photos that will go with the next message, above its text.
+/// Photos and videos that will go with the next message, above its text.
 struct ChosenPhotos: View {
     let photos: [OutgoingPhoto]
     /// Still being read.
@@ -13,7 +13,7 @@ struct ChosenPhotos: View {
             HStack(spacing: Space.m) {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { i, photo in
                     ChosenPhoto(photo: photo) { onRemove(photo) }
-                        .accessibilityLabel(Text(verbatim: "Fotoğraf \(i + 1) / \(photos.count)"))
+                        .accessibilityLabel(Text(verbatim: "\(photo.video == nil ? "Fotoğraf" : "Video") \(i + 1) / \(photos.count)"))
                         .transition(.opacity)
                 }
                 ForEach(0..<coming, id: \.self) { _ in
@@ -35,6 +35,15 @@ private struct ChosenPhoto: View {
     var body: some View {
         Color.meta.opacity(0.14)
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+            .overlay(alignment: .bottomLeading) {
+                if let video = photo.video {
+                    Label { Text(verbatim: CallTime.clock(PlayedTime.whole(Double(video.durationMs) / 1000))) } icon: { Image(systemName: "video.fill") }
+                        .font(.system(size: 10, weight: .semibold)).labelStyle(.titleAndIcon).foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.black.opacity(0.6), in: .capsule)
+                        .padding(3)
+                }
+            }
             .frame(width: ChosenPhotos.side, height: ChosenPhotos.side)
             .clipShape(.rect(cornerRadius: Radius.photo, style: .continuous))
             .task {

@@ -26,6 +26,10 @@ struct ChatRow: Identifiable, Equatable, Sendable {
     var project = ""
 
     var isUnread: Bool { unread > 0 || isMarkedUnread }
+
+    /// A pinned chat is another row than before. The list takes the old one away and puts the new one in: moving a row that a swipe still holds aside goes wrong.
+    var place: Place { Place(id: id, isPinned: isPinned) }
+    struct Place: Hashable, Sendable { var id: String, isPinned: Bool }
 }
 
 /// A message that the search has found.

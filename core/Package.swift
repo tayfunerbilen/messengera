@@ -15,7 +15,10 @@ let package = Package(
         .target(name: "EraVoice", dependencies: ["EraCore"]),
         // macOS: requests, sessions, ringing, push, socket.
         .target(name: "EraService", dependencies: ["EraCore", "EraVoice"]),
-        .executableTarget(name: "era", dependencies: ["EraService"]),
+        // macOS shows the texts of Info.plist when it asks the user for a permission.
+        .executableTarget(name: "era", dependencies: ["EraService"], exclude: ["Info.plist"], linkerSettings: [
+            .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", "\(Context.packageDirectory)/Sources/era/Info.plist"]),
+        ]),
         .testTarget(name: "EraCoreTests", dependencies: ["EraCore"]),
         .testTarget(name: "EraVoiceTests", dependencies: ["EraVoice"]),
         .testTarget(name: "EraServiceTests", dependencies: ["EraService"]),

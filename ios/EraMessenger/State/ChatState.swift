@@ -70,7 +70,8 @@ struct ChatState: Codable, Equatable, Sendable {
         case .chat(let m): receive(m)
         case .receipt(let r):
             if decisions[r.requestId]?.id == r.decisionId { decisions[r.requestId]?.receipt = r }
-        case .hello, .callRing, .callSay, .callSpeech, .callHint, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange, .activity, .chatUrgent: break
+        case .hello, .callRing, .callSay, .callSpeech, .callHint, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange, .activity, .chatUrgent,
+             .startOptions, .startState, .startQuery, .start, .startSettings: break
         }
     }
 
@@ -144,8 +145,8 @@ struct ChatState: Codable, Equatable, Sendable {
     mutating func addUnsent(_ m: ChatMessage) { upsert(m); unsent.append(m.id) }
     /// One of its files has reached the relay and has a new id there.
     mutating func replaceAttachment(_ old: String, with new: String, of id: String, in session: String) {
-        guard let i = messages[session]?.firstIndex(where: { $0.id == id }), let n = messages[session]?[i].attachments.firstIndex(where: { $0.id == old }) else { return }
-        messages[session]?[i].attachments[n].id = new
+        guard let i = messages[session]?.firstIndex(where: { $0.id == id }), let n = messages[session]?[i].attachments.firstIndex(where: { $0.blobs.contains(old) }) else { return }
+        if messages[session]?[i].attachments[n].id == old { messages[session]?[i].attachments[n].id = new } else { messages[session]?[i].attachments[n].poster = new }
     }
     mutating func markSent(_ id: String) { unsent.removeAll { $0 == id } }
     /// The relay has it.

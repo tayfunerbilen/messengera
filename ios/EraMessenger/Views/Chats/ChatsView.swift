@@ -13,7 +13,7 @@ struct ChatsView: View {
     /// Here and not in the row: with the keyboard open the row may be gone.
     @State private var renaming: ChatRow?
     @State private var chosen = ChatFilter.all
-    @State private var marker = UIView()
+    @State private var isStarting = false
 
     private struct Found { var query: String, chats: Set<String>, messages: [SearchHit] }
     private struct Query: Equatable { var text: String, chats: Int }
@@ -47,12 +47,11 @@ struct ChatsView: View {
             }
         }
         // A chat with a new message moves up, a pinned one to the top.
-        .animation(reduceMotion ? nil : .default, value: model.store.rows.map(\.id))
+        .animation(reduceMotion ? nil : .default, value: model.store.rows.map(\.place))
         .animation(reduceMotion ? nil : .default, value: filter)
         .listStyle(.plain)
         // Beside a chat the list is transparent, and in the dark that is a murky grey.
         .background { Color(.systemBackground).ignoresSafeArea() }
-        .background { Marker(view: marker).accessibilityHidden(true) }
         .scrollDismissesKeyboard(.immediately)
         .overlay { empty(query) }
         .task(id: Query(text: query, chats: model.store.rows.count)) {
@@ -66,18 +65,27 @@ struct ChatsView: View {
         .tabTitle("Sohbetler")
         // Both columns always stay, so the button would do nothing.
         .toolbar(removing: .sidebarToggle)
+        .toolbar {
+            if model.starts.isPossible {
+                ToolbarItem(placement: .primaryAction) { Button("Yeni sohbet", systemImage: "plus") { isStarting = true } }
+            }
+        }
+        .modifier(NewChatSheet(isPresented: $isStarting))
         .task(id: model.link.problem) {
             // Otherwise every opening of the app would flash "Bağlanıyor…".
             if model.link.problem != nil { try? await Task.sleep(for: .seconds(1)) }
             if !Task.isCancelled { problem = model.link.problem }
         }
         #if DEBUG
-        .onAppear { if let text = Demo.search { search = text } }
+        .onAppear {
+            if let text = Demo.search { search = text }
+            if Demo.screen?.hasPrefix("new-chat") == true { isStarting = true }
+        }
         #endif
     }
 
     private func chats(_ rows: [ChatRow]) -> some View {
-        ForEach(rows) { ChatListRow(row: $0, isFirst: $0.id == rows.first?.id, isBesideChat: isBesideChat, marker: marker, renaming: $renaming) }
+        ForEach(rows, id: \.place) { ChatListRow(row: $0, isFirst: $0.id == rows.first?.id, isBesideChat: isBesideChat, renaming: $renaming).tag($0.id) }
     }
 
     private var hasChips: Bool { model.store.rows.count >= ChatFilter.fewest }
@@ -99,7 +107,7 @@ struct ChatsView: View {
         } else if isLoading {
             if model.link.problem == nil || model.link.problem == .connecting { ProgressView() }
         } else if model.store.rows.isEmpty, model.link.problem != .refused {
-            EmptyChats()
+            EmptyChats(canStart: model.starts.isPossible)
         } else if filter.rows(model.store.rows, open: model.chat).isEmpty {
             Text(filter.nothing).font(.rowText).foregroundStyle(Color.meta)
         }
@@ -109,26 +117,18 @@ struct ChatsView: View {
 private struct ChatListRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: ChatRow
     let isFirst: Bool
     /// There the list leaves its rows without a background, and one that moves over the others would let them through.
     let isBesideChat: Bool
-    /// Leads to the list.
-    let marker: UIView
     @Binding var renaming: ChatRow?
     @State private var deleting: ChatRow?
     @State private var isMuting = false
-    /// How far to the side the row still is, after a swipe that moves it.
-    @State private var aside = 0.0
 
     var body: some View {
         let isOpen = model.chat == row.id
         let textStart = (typeSize.isAccessibilitySize ? AvatarSize.call : AvatarSize.row) + Space.l
         ChatRowView(row: row)
-            // One piece: the preview, which the pin makes narrower, would go its own way.
-            .geometryGroup()
-            .offset(x: aside)
             .rowInsets(vertical: 10)
             .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
             .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
@@ -138,7 +138,7 @@ private struct ChatListRow: View {
             .listRowBackground(isBesideChat || isOpen ? Color(.systemBackground).overlay(Color(isOpen ? .tertiarySystemFill : .clear)) : nil)
             .swipeActions(edge: .leading) {
                 readButton(row.isUnread ? "Okundu" : "Okunmadı").tint(.brand)
-                pinButton(row.isPinned ? "Kaldır" : "Sabitle", action: pinSwiped).tint(.swipeOrange)
+                pinButton(row.isPinned ? "Kaldır" : "Sabitle", action: pin).tint(.swipeOrange)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 // Not `role: .destructive`: the row would vanish before the user has confirmed.
@@ -181,20 +181,6 @@ private struct ChatListRow: View {
 
     private func pin() { model.setPinned(!row.isPinned, chat: row.id) }
 
-    /// A swipe takes 0.8 s to close, and until then the list cannot move its row: the new place would stay empty.
-    /// So the swipe closes at once, and the row slides back while it moves.
-    private func pinSwiped() {
-        aside = reduceMotion ? 0 : marker.nearestList?.swipedAside ?? 0
-        UIView.setAnimationsEnabled(false)
-        DispatchQueue.main.async {
-            UIView.setAnimationsEnabled(true)
-            withAnimation(reduceMotion ? nil : .default) {
-                aside = 0
-                pin()
-            }
-        }
-    }
-
     private var callButton: some View {
         Button("Ara", systemImage: "phone") { model.call(row.id) }.disabled(!row.canCall && model.calls.call == nil)
     }
@@ -214,13 +200,18 @@ private struct RefusedRow: View {
 
 private struct EmptyChats: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    let canStart: Bool
 
     var body: some View {
         ContentUnavailableView {
             Text("Henüz sohbet yok").font(.title3.bold())
         } description: {
             // In large text the line would end after the stroke.
-            Text(typeSize.isAccessibilitySize ? "Claude'a\n**/callme on** yaz" : "Claude'a **/callme on** yaz")
+            if canStart {
+                Text("Yukarıdaki + ile başlat")
+            } else {
+                Text(typeSize.isAccessibilitySize ? "Claude'a\n**/callme on** yaz" : "Claude'a **/callme on** yaz")
+            }
         }
     }
 }

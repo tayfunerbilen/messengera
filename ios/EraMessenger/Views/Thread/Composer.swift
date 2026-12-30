@@ -2,7 +2,7 @@ import EraCore
 import PhotosUI
 import SwiftUI
 
-/// Everything the user can send: text, photos, or a voice message, each with a quote above it.
+/// Everything the user can send: text, photos and videos, or a voice message, each with a quote above it.
 struct Composer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,7 +23,7 @@ struct Composer: View {
         _hold = hold
         _text = State(initialValue: draft)
         #if DEBUG
-        if Demo.screen == "composer-problem" { _problem = State(initialValue: "En fazla 10 fotoğraf") }
+        if Demo.screen == "composer-problem" { _problem = State(initialValue: Self.tooMany) }
         #endif
     }
 
@@ -55,12 +55,21 @@ struct Composer: View {
         .animation(Motion.settle(reduceMotion), value: thread.reply)
         .animation(Motion.settle(reduceMotion), value: thread.photos.map(\.id))
         .animation(.fade, value: problem)
-        .onDrop(of: [.image], isTargeted: nil) { add($0.map { $0.picture() }); return true }
-        .photosPicker(isPresented: $showsLibrary, selection: $picked, maxSelectionCount: max(1, OutgoingPhoto.maxCount - thread.photos.count), selectionBehavior: .ordered, matching: .images)
-        .camera(isPresented: $showsCamera) { photo in add([Task.detached { photo.jpegData(compressionQuality: 0.95) }]) }
+        .onDrop(of: [.image, .movie], isTargeted: nil) { add($0.map { $0.chosen() }); return true }
+        .photosPicker(isPresented: $showsLibrary, selection: $picked, maxSelectionCount: max(1, OutgoingPhoto.maxCount - thread.photos.count), selectionBehavior: .ordered,
+                      // As they are: a second conversion would only take time.
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .camera(isPresented: $showsCamera) { photo in add([Task.detached { photo.jpegData(compressionQuality: 0.95).map(Chosen.picture) }]) }
         .onChange(of: picked) {
             guard !picked.isEmpty else { return }
-            add(picked.map { item in Task { try? await item.loadTransferable(type: Data.self) } })
+            add(picked.map { item in
+                Task {
+                    if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }), !item.supportedContentTypes.contains(where: { $0.conforms(to: .image) }) {
+                        return (try? await item.loadTransferable(type: ChosenVideo.self)).map { .video($0.url) }
+                    }
+                    return (try? await item.loadTransferable(type: Data.self)).map(Chosen.picture)
+                }
+            })
             picked = []
         }
         .onChange(of: model.chatRequests) { showsLibrary = false }
@@ -84,7 +93,7 @@ struct Composer: View {
                     .padding(.top, 10)
                     .transition(.opacity)
             }
-            MessageField(text: text, placeholder: placeholder, isLocked: isRecording || hold.drag != nil, wakes: wakes, onEdit: { text = $0; problem = nil }, onPictures: { add($0.map { $0.picture() }) })
+            MessageField(text: text, placeholder: placeholder, isLocked: isRecording || hold.drag != nil, wakes: wakes, onEdit: { text = $0; problem = nil }, onPictures: { add($0.map { $0.chosen() }) })
                 .overlay(alignment: .leading) {
                     if text.isEmpty { Text(verbatim: placeholder).foregroundStyle(Color.meta.opacity(0.9)).padding(.horizontal, Space.xl).lineLimit(1).allowsHitTesting(false).accessibilityHidden(true) }
                 }
@@ -99,7 +108,7 @@ struct Composer: View {
 
     private var plus: some View {
         Menu {
-            Button("Fotoğraflar", systemImage: "photo.on.rectangle") { showsLibrary = true }
+            Button("Fotoğraf ve video", systemImage: "photo.on.rectangle") { showsLibrary = true }
             if Camera.isThere { Button("Kamera", systemImage: "camera") { showsCamera = true } }
         } label: {
             ComposerSymbol(name: "plus").foregroundStyle(Color(.label))
@@ -149,13 +158,18 @@ struct Composer: View {
         }
     }
 
-    private func add(_ pictures: [Task<Data?, Never>]) {
+    private static let tooMany = "En fazla \(OutgoingPhoto.maxCount) fotoğraf veya video"
+
+    private func add(_ pictures: [Task<Chosen?, Never>]) {
         let taken = pictures.prefix(max(0, OutgoingPhoto.maxCount - thread.photos.count - coming))
-        problem = taken.count < pictures.count ? "En fazla \(OutgoingPhoto.maxCount) fotoğraf" : nil
+        problem = taken.count < pictures.count ? Self.tooMany : nil
         coming += taken.count
         Task {
             for picture in taken {
-                if let data = await picture.value, let photo = await OutgoingPhoto.prepare(data) { thread.photos.append(photo) } else { problem = "Fotoğraf eklenemedi" }
+                do throws(MediaRefusal) {
+                    guard let chosen = await picture.value else { throw MediaRefusal("Dosya eklenemedi") }
+                    thread.photos.append(try await chosen.prepared())
+                } catch { problem = error.reason }
                 coming -= 1
             }
         }

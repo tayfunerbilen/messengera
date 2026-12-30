@@ -109,12 +109,21 @@ actor ImageStore {
     }
 }
 
-/// A picture made ready for sending: scaled down, turned upright and without the place where it was taken.
+/// A picture made ready for sending: scaled down, turned upright and without the place where it was taken. Or a video, see `prepare(video:)`.
 struct OutgoingPhoto: Sendable, Identifiable {
     let id = UUID().uuidString.lowercased()
+    /// Of a video its still picture.
     var data: Data
     var width: Int
     var height: Int
+    var video: Video?
+    struct Video: Sendable {
+        var data: Data
+        var durationMs: Int
+        let poster = UUID().uuidString.lowercased()
+    }
+    /// Everything that has to be uploaded.
+    var files: [(id: String, data: Data)] { video.map { [($0.poster, data), (id, $0.data)] } ?? [(id, data)] }
     static let maxPixels = 2048, maxCount = 10
 
     static func prepare(_ original: Data) async -> OutgoingPhoto? {

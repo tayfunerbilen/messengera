@@ -24,6 +24,7 @@ final class AppModel {
     let calls: CallController
     @ObservationIgnored let images: ImageStore
     @ObservationIgnored let avatars: AvatarStore
+    let starts: SessionStarts
     let recorder = VoiceRecorder()
     let player = VoicePlayer()
     let video = VideoPlayer()
@@ -99,6 +100,7 @@ final class AppModel {
         isLive = demo == nil
         let link = demo == nil ? RelayLink() : RelayLink(status: demoStatus, isMacOnline: demoStatus == .connected && demoIsMacOnline, hasNetwork: demoHasNetwork)
         self.link = link
+        starts = SessionStarts(defaults: defaults) { [weak link] in link?.send($0, ttl: $1) }
         store = ChatStore(url: demo == nil ? dir.appending(path: "chats.json") : nil, state: demo)
         store.problem = link.problem
         calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults)
@@ -128,6 +130,7 @@ final class AppModel {
         link.onMacReachable = { [weak self] in self?.calls.macReached() }
         link.onConnected = { [weak self] in
             self?.sendHello(force: true)
+            self?.starts.connected()
             self?.sendWaiting()
         }
         let isReadable = loadPairing()
@@ -265,7 +268,10 @@ final class AppModel {
         case .receipt(let r):
             store.update { $0.apply(m) }
             if r.requestId == callRequestId { calls.receive(m) }
+        case .startOptions, .startState, .startSettings:
+            starts.receive(m)
         default:
+            if case .snapshot(let s) = m { starts.receive(s) }
             if case .snapshot(let s) = m { Voices.keep(s.voices ?? [], defaults) }
             store.receive(m)
             // The Mac may have been set up anew, or a change was too long on its way.
@@ -333,9 +339,13 @@ final class AppModel {
         var m = message(to: session)
         m.text = text.trimmed
         m.attachments = photos.enumerated().map { i, p in
-            Attachment(id: p.id, number: i + 1, name: "fotoğraf-\(i + 1).jpg", mime: "image/jpeg", size: p.data.count, width: p.width, height: p.height)
+            if let v = p.video {
+                Attachment(id: p.id, number: i + 1, name: "video-\(i + 1).mp4", mime: "video/mp4", size: v.data.count, width: p.width, height: p.height, durationMs: v.durationMs, poster: v.poster)
+            } else {
+                Attachment(id: p.id, number: i + 1, name: "fotoğraf-\(i + 1).jpg", mime: "image/jpeg", size: p.data.count, width: p.width, height: p.height)
+            }
         }
-        return await send(m, files: photos.map(\.data)).map { refused(m, $0) }
+        return await send(m, files: photos.flatMap(\.files)).map { refused(m, $0) }
     }
 
     func send(_ r: VoiceRecorder.Recording, to session: String) async -> String? {
@@ -343,7 +353,7 @@ final class AppModel {
         var m = message(to: session)
         m.voice = r.note
         m.attachments = [Attachment(id: UUID().uuidString.lowercased(), number: 1, name: "sesli-mesaj.m4a", mime: VoiceNote.mime, size: r.data.count)]
-        return await send(m, files: [r.data]).map { refused(m, $0) }
+        return await send(m, files: [(m.attachments[0].id, r.data)]).map { refused(m, $0) }
     }
 
     /// Takes the quote along that stands above the message field.
@@ -362,13 +372,13 @@ final class AppModel {
         return problem
     }
 
-    /// `files` belong to its attachments, in the same order; empty when they are kept already.
-    private func send(_ m: ChatMessage, files: [Data] = [], replacing old: String? = nil) async -> String? {
+    /// `files` belong to its attachments; empty when they are kept already.
+    private func send(_ m: ChatMessage, files: [(id: String, data: Data)] = [], replacing old: String? = nil) async -> String? {
         guard m.text.count <= ChatMessage.maxText, RelayClient.fits(.chat(m)) else { return Self.tooLong }
         let before = adding
         let mine = Task {
             _ = await before?.result
-            for (a, data) in zip(m.attachments, files) { try await images.keep(data, as: a.id) }
+            for f in files { try await images.keep(f.data, as: f.id) }
             return add(m, replacing: old)
         }
         adding = mine
@@ -418,15 +428,15 @@ final class AppModel {
     }
 
     private func sendFiles(of old: ChatMessage) async throws {
-        for a in old.attachments {
+        for file in old.attachments.flatMap(\.blobs) {
             guard store.state.nextUnsent?.id == old.id else { return }
-            guard let data = await images.waiting(a.id) else { continue }
+            guard let data = await images.waiting(file) else { continue }
             let blob = try await link.upload(data)
-            await images.uploaded(a.id, as: blob)
-            store.update { $0.replaceAttachment(a.id, with: blob, of: old.id, in: old.sessionId) }
+            await images.uploaded(file, as: blob)
+            store.update { $0.replaceAttachment(file, with: blob, of: old.id, in: old.sessionId) }
             // Only once the new id is on disk, or a crash here would lose the file.
             store.flush()
-            await images.forget(waiting: a.id)
+            await images.forget(waiting: file)
         }
         // The user may have deleted the chat meanwhile.
         guard let m = store.state.message(old.id, in: old.sessionId), store.state.nextUnsent?.id == m.id else { return }
@@ -446,16 +456,18 @@ final class AppModel {
             var copied: [String] = []
             for i in again.attachments.indices {
                 // The relay may have deleted it by now.
-                let id = UUID().uuidString.lowercased(), old = again.attachments[i].id
-                guard let data = try? await images.data(old), (try? await images.keep(data, as: id)) != nil else { continue }
-                copied.append(old)
-                again.attachments[i].id = id
+                for old in again.attachments[i].blobs {
+                    let id = UUID().uuidString.lowercased()
+                    guard let data = try? await images.data(old), (try? await images.keep(data, as: id)) != nil else { continue }
+                    copied.append(old)
+                    if again.attachments[i].id == old { again.attachments[i].id = id } else { again.attachments[i].poster = id }
+                }
             }
             again.createdAt = store.state.nextTime(m.sessionId)
             // The chat may have been deleted meanwhile. One that is refused leaves the old one where it is.
             var isReplaced = store.state.message(m.id, in: m.sessionId) != nil
             if isReplaced { isReplaced = await send(again, replacing: m.id) == nil }
-            for id in isReplaced ? copied : again.attachments.map(\.id) { await images.forget(waiting: id) }
+            for id in isReplaced ? copied : again.attachments.flatMap(\.blobs) { await images.forget(waiting: id) }
         }
     }
 
@@ -473,7 +485,7 @@ final class AppModel {
     /// A message that did not get through.
     func delete(_ m: ChatMessage) {
         store.update { $0.removeMessage(m.id, in: m.sessionId) }
-        Task { [images] in for a in m.attachments { await images.forget(waiting: a.id) } }
+        Task { [images] in for file in m.attachments.flatMap(\.blobs) { await images.forget(waiting: file) } }
     }
 
     // MARK: Notifications
@@ -892,6 +904,7 @@ final class AppModel {
         chat = nil
         tab = .chats
         store.reset()
+        starts.reset()
         defaults.removeObject(forKey: Self.placeKey)
         AppGroup.unreadChats = []
         updateBadge()

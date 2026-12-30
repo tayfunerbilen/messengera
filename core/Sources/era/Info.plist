@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.tayfunerbilen.era</string>
+	<key>CFBundleName</key>
+	<string>Messengera</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Telefondan başlattığın sohbet, seçtiğin Claude hesabında açılsın diye.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Telefondan bu klasördeki projelerinde sohbet başlatabilmen için.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Telefondan bu klasördeki projelerinde sohbet başlatabilmen için.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Telefondan bu klasördeki projelerinde sohbet başlatabilmen için.</string>
+</dict>
+</plist>

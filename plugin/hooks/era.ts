@@ -45,10 +45,13 @@ export type RefusedFile = { file: string; reason: string }
 
 export type Commands = {
   /** `working` is only for a service that does not know `activity`. `endReason` comes with `online: false`: the service takes all requests of the session back. */
+  /** `account`: the one the session uses, so that the phone can name the copy of Claude it runs in. */
   session: [
-    { sessionId: string; cwd: string; enabled: boolean; online: boolean; working?: boolean; endReason?: 'closed' | 'reload' },
+    { sessionId: string; cwd: string; enabled: boolean; online: boolean; working?: boolean; endReason?: 'closed' | 'reload'; account?: string },
     { enabled: boolean; phonePaired: boolean },
   ]
+  /** What the user has set about new sessions. An older service does not know it. */
+  starts: [object, { isAutomatic: boolean }]
   activity: [Activity & { sessionId: string; cwd: string }, object]
   /** The same `requestId` again changes nothing and gets the same reply. An older service makes an id of its own. */
   request: [Draft & { sessionId: string; cwd: string; requestId?: string }, { requestId: string }]
