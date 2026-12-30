@@ -21,7 +21,13 @@ public struct ClaudeApp: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     /// Names of the chats that run in it.
     public var chats: [String]
-    public init(id: String, name: String, chats: [String]) { self.id = id; self.name = name; self.chats = chats }
+    /// Ids of the projects in which this account has worked, the last one first.
+    public var projects: [String]?
+    /// Claude Code on this Mac is signed in with another account. A chat begins in the app then, and Claude answers only after somebody has written there once.
+    public var needsMac: Bool?
+    public init(id: String, name: String, chats: [String], projects: [String]? = nil, needsMac: Bool? = nil) {
+        self.id = id; self.name = name; self.chats = chats; self.projects = projects; self.needsMac = needsMac
+    }
 }
 
 public struct StartOptions: Codable, Sendable, Hashable {
@@ -29,19 +35,28 @@ public struct StartOptions: Codable, Sendable, Hashable {
     public var projects: [StartProject]
     /// Empty: Claude is closed on the Mac and will be opened. There is something to choose only from two on.
     public var apps: [ClaudeApp]
-    public init(projects: [StartProject], apps: [ClaudeApp]) { self.projects = projects; self.apps = apps }
+    /// Where a new project gets its folder, such as `~/Documents`. Nil: this Mac cannot make one.
+    public var newPlace: String?
+    public init(projects: [StartProject], apps: [ClaudeApp], newPlace: String? = nil) { self.projects = projects; self.apps = apps; self.newPlace = newPlace }
 }
 
 public struct StartRequest: Codable, Sendable, Hashable, Identifiable {
     /// A UUID made by the phone. It becomes the id of the session and of its first message, so that a message that arrives twice starts one session.
     public var id: String
-    public var projectId: String
+    /// Nil: a new project, for which the Mac makes a folder.
+    public var projectId: String?
+    /// Of the new project. Nil: named after the first message.
+    public var projectName: String?
     /// Nil: there was nothing to choose.
     public var appId: String?
-    /// The first message. Empty: the user writes, speaks or calls once the chat is there.
+    /// The first message, like any other of a chat. Without all three there is none.
     public var text: String
-    public init(id: String = UUID().uuidString.lowercased(), projectId: String, appId: String? = nil, text: String) {
-        self.id = id; self.projectId = projectId; self.appId = appId; self.text = text
+    public var attachments: [Attachment]?
+    public var voice: VoiceNote?
+    public init(id: String = UUID().uuidString.lowercased(), projectId: String?, projectName: String? = nil, appId: String? = nil, text: String,
+                attachments: [Attachment]? = nil, voice: VoiceNote? = nil) {
+        self.id = id; self.projectId = projectId; self.projectName = projectName; self.appId = appId; self.text = text
+        self.attachments = attachments; self.voice = voice
     }
 }
 
@@ -63,6 +78,8 @@ public struct StartState: Codable, Sendable, Hashable, Identifiable {
         case appClosed
         /// macOS does not let the service speak to the chosen copy of Claude.
         case appAccess
+        /// The folder of the new project could not be made.
+        case newFolder
         /// Claude Code is not installed on the Mac.
         case noClaude
         /// The session began without the callme plugin.
@@ -76,6 +93,11 @@ public struct StartState: Codable, Sendable, Hashable, Identifiable {
     public var phase: Phase
     public var failure: Failure?
     public init(id: String, phase: Phase, failure: Failure? = nil) { self.id = id; self.phase = phase; self.failure = failure }
+}
+
+public struct SessionRef: Codable, Sendable, Hashable {
+    public var sessionId: String
+    public init(sessionId: String) { self.sessionId = sessionId }
 }
 
 /// What the user has set about new sessions. The phone sends it to change it, the Mac sends back what counts.

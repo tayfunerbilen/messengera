@@ -33,6 +33,32 @@ import Testing
         #expect(try await b.inbox(r.id).text == "Testleri çalıştır")
         let chat = try #require(await b.link.chats.last { $0.sessionId == r.id })
         #expect(chat.author == .user && chat.delivery == .queued)
+        #expect(await b.service.session(r.id)?.info.name == "Testleri çalıştır")
+    }
+
+    @Test func runsWithoutTheApp() async throws {
+        let b = try await Bench()
+        b.starter.run("/c/Claude", "/c/Claude-2")
+        works(b)
+        b.starter.own.value = "a@example.com"
+        b.starter.accounts.value = ["/c/Claude": "a@example.com", "/c/Claude-2": "b@example.com"]
+        b.starter.onRun.value = b.starter.onOpen.value
+        b.link.phone(.startQuery)
+        #expect(try await eventually { await options(b) }.apps.map(\.needsMac) == [nil, true])
+        let r = StartRequest(projectId: "/tmp/proje", appId: "/c/Claude", text: "Merhaba")
+        b.link.phone(.start(r))
+        #expect(try await end(b).phase == .started)
+        #expect(b.starter.live.value == [r.id] && b.starter.opened.value.isEmpty)
+        #expect(await b.service.session(r.id)?.info.isInBackground == true)
+        #expect(try await b.inbox(r.id).text == "Merhaba")
+        // Its process ended by itself: the next message brings it back.
+        b.starter.live.value = []; b.processes.value = [:]
+        b.link.phone(.chat(ChatMessage(sessionId: r.id, author: .user, text: "Devam")))
+        _ = try await eventually { b.starter.live.value == [r.id] ? true : nil }
+        b.link.phone(.openOnMac(SessionRef(sessionId: r.id)))
+        _ = try await eventually { b.starter.opened.value == [.init(id: r.id, folder: "/c/Claude")] ? true : nil }
+        #expect(b.starter.live.value.isEmpty)
+        #expect(await b.service.session(r.id)?.info.isInBackground == nil)
     }
 
     @Test func startsWithoutAMessage() async throws {
@@ -103,6 +129,84 @@ import Testing
         #expect(await states(b).map(\.phase) == [.opening, .waitsForMac, .opening, .started])
     }
 
+    @Test func aNewProjectGetsAFolder() async throws {
+        let b = try await Bench()
+        works(b)
+        let r = StartRequest(projectId: nil, text: "Hava durumu uygulaması yap")
+        b.link.phone(.start(r))
+        #expect(try await end(b).phase == .started)
+        #expect(b.starter.folders.value == ["/tmp/hava-durumu-uygulamasi-yap"])
+        let named = StartRequest(projectId: nil, projectName: "Hava", text: "")
+        b.link.phone(.start(named))
+        _ = try await eventually { await states(b).first { $0.id == named.id && $0.phase == .started } }
+        #expect(b.starter.folders.value.last == "/tmp/Hava")
+        // Offered from now on, although Claude never asked about them.
+        b.link.phone(.startQuery)
+        #expect(try await eventually { await options(b) }.projects.map(\.name) == ["proje", "hava-durumu-uygulamasi-yap", "Hava"])
+        #expect(await b.service.session(named.id)?.info.name == "Hava")
+        #expect(b.starter.removed.value.isEmpty)
+    }
+
+    @Test func theFolderGoesWhenThereIsNoSession() async throws {
+        let b = try await Bench()
+        b.link.phone(.start(StartRequest(projectId: nil, projectName: "Hava", text: "Merhaba")))
+        #expect(try await end(b).failure == .noPlugin)
+        #expect(b.starter.removed.value == ["/tmp/Hava"])
+    }
+
+    @Test func startsWithAVoiceMessage() async throws {
+        let reads = Shared(0)
+        let b = try await Bench { $0.readVoice = { _, _, _, _ in reads.value += 1; return "Hava durumu uygulaması yap" } }
+        works(b)
+        let blob = await b.link.put(Data("ses".utf8))
+        let r = StartRequest(projectId: nil, text: "", attachments: [Attachment(id: blob, number: 1, name: "sesli-mesaj.m4a", mime: VoiceNote.mime, size: 3)], voice: VoiceNote(durationMs: 2_000, levels: [1, 2]))
+        b.link.phone(.start(r))
+        #expect(try await end(b).phase == .started)
+        #expect(b.starter.created.value == ["Hava durumu uygulaması yap"] && b.starter.folders.value == ["/tmp/hava-durumu-uygulamasi-yap"])
+        #expect(try await b.inbox(r.id).text.contains("Hava durumu uygulaması yap"))
+        let chat = try #require(await b.link.chats.last { $0.id == r.id })
+        #expect(reads.value == 1)
+        #expect(chat.voice?.durationMs == 2_000 && chat.text == "Hava durumu uygulaması yap")
+    }
+
+    @Test func namesOfFolders() {
+        #expect(ClaudeDesktop.folderName(from: "Giriş sayfasındaki ışığı düzelt, sonra dene") == "giris-sayfasindaki-isigi-duzelt")
+        #expect(ClaudeDesktop.folderName(from: "?!") == "yeni-proje")
+        #expect(ClaudeDesktop.folderName(" ../Hava: Durumu/ ") == "Hava Durumu")
+        #expect(ClaudeDesktop.folderName("..") == "")
+    }
+
+    @Test func makesFoldersNextToOthers() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("era-home-\(UUID().uuidString.prefix(6))").path
+        try FileManager.default.createDirectory(atPath: home + "/Documents", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        var d = ClaudeDesktop()
+        d.home = home
+        #expect(try await d.makeFolder("Hava", or: "") == home + "/Documents/Hava")
+        #expect(try await d.makeFolder("Hava", or: "") == home + "/Documents/Hava 2")
+        #expect(try await d.makeFolder("", or: "Selam") == home + "/Documents/selam")
+        FileManager.default.createFile(atPath: home + "/Documents/Hava/a", contents: nil)
+        d.removeIfEmpty(home + "/Documents/Hava"); d.removeIfEmpty(home + "/Documents/Hava 2")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home + "/Documents").sorted() == ["Hava", "selam"])
+    }
+
+    @Test func knowsWhatAnAccountHasUsed() async throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("era-claude-\(UUID().uuidString.prefix(6))").path
+        defer { try? FileManager.default.removeItem(atPath: app) }
+        func write(_ json: String, _ path: String) throws {
+            let u = URL(fileURLWithPath: "\(app)/\(path)")
+            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: u)
+        }
+        let copy = ClaudeCopy(process: ProcessMark(id: 1, startedAt: 1), folder: app)
+        #expect(await ClaudeDesktop().used(in: copy) == [])
+        try write(#"{"lastKnownAccountUuid":"ben"}"#, "config.json")
+        try write(#"{"cwd":"/a/.claude/worktrees/x","originCwd":"/a","lastActivityAt":5}"#, "claude-code-sessions/ben/is/local_1.json")
+        try write(#"{"cwd":"/b","lastActivityAt":9}"#, "claude-code-sessions/ben/is/local_2.json")
+        try write(#"{"cwd":"/c","lastActivityAt":7}"#, "claude-code-sessions/baskasi/is/local_3.json")
+        #expect(await ClaudeDesktop().used(in: copy) == ["/b", "/a"])
+    }
+
     @Test func aRefusalMakesNoSession() async throws {
         let b = try await Bench()
         b.starter.run("/c/Claude", "/c/Claude-2")
@@ -144,10 +248,12 @@ import Testing
         b.processes.value[71] = 5
         _ = try await b.service.handle(SocketCommand(cmd: "plugin.session", args: .object(["sessionId": .string("s1"), "cwd": .string("/tmp/proje"), "enabled": .bool(true), "online": .bool(true),
                                                                                            "pid": .int(71), "account": .string("a@example.com")])))
+        b.starter.usedFolders.value = ["/c/Claude": ["/gizli", "/tmp/proje"]]
         b.link.phone(.startQuery)
         let o = try await eventually { await options(b) }
-        #expect(o.projects.map(\.id) == ["/tmp/proje"])
+        #expect(o.projects.map(\.id) == ["/tmp/proje"] && o.newPlace == "/tmp")
         #expect(o.apps.map(\.name) == ["a@example.com", "Claude-2"])
+        #expect(o.apps.map(\.projects) == [["/tmp/proje"], []])
         #expect(o.apps.map(\.chats.count) == [1, 0])
     }
 
@@ -171,6 +277,7 @@ import Testing
     @Test func readsTheArgumentsOfAProcess() {
         let raw: [UInt8] = [3, 0, 0, 0] + Array("/a/Claude\0\0\0\0Claude\0--user-data-dir=/x y\0\0SECRET=1\0".utf8)
         #expect(ClaudeDesktop.arguments(in: raw[...]) == ["Claude", "--user-data-dir=/x y", ""])
+        #expect(ClaudeDesktop.environment(in: raw[...], "SECRET=") == "1" && ClaudeDesktop.environment(in: raw[...], "Claude") == nil)
         #expect(ClaudeDesktop.arguments(of: getpid()) == CommandLine.arguments)
     }
 
@@ -187,6 +294,6 @@ import Testing
         try JSONEncoder().encode(["projects": all]).write(to: URL(fileURLWithPath: "\(home)/.claude.json"))
         var d = ClaudeDesktop()
         d.home = home; d.configFolder = nil
-        #expect(await d.projects() == [StartProject(id: "\(home)/yeni", name: "yeni", place: "~"), StartProject(id: "\(home)/Documents/uygulama", name: "uygulama", place: "~/Documents")])
+        #expect(await d.projects(also: ["\(home)/eski"]) == [StartProject(id: "\(home)/yeni", name: "yeni", place: "~"), StartProject(id: "\(home)/Documents/uygulama", name: "uygulama", place: "~/Documents"), StartProject(id: "\(home)/eski", name: "eski", place: "~")])
     }
 }

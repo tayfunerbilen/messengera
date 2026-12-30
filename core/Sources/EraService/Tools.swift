@@ -41,12 +41,7 @@ enum Tools {
                 p.executableURL = URL(fileURLWithPath: path)
                 p.arguments = args
                 p.currentDirectoryURL = folder
-                // A script such as `claude` from npm finds its `node` next to itself.
-                let own = (path as NSString).deletingLastPathComponent
-                // Variables of a surrounding Claude session would change how `claude` behaves. Its login stays.
-                p.environment = ProcessInfo.processInfo.environment
-                    .filter { !$0.key.hasPrefix("CLAUDE") || ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"].contains($0.key) }
-                    .merging(["PATH": "\(own):\(searchPath)", "DISABLE_AUTOUPDATER": "1"]) { $1 }.merging(env) { $1 }
+                p.environment = environment(for: path).merging(env) { $1 }
                 p.standardInput = FileHandle.nullDevice
                 p.standardOutput = out
                 p.standardError = err
@@ -75,6 +70,15 @@ enum Tools {
             isUnwanted.set()
             lock.withLock { running.value?.terminate() }
         }
+    }
+
+    static func environment(for path: String) -> [String: String] {
+        // A script such as `claude` from npm finds its `node` next to itself.
+        let own = (path as NSString).deletingLastPathComponent
+        // Variables of a surrounding Claude session would change how `claude` behaves. Its login stays.
+        return ProcessInfo.processInfo.environment
+            .filter { !$0.key.hasPrefix("CLAUDE") || ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"].contains($0.key) }
+            .merging(["PATH": "\(own):\(searchPath)", "DISABLE_AUTOUPDATER": "1"]) { $1 }
     }
 
     private static var searchPath: String {

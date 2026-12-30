@@ -2,10 +2,22 @@ import CoreServices
 import Darwin
 import EraCore
 import Foundation
+import os
 
 /// What the service needs to begin a session on this Mac. Tests replace it.
 public protocol SessionStarter: Sendable {
-    func projects() async -> [StartProject]
+    /// `also`: folders that count although Claude has never asked about them.
+    func projects(also: [String]) async -> [StartProject]
+    /// The folders in which the account of this copy has worked, the last one first.
+    func used(in app: ClaudeCopy) async -> [String]
+    /// Nil while no session runs in it.
+    func account(in app: ClaudeCopy) async -> String?
+    /// Where new projects get their folders, and the same as the user reads it.
+    var newFolderPlace: String { get }
+    var newPlace: String { get }
+    /// With the name that the user gave, or one made of the first message.
+    func makeFolder(_ name: String, or text: String) async throws(StartProblem) -> String
+    func removeIfEmpty(_ folder: String)
     /// The copies of Claude that run, the oldest first.
     func apps() async -> [ClaudeCopy]
     /// The copy in which this process runs.
@@ -15,6 +27,13 @@ public protocol SessionStarter: Sendable {
     func canOpen(in app: ClaudeCopy) async -> Bool
     /// Makes a session that has calls switched on and nothing else. Claude does no work for it.
     func create(id: String, name: String, folder: String, claude: String?) async throws(StartProblem)
+    /// The account that `claude` itself uses. Nil: it is not signed in.
+    func ownAccount(claude: String?) async -> String?
+    /// Runs the session without the app, until `stop`.
+    func run(id: String, folder: String, claude: String, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem)
+    func isRunning(_ id: String) -> Bool
+    func stop(_ id: String) async
+    func stopAll() async
     /// Nil: no copy runs, so Claude is opened.
     func open(id: String, in app: ClaudeCopy?) async throws(StartProblem)
 }
@@ -51,13 +70,13 @@ public struct ClaudeDesktop: SessionStarter {
         var projects: [String: Project]?
     }
 
-    public func projects() async -> [StartProject] {
+    public func projects(also: [String]) async -> [StartProject] {
         let file = configFolder.map { $0 + "/.claude.json" } ?? home + "/.claude.json"
-        guard let data = FileManager.default.contents(atPath: file), let known = try? JSONDecoder().decode(Known.self, from: data) else { return [] }
+        let known = FileManager.default.contents(atPath: file).flatMap { try? JSONDecoder().decode(Known.self, from: $0) }
         let transcripts = (configFolder ?? home + "/.claude") + "/projects"
-        return (known.projects ?? [:])
-            // A session without a window never asks whether the folder is trusted, so only those count where the user said so.
-            .filter { $0.value.hasTrustDialogAccepted == true && isOwn($0.key) }.keys
+        // A session without a window never asks whether the folder is trusted, so only those count where the user said so.
+        let trusted = (known?.projects ?? [:]).filter { $0.value.hasTrustDialogAccepted == true }.keys
+        return Set(trusted).union(also).filter(isOwn)
             .map { (path: $0, at: lastUse($0, in: transcripts)) }
             .sorted { ($0.at, $1.path) > ($1.at, $0.path) }
             .prefix(40)
@@ -85,6 +104,87 @@ public struct ClaudeDesktop: SessionStarter {
             .compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }.max() ?? .distantPast
     }
 
+    // MARK: What an account has used
+
+    private struct Config: Decodable { var lastKnownAccountUuid: String? }
+    private struct Record: Decodable { var cwd, originCwd: String?; var lastActivityAt: Double? }
+    private struct Read { var changed: Date; var folder: String?; var at: Double }
+    /// The records are large, and only a few of them change.
+    private static let records = OSAllocatedUnfairLock<[String: Read]>(initialState: [:])
+
+    /// Claude keeps a record of every session, by account. Should it ever look different, the list is empty and the user sees all folders alike.
+    public func used(in app: ClaudeCopy) async -> [String] {
+        await offPool {
+            let files = FileManager.default, all = app.folder + "/claude-code-sessions"
+            let account = files.contents(atPath: app.folder + "/config.json").flatMap { try? JSONDecoder().decode(Config.self, from: $0) }?.lastKnownAccountUuid
+            guard let account, !account.isEmpty, !account.contains("/"), let found = files.enumerator(at: URL(fileURLWithPath: all + "/" + account), includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+            var last: [String: Double] = [:]
+            for case let file as URL in found where file.pathExtension == "json" && file.lastPathComponent.hasPrefix("local_") {
+                guard let changed = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { continue }
+                let known = Self.records.withLock { $0[file.path] }
+                let read = known.flatMap { $0.changed == changed ? $0 : nil } ?? {
+                    let r = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+                    return Read(changed: changed, folder: r?.originCwd ?? r?.cwd, at: r?.lastActivityAt ?? 0)
+                }()
+                Self.records.withLock { $0[file.path] = read }
+                if let f = read.folder { last[f] = max(last[f] ?? 0, read.at) }
+            }
+            return last.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map(\.key)
+        }
+    }
+
+    /// Claude gives every session the address of its account. Nothing else is taken from there.
+    public func account(in app: ClaudeCopy) async -> String? {
+        await offPool {
+            let name = "CLAUDE_CODE_USER_EMAIL="
+            let inside = Self.processes().filter { $0 != app.process.id && self.app(of: $0) == app }
+            // The latest one: the user may have changed the account.
+            return inside.compactMap(ProcessMark.init).sorted { $0.startedAt > $1.startedAt }.lazy
+                .compactMap { Self.data(of: $0.id).flatMap { Self.environment(in: $0[...], name) } }.first
+        }
+    }
+
+    // MARK: New folders
+
+    public var newFolderPlace: String { home + "/Documents" }
+    public var newPlace: String { "~/Documents" }
+
+    public func makeFolder(_ name: String, or text: String) async throws(StartProblem) -> String {
+        let given = Self.folderName(name), base = given.isEmpty ? Self.folderName(from: text) : given, place = newFolderPlace
+        let made = await offPool { () -> String? in
+            for n in 1...99 {
+                // The name that nobody gave looks like those that programmers give.
+                let path = place + "/" + base + (n == 1 ? "" : given.isEmpty ? "-\(n)" : " \(n)")
+                if mkdir(path, 0o755) == 0 { return path }
+                guard errno == EEXIST else { return nil }
+            }
+            return nil
+        }
+        guard let made else { throw StartProblem(.newFolder) }
+        return made
+    }
+
+    /// Never one with something in it.
+    public func removeIfEmpty(_ folder: String) { rmdir(folder) }
+
+    /// Fit for a folder, and otherwise as the user wrote it.
+    static func folderName(_ name: String) -> String {
+        let clean = String(String.UnicodeScalarView(name.unicodeScalars.map { $0 == "/" || $0 == ":" || CharacterSet.controlCharacters.contains($0) ? " " : $0 }))
+        return String(clean.split(whereSeparator: \.isWhitespace).joined(separator: " ").drop { $0 == "." || $0 == "-" || $0 == " " }.prefix(60)).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The first words, such as `giris-sayfasini-duzelt`.
+    static func folderName(from text: String) -> String {
+        let plain = text.replacingOccurrences(of: "ı", with: "i").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
+        let words = plain.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        var name = ""
+        for w in words.prefix(5) {
+            guard name.isEmpty || name.count + w.count < 32 else { break }
+            name += (name.isEmpty ? "" : "-") + w.prefix(32)
+        }
+        return name.isEmpty ? "yeni-proje" : name
+    }
+
     public func canRead(_ folder: String) async -> Bool {
         await offPool { (try? FileManager.default.contentsOfDirectory(atPath: folder)) != nil }
     }
@@ -92,9 +192,13 @@ public struct ClaudeDesktop: SessionStarter {
     // MARK: The running copies
 
     public func apps() async -> [ClaudeCopy] {
+        Self.processes().compactMap(copy).sorted { $0.process.startedAt < $1.process.startedAt }
+    }
+
+    private static func processes() -> [Int32] {
         var ids = [Int32](repeating: 0, count: Int(max(proc_listallpids(nil, 0), 0)) + 64)
         let n = proc_listallpids(&ids, Int32(ids.count * MemoryLayout<Int32>.size))
-        return ids.prefix(Int(max(n, 0))).compactMap(copy).sorted { $0.process.startedAt < $1.process.startedAt }
+        return Array(ids.prefix(Int(max(n, 0))))
     }
 
     public func app(of process: Int32) -> ClaudeCopy? {
@@ -118,15 +222,26 @@ public struct ClaudeDesktop: SessionStarter {
         return ClaudeCopy(process: mark, folder: given.map(String.init) ?? home + "/Library/Application Support/Claude")
     }
 
-    static func arguments(of id: Int32) -> [String] {
+    static func arguments(of id: Int32) -> [String] { data(of: id).map { arguments(in: $0[...]) } ?? [] }
+
+    private static func data(of id: Int32) -> [UInt8]? {
         var name = [CTL_KERN, KERN_PROCARGS2, id], size = 0
-        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
         var data = [UInt8](repeating: 0, count: size)
-        guard sysctl(&name, 3, &data, &size, nil, 0) == 0, size > 4 else { return [] }
-        return arguments(in: data.prefix(size))
+        guard sysctl(&name, 3, &data, &size, nil, 0) == 0, size > 4 else { return nil }
+        return Array(data.prefix(size))
     }
 
-    /// The number of arguments, the path of the program, padding, then the arguments and after them the environment, which stays unread.
+    /// One value of the environment. The others are not even turned into text: there are keys among them.
+    static func environment(in data: ArraySlice<UInt8>, _ name: String) -> String? {
+        let wanted = Array(name.utf8), count = arguments(in: data).count
+        guard data.count > 4 else { return nil }
+        let rest = data.dropFirst(4).drop { $0 != 0 }.drop { $0 == 0 }
+        return rest.split(separator: 0, maxSplits: Int.max, omittingEmptySubsequences: false).dropFirst(count).first { $0.starts(with: wanted) }
+            .map { String(decoding: $0.dropFirst(wanted.count), as: UTF8.self) }
+    }
+
+    /// The number of arguments, the path of the program, padding, then the arguments and after them the environment.
     static func arguments(in data: ArraySlice<UInt8>) -> [String] {
         guard data.count > 4 else { return [] }
         let count = data.prefix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
@@ -145,6 +260,21 @@ public struct ClaudeDesktop: SessionStarter {
         struct Result: Decodable { var num_turns: Int?; var result: String? }
         guard let r = try? JSONDecoder().decode(Result.self, from: o.out), r.num_turns == 0, r.result?.hasPrefix("callme:") == true else { throw StartProblem(.noPlugin) }
     }
+
+    public func ownAccount(claude: String?) async -> String? {
+        struct Status: Decodable { var loggedIn: Bool?; var email: String? }
+        guard let claude else { return nil }
+        let o = await Tools.run(claude, ["auth", "status", "--json"], timeout: 20)
+        guard let s = try? JSONDecoder().decode(Status.self, from: o.out), s.loggedIn == true else { return nil }
+        return s.email ?? ""
+    }
+
+    public func run(id: String, folder: String, claude: String, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
+        try BackgroundSessions.shared.run(id: id, folder: folder, claude: claude, onEnd: onEnd)
+    }
+    public func isRunning(_ id: String) -> Bool { BackgroundSessions.shared.isRunning(id) }
+    public func stop(_ id: String) async { await BackgroundSessions.shared.stop(id) }
+    public func stopAll() async { await BackgroundSessions.shared.stopAll() }
 
     /// macOS gives a link to the copy that was opened first. Any other one has to be spoken to directly, for which macOS asks the user once.
     public func canOpen(in app: ClaudeCopy) async -> Bool {

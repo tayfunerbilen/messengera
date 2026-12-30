@@ -21,6 +21,7 @@ actor DevPhone {
       {"cmd":"tap","requestId":"…","verdict":"allow","choiceId":"…","answers":{"q":["a"]},"text":"…","biometric":true}
                                            without requestId: the newest open request; "actionHash" and "decisionId" override
       {"cmd":"chat","sessionId":"…","text":"…","requestId":"…","quote":"<message id>","quoteText":"…","image":"/path.png"}
+      {"cmd":"start","name":"<new project>","text":"…","messageId":"<data folder of the copy of Claude>"}   {"cmd":"openOnMac","sessionId":"…"}
       {"cmd":"voice","sessionId":"…","wav":"/path.wav"}   or "text": a voice message
       {"cmd":"call","sessionId":"…","requestId":"…"}      the user calls; without requestId just to talk
       {"cmd":"settings","sessionId":"…","name":"…","pinned":true}
@@ -234,6 +235,16 @@ actor DevPhone {
             }
             try await send(.chat(m))
             return ["messageId": .string(m.id)]
+        case "start":
+            // "name" is the new project, "messageId" the copy of Claude.
+            let r = StartRequest(projectId: nil, projectName: c.name, appId: c.messageId, text: c.text ?? "")
+            try await send(.startQuery)
+            try await send(.start(r))
+            return ["sessionId": .string(r.id)]
+        case "openOnMac":
+            guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
+            try await send(.openOnMac(SessionRef(sessionId: s)))
+            return [:]
         case "voice":
             guard let client, let s = c.sessionId else { throw EraFailure("sessionId is required") }
             let wav = try await recording(c), base = folder.appendingPathComponent("files/voice-\(UUID().uuidString)")

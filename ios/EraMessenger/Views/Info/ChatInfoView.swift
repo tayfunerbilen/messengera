@@ -33,6 +33,7 @@ struct ChatInfoView: View {
                 }
                 KeptSection(thread: thread, onOpen: open)
                 SoundSection(thread: thread)
+                if thread.isInBackground { MacSection(session: session) }
                 Section {
                     // From the rows: `state` is not observed, and the switch would jump back.
                     PinRow(isPinned: model.store.rows.first { $0.id == session }?.isPinned == true) { model.setPinned($0, chat: session) }
@@ -205,6 +206,28 @@ private struct SoundSection: View {
                     InfoRow(title: "Aramalar", symbol: "phone.arrow.up.right", value: "\(calls.reduce(0) { $0 + $1.count })")
                 }
             }
+        }
+    }
+}
+
+/// Begun on the phone: the Claude app on the Mac does not have it yet.
+private struct MacSection: View {
+    @Environment(AppModel.self) private var model
+    let session: String
+    @State private var isAsking = false
+
+    var body: some View {
+        Section {
+            Button { isAsking = true } label: { InfoLabel(title: "Mac'te Claude'da aç", symbol: "macbook") }
+                .foregroundStyle(Color(.label))
+                .disabled(!model.link.isMacReachable)
+                .confirmationDialog("Mac'te Claude'da açılsın mı?", isPresented: $isAsking, titleVisibility: .visible) {
+                    Button("Mac'te aç") { model.openOnMac(session) }
+                } message: {
+                    Text("Sohbet orada kaldığı yerden devam eder. Buradan yeniden yazabilmen için önce Mac'te bir kez yazman gerekir.")
+                }
+        } footer: {
+            Text("Bu sohbet Mac'inde arka planda çalışıyor.").foregroundStyle(Color.meta)
         }
     }
 }

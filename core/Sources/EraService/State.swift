@@ -172,6 +172,10 @@ struct ServiceState: Codable, Sendable {
     var accounts: [String: String]?
     /// Sessions that begin on the Mac come to the phone by themselves.
     var startsAutomatically: Bool?
+    /// Folders that were made for new projects. Nobody was asked whether to trust them, because they began empty.
+    var madeFolders: [String]?
+    /// Sessions that Claude Code runs under this service, with the data folder of the copy of Claude that was chosen for them ("" for none).
+    var background: [String: String]?
 
     static let maxMessages = 400
     static let maxClosed = 40

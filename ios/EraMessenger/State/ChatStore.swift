@@ -195,6 +195,8 @@ final class ThreadModel: Identifiable {
     /// Its session takes calls, or a question waits that can be called about.
     fileprivate(set) var canCall = false
     fileprivate(set) var isPinned = false
+    /// It runs on the Mac without the Claude app, and can be opened there.
+    fileprivate(set) var isInBackground = false
     fileprivate(set) var isMuted = false
     /// The one pinned last at the end.
     fileprivate(set) var pinned: [PinnedMessage] = []
@@ -495,6 +497,8 @@ final class ChatStore {
         let settings = state.settings(t.id), isMuted = state.isMuted(t.id, now: now), canCall = (question != nil || state.canCall(t.id)) && status.kind != .refused, project = state.sessions[t.id]?.project ?? ""
         let pinned = settings.pinnedMessages.compactMap { state.message($0, in: t.id) }.map { PinnedMessage(id: $0.id, isMine: $0.author == .user, text: $0.summary, at: $0.createdAt) }
         if settings.isPinned != t.isPinned { t.isPinned = settings.isPinned }
+        let isInBackground = state.sessions[t.id]?.isInBackground == true
+        if isInBackground != t.isInBackground { t.isInBackground = isInBackground }
         if isMuted != t.isMuted { t.isMuted = isMuted }
         if canCall != t.canCall { t.canCall = canCall }
         if project != t.project { t.project = project }

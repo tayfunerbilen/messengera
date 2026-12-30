@@ -100,7 +100,6 @@ final class AppModel {
         isLive = demo == nil
         let link = demo == nil ? RelayLink() : RelayLink(status: demoStatus, isMacOnline: demoStatus == .connected && demoIsMacOnline, hasNetwork: demoHasNetwork)
         self.link = link
-        starts = SessionStarts(defaults: defaults) { [weak link] in link?.send($0, ttl: $1) }
         store = ChatStore(url: demo == nil ? dir.appending(path: "chats.json") : nil, state: demo)
         store.problem = link.problem
         calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults)
@@ -111,6 +110,21 @@ final class AppModel {
             guard let link else { throw RelayError.offline }
             return try await link.download(id)
         }
+        starts = SessionStarts(defaults: defaults) { [weak link, images] m, files in
+            var m = m
+            for f in files { try await images.keep(f.data, as: f.id) }
+            for f in files {
+                guard let link else { throw RelayError.offline }
+                let blob = try await link.upload(f.data)
+                await images.uploaded(f.id, as: blob)
+                for i in m.attachments.indices {
+                    if m.attachments[i].id == f.id { m.attachments[i].id = blob }
+                    if m.attachments[i].poster == f.id { m.attachments[i].poster = blob }
+                }
+                await images.forget(waiting: f.id)
+            }
+            return m
+        } send: { [weak link] in link?.send($0, ttl: $1) }
         calls.onStarted = { [weak self] in self?.followCall() }
         calls.onEnded = { [weak self] in self?.callEnded($0) }
         calls.onMissed = { [weak self] r in self?.store.update { $0.add(CallRecord(missed: r)) } }
@@ -270,6 +284,11 @@ final class AppModel {
             if r.requestId == callRequestId { calls.receive(m) }
         case .startOptions, .startState, .startSettings:
             starts.receive(m)
+            if let new = starts.started {
+                starts.started = nil
+                // Whoever is busy elsewhere finds it at the top of the list.
+                if chat == Self.newChat { open(session: new) }
+            }
         default:
             if case .snapshot(let s) = m { starts.receive(s) }
             if case .snapshot(let s) = m { Voices.keep(s.voices ?? [], defaults) }
@@ -335,7 +354,7 @@ final class AppModel {
     /// Returns a text for the user when the message cannot be sent like this.
     func send(_ text: String, photos: [OutgoingPhoto] = [], to session: String) async -> String? {
         guard !text.trimmed.isEmpty || !photos.isEmpty else { return nil }
-        guard store.canSend(session) else { return Self.closed }
+        guard session == Self.newChat || store.canSend(session) else { return Self.closed }
         var m = message(to: session)
         m.text = text.trimmed
         m.attachments = photos.enumerated().map { i, p in
@@ -345,15 +364,48 @@ final class AppModel {
                 Attachment(id: p.id, number: i + 1, name: "fotoğraf-\(i + 1).jpg", mime: "image/jpeg", size: p.data.count, width: p.width, height: p.height)
             }
         }
+        if session == Self.newChat {
+            let problem = await start(m, files: photos.flatMap(\.files))
+            if problem == nil { startedPhotos = photos }
+            return problem
+        }
         return await send(m, files: photos.flatMap(\.files)).map { refused(m, $0) }
     }
 
     func send(_ r: VoiceRecorder.Recording, to session: String) async -> String? {
-        guard store.canSend(session) else { return Self.closed }
+        guard session == Self.newChat || store.canSend(session) else { return Self.closed }
         var m = message(to: session)
         m.voice = r.note
         m.attachments = [Attachment(id: UUID().uuidString.lowercased(), number: 1, name: "sesli-mesaj.m4a", mime: VoiceNote.mime, size: r.data.count)]
+        if session == Self.newChat {
+            startedPhotos = []
+            return await start(m, files: [(m.attachments[0].id, r.data)])
+        }
         return await send(m, files: [(m.attachments[0].id, r.data)]).map { refused(m, $0) }
+    }
+
+    // MARK: A new chat
+
+    /// Stands for the chat that is being begun, wherever the id of a chat is asked for. Its draft and its pictures are kept like those of the others.
+    static let newChat = "new"
+    @ObservationIgnored private var startedPhotos: [OutgoingPhoto] = []
+
+    private func start(_ message: ChatMessage, files: [SessionStarts.File]) async -> String? {
+        var m = message
+        m.sessionId = m.id
+        guard m.text.count <= ChatMessage.maxText, RelayClient.fits(.chat(m)) else { return Self.tooLong }
+        do { for f in files { try await images.keep(f.data, as: f.id) } } catch { return Self.noRoom }
+        starts.start(m, files: files)
+        return nil
+    }
+
+    /// Puts the message that did not get through back into the field.
+    func editNewChat() {
+        guard let m = starts.takeBack() else { return }
+        store.setDraft(m.text, in: Self.newChat)
+        store.thread(Self.newChat).photos = startedPhotos
+        startedPhotos = []
+        Task { [images] in for file in m.attachments.flatMap(\.blobs) { await images.forget(waiting: file) } }
     }
 
     /// Takes the quote along that stands above the message field.
@@ -477,6 +529,9 @@ final class AppModel {
         // Later the step is over anyway.
         if isLive { link.send(.chatUrgent(ChatUrgent(sessionId: session, messageId: message)), ttl: 120) }
     }
+
+    /// The Claude app on the Mac takes the chat over.
+    func openOnMac(_ session: String) { link.send(.openOnMac(SessionRef(sessionId: session)), ttl: 60) }
 
     static let tooLong = "Mesaj çok uzun"
     static let closed = "Mesaj gönderilemedi"

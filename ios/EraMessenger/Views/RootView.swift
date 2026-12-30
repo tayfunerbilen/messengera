@@ -72,7 +72,9 @@ private struct ChatsTab: View {
                 .toolbar(tabBar, for: .tabBar)
         } detail: {
             NavigationStack {
-                if let chat = model.chat {
+                if model.chat == AppModel.newChat {
+                    NewChatView(thread: model.store.thread(AppModel.newChat)).toolbar(tabBar, for: .tabBar)
+                } else if let chat = model.chat {
                     ThreadView(thread: model.store.thread(chat), isInfoShown: $isInfoShown)
                         .id(chat)
                         .toolbar(tabBar, for: .tabBar)

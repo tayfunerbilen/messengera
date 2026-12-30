@@ -6,38 +6,47 @@ import Observation
 @MainActor @Observable
 final class SessionStarts {
     enum Progress: Equatable {
-        case opening, waitsForMac
+        case sending, opening, waitsForMac
         case failed(String)
         var isRunning: Bool { if case .failed = self { false } else { true } }
     }
+    typealias File = (id: String, data: Data)
 
     /// Nil while no Mac has told: an older one cannot start sessions.
     private(set) var settings: StartSettings? { didSet { defaults.set(settings?.isAutomatic, forKey: Self.settingsKey) } }
     private(set) var options: StartOptions?
+    /// The first message of a chat that is on its way, or did not get through.
+    private(set) var message: ChatMessage?
     private(set) var progress: Progress?
     /// The chat that has just been started and waits to be opened.
     var started: String?
-    /// What the user chose, kept for the next time.
-    var project: String? { didSet { defaults.set(project, forKey: Self.projectKey) } }
+    /// The chosen folder. Nil is a new project, and that is how every new chat begins.
+    var project: String?
+    var projectName = ""
+    /// Kept for the next time.
     var app: String? { didSet { defaults.set(app, forKey: Self.appKey) } }
 
+    /// The message as it was written, for another try.
+    @ObservationIgnored private var original: (message: ChatMessage, files: [File])?
     @ObservationIgnored private var request: StartRequest?
     /// The Mac has never said a word about the request.
     @ObservationIgnored private var isUnheard = false
     @ObservationIgnored private var patience: Task<Void, Never>?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let send: (Message, TimeInterval) -> Void
-    private static let settingsKey = "starts.automatic", projectKey = "starts.project", appKey = "starts.app"
+    /// Brings the files to the relay and returns the message with their new names.
+    @ObservationIgnored private let upload: (ChatMessage, [File]) async throws -> ChatMessage
+    private static let settingsKey = "starts.automatic", appKey = "starts.app"
     /// Older than this it would surprise: the user has long done something else.
     private static let life: TimeInterval = 60
 
     var isPossible: Bool { settings != nil }
 
-    init(defaults: UserDefaults, send: @escaping (Message, TimeInterval) -> Void) {
+    init(defaults: UserDefaults, upload: @escaping (ChatMessage, [File]) async throws -> ChatMessage = { m, _ in m }, send: @escaping (Message, TimeInterval) -> Void) {
         self.defaults = defaults
+        self.upload = upload
         self.send = send
         settings = (defaults.object(forKey: Self.settingsKey) as? Bool).map(StartSettings.init)
-        project = defaults.string(forKey: Self.projectKey)
         app = defaults.string(forKey: Self.appKey)
     }
 
@@ -45,9 +54,25 @@ final class SessionStarts {
 
     func ask() { send(.startQuery, Self.life) }
 
-    var chosenProject: StartProject? { options.flatMap { o in o.projects.first { $0.id == project } ?? o.projects.first } }
+    /// Nil: a new project.
+    var chosenProject: StartProject? { options.flatMap { o in o.projects.first { $0.id == project } ?? (o.newPlace == nil ? o.projects.first : nil) } }
     /// Nil when there is nothing to choose.
     var chosenApp: ClaudeApp? { options.flatMap { o in o.apps.count < 2 ? nil : o.apps.first { $0.id == app } ?? o.apps.first } }
+    private var currentApp: ClaudeApp? { chosenApp ?? options?.apps.first }
+
+    /// The projects in which the chosen account has worked, the last one first, and all others.
+    var projects: (used: [StartProject], others: [StartProject]) {
+        let all = options?.projects ?? [], byId = Dictionary(all.map { ($0.id, $0) }) { a, _ in a }
+        let used = (currentApp?.projects ?? []).compactMap { byId[$0] }, known = Set(used.map(\.id))
+        return (used, all.filter { !known.contains($0.id) })
+    }
+
+    /// Those that can be chosen without the whole list.
+    var nearProjects: [StartProject] {
+        let (used, others) = projects, near = Array((used.isEmpty ? others : used).prefix(3))
+        guard let chosen = chosenProject, !near.contains(chosen) else { return near }
+        return [chosen] + near.prefix(2)
+    }
 
     func setAutomatic(_ on: Bool) {
         settings = StartSettings(isAutomatic: on)
@@ -56,27 +81,63 @@ final class SessionStarts {
 
     // MARK: Starting
 
-    func start(_ text: String) {
-        guard progress?.isRunning != true, let project = chosenProject else { return }
-        let new = StartRequest(projectId: project.id, appId: chosenApp?.id ?? options?.apps.first?.id, text: text.trimmed)
-        // The Mac may have got the last one after all: with the same id it cannot become two chats.
-        if let r = request, isUnheard, (r.projectId, r.appId, r.text) == (new.projectId, new.appId, new.text) { send(.start(r), Self.life) } else {
-            request = new
-            send(.start(new), Self.life)
+    /// `files` belong to the attachments of the message. Its id becomes the one of the session.
+    func start(_ m: ChatMessage, files: [File] = []) {
+        guard progress?.isRunning != true, options != nil else { return }
+        original = (m, files)
+        // On another try the pictures on the screen stay what they are.
+        if message == nil { message = m }
+        request = nil
+        progress = .sending
+        Task {
+            guard let ready = try? await upload(m, files) else { return end(.failed("Mesaj gönderilemedi. Bağlantını kontrol et.")) }
+            guard original?.message.id == m.id else { return }
+            message = ready
+            ask(for: StartRequest(id: m.id, projectId: chosenProject?.id, projectName: name, appId: currentApp?.id, text: ready.text,
+                                  attachments: ready.attachments.isEmpty ? nil : ready.attachments, voice: ready.voice))
         }
-        self.project = project.id
+    }
+
+    private var name: String? { chosenProject != nil || projectName.trimmed.isEmpty ? nil : projectName.trimmed }
+
+    private func ask(for r: StartRequest) {
+        request = r
         if let app = chosenApp { self.app = app.id }
+        send(.start(r), Self.life)
         isUnheard = true
         progress = .opening
         wait(25)
+    }
+
+    /// After a failure, with what is chosen now.
+    func tryAgain() {
+        guard progress?.isRunning == false, let original else { return }
+        // The Mac may have got the last one after all: with the same id it cannot become two chats.
+        if let r = request, isUnheard, (r.projectId, r.projectName, r.appId) == (chosenProject?.id, name, currentApp?.id) { return ask(for: r) }
+        // Refused for good, and its files may be gone from the relay.
+        var m = original.message, names: [String: String] = [:]
+        m.id = UUID().uuidString.lowercased()
+        m.sessionId = m.id
+        for f in original.files { names[f.id] = UUID().uuidString.lowercased() }
+        for i in m.attachments.indices {
+            m.attachments[i].id = names[m.attachments[i].id] ?? m.attachments[i].id
+            m.attachments[i].poster = m.attachments[i].poster.map { names[$0] ?? $0 }
+        }
+        progress = nil
+        start(m, files: original.files.map { (names[$0.id] ?? $0.id, $0.data) })
+    }
+
+    /// Returns the message that did not get through, so that it can be changed.
+    func takeBack() -> ChatMessage? {
+        guard progress?.isRunning == false else { return nil }
+        defer { (original, message, request, progress, isUnheard) = (nil, nil, nil, nil, false) }
+        return original?.message
     }
 
     /// The connection was gone meanwhile, and what the Mac said with it.
     func connected() {
         if let request, progress?.isRunning == true { send(.start(request), Self.life) }
     }
-
-    func forgetFailure() { if progress?.isRunning == false { progress = nil } }
 
     func receive(_ s: Snapshot) {
         settings = s.starts
@@ -100,7 +161,10 @@ final class SessionStarts {
         case .waitsForMac:
             progress = .waitsForMac
             wait(180)
-        case .started: end(nil); started = s.id
+        case .started:
+            end(nil)
+            (original, message, project, projectName) = (nil, nil, nil, "")
+            started = s.id
         case .failed: end(.failed(Self.words(s.failure)))
         }
     }
@@ -125,6 +189,7 @@ final class SessionStarts {
         case .folderAccess: "Mac'in bu klasöre izin vermedi. Mac'inde Sistem Ayarları'ndan izin ver."
         case .appClosed: "Seçtiğin Claude Mac'inde kapanmış"
         case .appAccess: "Mac'in bu hesaba izin vermedi. Mac'inde Sistem Ayarları'ndan izin ver."
+        case .newFolder: "Mac'in yeni proje için klasör açamadı"
         case .noClaude: "Mac'inde Claude Code bulunamadı"
         case .noPlugin: "Mac'indeki Claude'da callme eklentisi yok"
         case .notOpened: "Claude sohbeti açmadı. Mac'inde açık olduğuna bak."
@@ -135,6 +200,7 @@ final class SessionStarts {
     func reset() {
         patience?.cancel()
         (settings, options, progress, started, project, app, request, isUnheard) = (nil, nil, nil, nil, nil, nil, nil, false)
+        (original, message, projectName) = (nil, nil, "")
     }
 
     #if DEBUG
@@ -142,14 +208,16 @@ final class SessionStarts {
         settings = StartSettings(isAutomatic: false)
         guard screen != "new-chat-loading" else { return }
         let names = ["demir-tasarim-web", "fatura-api", "kargo-bot", "basvuru-otomasyonu", "rapor-araci", "yedek"]
-        let personal = ClaudeApp(id: "a", name: "ayse@ornek.com", chats: ["Ana sayfa yenileme", "Kargo takip botu"]), work = ClaudeApp(id: "b", name: "ayse@demirtasarim.com", chats: [])
-        options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: "~/Projeler") }, apps: screen == "new-chat" ? [personal] : [personal, work])
-        switch screen {
-        case "new-chat-opening": progress = .opening
-        case "new-chat-mac": progress = .waitsForMac
-        case "new-chat-failed": progress = .failed(Self.words(.notOpened))
-        default: break
-        }
+        let personal = ClaudeApp(id: "a", name: "ayse@ornek.com", chats: [], projects: ["kargo-bot", "basvuru-otomasyonu"])
+        let work = ClaudeApp(id: "b", name: "ayse@demirtasarim.com", chats: [], projects: ["demir-tasarim-web", "fatura-api", "rapor-araci", "yedek"], needsMac: true)
+        options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: "~/Projeler") }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents")
+        app = "b"
+        if screen == "new-chat-project" { project = "fatura-api" }
+        guard ["new-chat-opening", "new-chat-mac", "new-chat-failed"].contains(screen) else { return }
+        message = ChatMessage(sessionId: "demo", author: .user, text: "Müşterilerin randevu alabildiği basit bir site yap. Taslağı fotoğrafta.",
+                              attachments: [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: "taslak.png", mime: "image/png", size: 240_000, width: 1200, height: 900)], delivery: .sending)
+        original = (message!, [])
+        progress = screen == "new-chat-mac" ? .waitsForMac : screen == "new-chat-failed" ? .failed(Self.words(.notOpened)) : .opening
     }
     #endif
 }

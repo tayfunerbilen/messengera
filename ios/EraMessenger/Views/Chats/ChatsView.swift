@@ -13,7 +13,6 @@ struct ChatsView: View {
     /// Here and not in the row: with the keyboard open the row may be gone.
     @State private var renaming: ChatRow?
     @State private var chosen = ChatFilter.all
-    @State private var isStarting = false
 
     private struct Found { var query: String, chats: Set<String>, messages: [SearchHit] }
     private struct Query: Equatable { var text: String, chats: Int }
@@ -67,20 +66,16 @@ struct ChatsView: View {
         .toolbar(removing: .sidebarToggle)
         .toolbar {
             if model.starts.isPossible {
-                ToolbarItem(placement: .primaryAction) { Button("Yeni sohbet", systemImage: "plus") { isStarting = true } }
+                ToolbarItem(placement: .primaryAction) { Button("Yeni sohbet", systemImage: "plus") { model.open(session: AppModel.newChat) } }
             }
         }
-        .modifier(NewChatSheet(isPresented: $isStarting))
         .task(id: model.link.problem) {
             // Otherwise every opening of the app would flash "Bağlanıyor…".
             if model.link.problem != nil { try? await Task.sleep(for: .seconds(1)) }
             if !Task.isCancelled { problem = model.link.problem }
         }
         #if DEBUG
-        .onAppear {
-            if let text = Demo.search { search = text }
-            if Demo.screen?.hasPrefix("new-chat") == true { isStarting = true }
-        }
+        .onAppear { if let text = Demo.search { search = text } }
         #endif
     }
 

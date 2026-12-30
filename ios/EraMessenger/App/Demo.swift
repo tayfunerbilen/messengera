@@ -6,7 +6,7 @@ import UIKit
 ///
 /// Screens: chats, chats-all, mac-offline, search-all, search-none, loading, empty, thread, long, high, question, form, stopped, answered, viewer, calls, call, call-connecting, call-images, call-high,
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
-/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-accounts, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
+/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-projects, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
 /// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
@@ -71,7 +71,10 @@ enum Demo {
             m.chat = site
             m.store.update { $0.decided(design.decision(.choice(design.choices[1]), now: .now - 90_000)) }
             if screen == "offline" { m.chat = nil }
-        case "new-chat", "new-chat-accounts", "new-chat-loading", "new-chat-opening", "new-chat-mac", "new-chat-failed", "settings": m.starts.demo(screen)
+        case "settings": m.starts.demo(screen)
+        case _ where screen.hasPrefix("new-chat"):
+            m.starts.demo(screen)
+            m.chat = AppModel.newChat
         case "chats-all": m.showEveryRow()
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls
@@ -80,6 +83,7 @@ enum Demo {
             m.chat = site
             if screen != "info-files" { for id in ["m1", "m2", "m4"] { m.setPinned(true, message: id, in: site) } }
             if ["info-pins", "info-photos"].contains(screen) { InfoDemo.fill(m, site) }
+            if screen == "info" { m.store.update { if var i = $0.sessions[site] { i.isInBackground = true; $0.apply(.session(i)) } } }
             if screen.hasSuffix("files") { fillFiles(m, site) }
             if screen == "info-calls" { m.mute(site, until: .distantFuture) }
         case "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings

@@ -133,13 +133,24 @@ final class FakeStarter: SessionStarter, @unchecked Sendable {
     let onOpen = Shared<(@Sendable (String) async throws -> Void)?>(nil)
     let problem = Shared<StartProblem?>(nil)
 
-    func projects() async -> [StartProject] { [StartProject(id: "/tmp/proje", name: "proje", place: "/tmp")] }
+    let usedFolders = Shared<[String: [String]]>([:]), accounts = Shared<[String: String]>([:])
+    /// Folders in which sessions were created, and those that were taken away again.
+    let folders = Shared<[String]>([]), removed = Shared<[String]>([])
+
+    func projects(also: [String]) async -> [StartProject] { (["/tmp/proje"] + also).map { StartProject(id: $0, name: ($0 as NSString).lastPathComponent, place: "/tmp") } }
+    func used(in app: ClaudeCopy) async -> [String] { usedFolders.value[app.folder] ?? [] }
+    func account(in app: ClaudeCopy) async -> String? { accounts.value[app.folder] }
+    var newFolderPlace: String { "/tmp" }
+    var newPlace: String { "/tmp" }
+    func makeFolder(_ name: String, or text: String) async throws(StartProblem) -> String { "/tmp/" + (name.isEmpty ? ClaudeDesktop.folderName(from: text) : name) }
+    func removeIfEmpty(_ folder: String) { removed.value.append(folder) }
     func apps() async -> [ClaudeCopy] { running.value }
     func app(of process: Int32) -> ClaudeCopy? { homes.value[process].flatMap { f in running.value.first { $0.folder == f } } }
     func canRead(_ folder: String) async -> Bool { try? await Task.sleep(for: takes.value); return mayRead.value }
     func canOpen(in app: ClaudeCopy) async -> Bool { mayOpen.value }
     func create(id: String, name: String, folder: String, claude: String?) async throws(StartProblem) {
         created.value.append(name)
+        folders.value.append(folder)
         try? await onCreate.value?(id)
     }
     func open(id: String, in app: ClaudeCopy?) async throws(StartProblem) {
@@ -147,6 +158,16 @@ final class FakeStarter: SessionStarter, @unchecked Sendable {
         opened.value.append(Opened(id: id, folder: app?.folder))
         try? await onOpen.value?(id)
     }
+    /// Nil: every session goes to the app.
+    let own = Shared<String?>(nil), live = Shared<[String]>([]), onRun = Shared<(@Sendable (String) async throws -> Void)?>(nil)
+    func ownAccount(claude: String?) async -> String? { own.value }
+    func run(id: String, folder: String, claude: String, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
+        live.value.append(id)
+        try? await onRun.value?(id)
+    }
+    func isRunning(_ id: String) -> Bool { live.value.contains(id) }
+    func stop(_ id: String) async { live.value.removeAll { $0 == id } }
+    func stopAll() async { live.value = [] }
     func run(_ folders: String...) { running.value = folders.enumerated().map { ClaudeCopy(process: ProcessMark(id: Int32(900 + $0), startedAt: UInt64($0 + 1)), folder: $1) } }
 }
 

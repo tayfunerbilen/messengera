@@ -302,6 +302,8 @@ public enum Message: Sendable, Hashable {
     /// What can be started? Answered with `startOptions`.
     case startQuery
     case start(StartRequest)
+    /// Go on in the Claude app.
+    case openOnMac(SessionRef)
     // Both ways
     case startSettings(StartSettings)
     case chat(ChatMessage)
@@ -314,7 +316,7 @@ extension Message: Codable {
     private enum Kind: String, Codable {
         case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
-        case startOptions, startState, startQuery, start, startSettings
+        case startOptions, startState, startQuery, start, startSettings, openOnMac
     }
 
     public init(from decoder: Decoder) throws {
@@ -346,6 +348,7 @@ extension Message: Codable {
         case .startState: self = .startState(try body(StartState.self))
         case .startQuery: self = .startQuery
         case .start: self = .start(try body(StartRequest.self))
+        case .openOnMac: self = .openOnMac(try body(SessionRef.self))
         case .startSettings: self = .startSettings(try body(StartSettings.self))
         }
     }
@@ -381,6 +384,7 @@ extension Message: Codable {
         case .startState(let b): try put(.startState, b)
         case .startQuery: try c.encode(Kind.startQuery, forKey: .type)
         case .start(let b): try put(.start, b)
+        case .openOnMac(let b): try put(.openOnMac, b)
         case .startSettings(let b): try put(.startSettings, b)
         }
     }

@@ -94,6 +94,11 @@ public actor Service {
     var lastRev: Int64 = 0
     /// How it goes with the sessions that the phone has started since the service runs.
     var starts: [String: StartState] = [:]
+    /// Sessions in the background that are being started or handed over.
+    var waking: Set<String> = []
+    var isStopping = false
+    /// Voice messages that were written down before their chat was there, by the id of the message.
+    var heard: [String: String] = [:]
     /// Messages the user wants read now, until the session has been told.
     private var urgent: Set<String> = []
     /// Requests that are being made, by the id that the caller gave them.
@@ -176,12 +181,16 @@ public actor Service {
         for i in state.sessions.indices where state.sessions[i].offlineSince != nil { state.sessions[i].offlineSince = now }
         for i in state.requests.indices where state.requests[i].needsWaiter { state.requests[i].waiterGoneSince = now }
         if state.phone != nil { sendSnapshot() }
+        resumeBackground()
         log.write("service started, \(state.requests.filter { $0.request.status.isOpen }.count) open requests")
         changed()
     }
 
     public func stop() async {
         timer?.cancel(); timer = nil
+        isStopping = true
+        // While the service still answers, so that they can say goodbye.
+        await deps.starter.stopAll()
         preparing.values.forEach { $0() }
         for c in leaving.values { settleTold(c) }
         if let c = call {
@@ -332,6 +341,7 @@ public actor Service {
         case .startQuery: Task { await self.tellStartOptions() }
         case .start(let r): start(r)
         case .startSettings(let s): change(s)
+        case .openOnMac(let r): openOnMac(r.sessionId)
         case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
@@ -973,6 +983,7 @@ public actor Service {
         }
         if stored.isArriving == true { fetch(m.id) }
         feedInbox(m.sessionId)
+        wake(m.sessionId)
         changed()
     }
     private static let maxFile = 14 << 20
@@ -1029,11 +1040,11 @@ public actor Service {
                 post(.chat(state.messages[i].message))
                 changed()
             }
-            let file = home.temp.appendingPathComponent("\(UUID().uuidString).m4a")
-            defer { try? FileManager.default.removeItem(at: file) }
             let context = Array(state.messages.map(\.message).filter { $0.sessionId == m.sessionId && $0.id != id }.suffix(12))
-            guard let sound = parts.first, (try? SafeFile.write(sound, to: file)) != nil else { return fetched(id, nil) }
-            result.text = await deps.readVoice(file, session(m.sessionId)?.info.name ?? "", context, config.voice(home: home)) ?? ""
+            if let known = heard.removeValue(forKey: id) { result.text = known } else {
+                guard let sound = parts.first, let text = await write(down: sound, name: session(m.sessionId)?.info.name ?? "", context: context) else { return fetched(id, nil) }
+                result.text = text
+            }
         } else {
             let home = home, files = Array(zip(m.attachments.map(\.kind), parts))
             result = await Task.detached {
@@ -1052,6 +1063,14 @@ public actor Service {
         // The phone keeps its own copy.
         let l = link
         for blob in m.attachments.flatMap(\.blobs) { try? await l?.deleteBlob(blob) }
+    }
+
+    /// Nil when it could not be kept, empty when nobody understood it.
+    func write(down sound: Data, name: String, context: [ChatMessage]) async -> String? {
+        let file = home.temp.appendingPathComponent("\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (try? SafeFile.write(sound, to: file)) != nil else { return nil }
+        return await deps.readVoice(file, name, context, config.voice(home: home)) ?? ""
     }
 
     private struct Fetched: Sendable {
