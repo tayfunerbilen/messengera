@@ -72,7 +72,8 @@ export class Reporter {
     this.seen = key
     this.changedAt ??= now
     let due = this.lastAt + (this.failures > 0 ? BACK_OFF_MS[Math.min(this.failures, BACK_OFF_MS.length) - 1]! : PAUSE_MS)
-    if (this.failures === 0 && this.sent?.phase === 'working' && activity.phase === 'working') {
+    // In a list nothing flashes up: every step stays there.
+    if (this.failures === 0 && this.sent?.phase === 'working' && activity.phase === 'working' && !activity.groups) {
       due = Math.max(due, Math.min(this.seenAt + PAUSE_MS, this.changedAt + LONGEST_FREEZE_MS))
     }
     if (this.failures === 0 && this.sent?.phase === 'working' && activity.phase === 'idle') due = Math.max(due, this.seenAt + GAP_MS)

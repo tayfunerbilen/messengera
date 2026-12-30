@@ -15,6 +15,7 @@ struct ThreadLine: Identifiable, Equatable {
         // An older Mac sends a note when a call ends without a decision. The call itself stands there already.
         for item in items where !item.isNeedless {
             var gap = item.side == nil ? 16.0 : 12
+            if case .steps = item.kind { gap = 8 } else if case .steps = out.last?.item.kind, item.side != nil { gap = 8 }
             if let last = out.last?.item, let side = item.side, last.side == side {
                 let isClose = item.at - last.at < 5 * 60_000 && !last.hasSomethingBelow
                 gap = isClose ? 2 : 8
@@ -32,7 +33,7 @@ extension ThreadItem {
     /// Nil for what stands in the middle.
     var side: Side? {
         switch kind {
-        case .day, .unread: nil
+        case .day, .unread, .steps: nil
         case .message(let m, _): m.author == .system ? nil : m.author == .user ? .mine : .theirs
         case .card: .theirs
         case .answer: .mine
@@ -51,6 +52,7 @@ extension ThreadItem {
     fileprivate var at: Millis {
         switch kind {
         case .day, .unread: 0
+        case .steps(let g): g.since
         case .message(let m, _): m.createdAt
         case .card(let c): c.request.createdAt
         case .answer(let a): a.at

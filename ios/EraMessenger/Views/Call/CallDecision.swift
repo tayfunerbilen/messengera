@@ -135,7 +135,7 @@ struct CallQuestion: View {
                 case .question: Text(AgentText.styled(line.text)).fontWeight(request.risk == .high ? .regular : .semibold)
                 case .detail where isCode:
                     // Larger letters would break every second word of a command.
-                    Text(verbatim: line.text).font(.command).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    Text(CodeText.styled(line.text, of: request)).font(.command).dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 case .detail: Text(isAgentText ? AgentText.styled(line.text) : AttributedString(line.text))
                 }
             }

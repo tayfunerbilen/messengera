@@ -33,7 +33,7 @@ struct ChatInfoView: View {
                 }
                 KeptSection(thread: thread, onOpen: open)
                 SoundSection(thread: thread)
-                if thread.isInBackground { MacSection(session: session) }
+                if thread.isInBackground { MacSection(session: session, permissions: thread.permissions) }
                 Section {
                     // From the rows: `state` is not observed, and the switch would jump back.
                     PinRow(isPinned: model.store.rows.first { $0.id == session }?.isPinned == true) { model.setPinned($0, chat: session) }
@@ -214,9 +214,19 @@ private struct SoundSection: View {
 private struct MacSection: View {
     @Environment(AppModel.self) private var model
     let session: String
+    let permissions: PermissionMode
     @State private var isAsking = false
 
     var body: some View {
+        Section {
+            PermissionMenu(mode: permissions) { model.setPermissions($0, of: session) } row: {
+                InfoRow(title: "İzinler", symbol: permissions.symbol, value: permissions.title, hasMenu: true)
+            }
+            .foregroundStyle(Color(.label))
+            .disabled(!model.link.isMacReachable)
+        } footer: {
+            Text(verbatim: permissions.meaning).foregroundStyle(Color.meta)
+        }
         Section {
             Button { isAsking = true } label: { InfoLabel(title: "Mac'te Claude'da aç", symbol: "macbook") }
                 .foregroundStyle(Color(.label))

@@ -53,10 +53,12 @@ public struct StartRequest: Codable, Sendable, Hashable, Identifiable {
     public var text: String
     public var attachments: [Attachment]?
     public var voice: VoiceNote?
+    /// Nil: `.ask`.
+    public var permissions: PermissionMode?
     public init(id: String = UUID().uuidString.lowercased(), projectId: String?, projectName: String? = nil, appId: String? = nil, text: String,
-                attachments: [Attachment]? = nil, voice: VoiceNote? = nil) {
+                attachments: [Attachment]? = nil, voice: VoiceNote? = nil, permissions: PermissionMode? = nil) {
         self.id = id; self.projectId = projectId; self.projectName = projectName; self.appId = appId; self.text = text
-        self.attachments = attachments; self.voice = voice
+        self.attachments = attachments; self.voice = voice; self.permissions = permissions
     }
 }
 
@@ -93,6 +95,22 @@ public struct StartState: Codable, Sendable, Hashable, Identifiable {
     public var phase: Phase
     public var failure: Failure?
     public init(id: String, phase: Phase, failure: Failure? = nil) { self.id = id; self.phase = phase; self.failure = failure }
+}
+
+/// What Claude may do without asking, in a chat that runs on the Mac without the Claude app. Only the user chooses it, on the phone.
+public enum PermissionMode: String, Codable, Sendable, Hashable, CaseIterable {
+    /// Everything that Claude Code asks about by itself.
+    case ask
+    /// Claude Code judges each step by itself and stops what looks dangerous.
+    case auto
+    /// Nothing is asked.
+    case bypass
+}
+
+public struct PermissionChange: Codable, Sendable, Hashable {
+    public var sessionId: String
+    public var permissions: PermissionMode
+    public init(sessionId: String, permissions: PermissionMode) { self.sessionId = sessionId; self.permissions = permissions }
 }
 
 public struct SessionRef: Codable, Sendable, Hashable {

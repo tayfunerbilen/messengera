@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { activityText, Doing, THINKING, type Activity } from '../hooks/activity'
+import { commandIn, isRefused, outputOf } from '../hooks/commands'
 import { Live } from '../hooks/live'
 import { Reporter } from '../hooks/reporter'
 import { Clock, settled } from './clock'
@@ -283,5 +284,33 @@ describe('the three dots', () => {
     free()
     await settled()
     expect(phase()).toBe('working')
+  })
+})
+
+describe('the steps', () => {
+  test('begin anew below each text of Claude and end with the turn', async () => {
+    const live = new Live(async () => true, async () => undefined, () => 5)
+    const groups = () => (live as unknown as { withSteps: (a: object) => { groups?: { after?: string; until?: number; steps: { text: string; isDone: boolean; toolUse?: string }[] }[] } }).withSteps({}).groups
+    live.turnStarted()
+    live.callBegan('t1', 'Read')
+    live.stepEnded([{ name: 'Read', input: { file_path: '/a/b.ts' } }])
+    expect(groups()).toMatchObject([{ steps: [{ text: 'Dosya okuyor', object: 'b.ts', isDone: false, toolUse: 't1' }] }])
+    live.callEnded('t1', 'Read')
+    live.said('m1')
+    live.stepEnded([{ name: 'Bash', input: { command: 'ls', description: 'Dosyaları listeler' } }])
+    expect(groups()).toMatchObject([{ until: 5, steps: [{ isDone: true }] }, { after: 'm1', steps: [{ text: 'Dosyaları listeler' }] }])
+    await live.turnEnded(false, () => true)
+    expect(groups()?.every(g => g.until === 5)).toBe(true)
+  })
+})
+
+describe('a command from the phone', () => {
+  test('is known by its slash, and a path is none', () => {
+    expect(commandIn('/reload-plugins')).toEqual({ name: 'reload-plugins', args: '' })
+    expect(commandIn(' /model  opus ')).toEqual({ name: 'model', args: 'opus' })
+    expect(commandIn('/Users/a/b.ts dosyasına bak')).toBeUndefined()
+    expect(commandIn('Bak: /model')).toBeUndefined()
+    expect(isRefused('Clear')).toBe(true)
+    expect(outputOf('\u001b[1mTamam\u001b[0m\n')).toEqual({ text: 'Tamam', isNote: true })
   })
 })

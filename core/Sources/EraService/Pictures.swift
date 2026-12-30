@@ -34,6 +34,32 @@ enum Pictures {
         return jpeg(image).map { Prepared(data: $0, name: stem + ".jpg", mime: "image/jpeg", width: image.width, height: image.height) }
     }
 
+    /// The same for a picture that is no file, and a small square of its middle.
+    static func prepare(_ data: Data, name: String, home: EraHome) -> Prepared? { withFile(data, name: name, home: home, prepare) }
+    static func preview(_ data: Data, home: EraHome) -> Data? {
+        withFile(data, name: "p", home: home) { url in
+            guard let source = source(url)?.0, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 480,
+            ] as CFDictionary) else { return nil }
+            let side = min(image.width, image.height), to = 108
+            guard let cut = image.cropping(to: CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)),
+                  let c = CGContext(data: nil, width: to, height: to, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            let all = CGRect(x: 0, y: 0, width: to, height: to)
+            c.setFillColor(.white)
+            c.fill(all)
+            c.interpolationQuality = .high
+            c.draw(cut, in: all)
+            return c.makeImage().flatMap { encode($0, .jpeg, quality: 0.6) }
+        }
+    }
+    private static func withFile<T>(_ data: Data, name: String, home: EraHome, _ work: (URL) -> T?) -> T? {
+        let place = home.temp.appendingPathComponent(UUID().uuidString), url = place.appendingPathComponent((name as NSString).lastPathComponent)
+        defer { try? FileManager.default.removeItem(at: place) }
+        guard (try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
+              (try? SafeFile.write(data, to: url)) != nil else { return nil }
+        return work(url)
+    }
+
     /// A picture from the phone. Returns its path.
     static func store(_ data: Data, id: String, home: EraHome) throws -> String {
         let raw = home.temp.appendingPathComponent(UUID().uuidString)
@@ -71,10 +97,10 @@ enum Pictures {
     }
 
     /// Only the pixels are written, so location, camera and author fields are gone.
-    private static func encode(_ image: CGImage, _ type: UTType) -> Data? {
+    private static func encode(_ image: CGImage, _ type: UTType, quality: Double = 0.85) -> Data? {
         let data = NSMutableData()
         guard let d = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(d, image, type == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary : nil)
+        CGImageDestinationAddImage(d, image, type == .jpeg ? [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary : nil)
         return CGImageDestinationFinalize(d) ? data as Data : nil
     }
 }

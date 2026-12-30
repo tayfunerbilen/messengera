@@ -110,6 +110,8 @@ extension Demo {
         throw RelayError.offline
     }
 
+    static var stepStill: Data? { still(of: 2, size: CGSize(width: 108, height: 108)).jpegData(compressionQuality: 0.6) }
+
     /// One moment of the film: a sun that rises over hills.
     private static func still(of second: Double, size: CGSize) -> UIImage {
         let format = UIGraphicsImageRendererFormat()

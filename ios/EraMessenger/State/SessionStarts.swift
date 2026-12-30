@@ -26,6 +26,11 @@ final class SessionStarts {
     /// Kept for the next time.
     var app: String? { didSet { defaults.set(app, forKey: Self.appKey) } }
 
+    /// Kept for the next time, and always on the screen before a chat begins.
+    var permissions: PermissionMode { didSet { defaults.set(permissions.rawValue, forKey: Self.permissionsKey) } }
+    /// The Claude app has its own way for the chats that begin in it.
+    var canChoosePermissions: Bool { currentApp?.needsMac != true }
+
     /// The message as it was written, for another try.
     @ObservationIgnored private var original: (message: ChatMessage, files: [File])?
     @ObservationIgnored private var request: StartRequest?
@@ -36,7 +41,7 @@ final class SessionStarts {
     @ObservationIgnored private let send: (Message, TimeInterval) -> Void
     /// Brings the files to the relay and returns the message with their new names.
     @ObservationIgnored private let upload: (ChatMessage, [File]) async throws -> ChatMessage
-    private static let settingsKey = "starts.automatic", appKey = "starts.app"
+    private static let settingsKey = "starts.automatic", appKey = "starts.app", permissionsKey = "starts.permissions"
     /// Older than this it would surprise: the user has long done something else.
     private static let life: TimeInterval = 60
 
@@ -46,6 +51,7 @@ final class SessionStarts {
         self.defaults = defaults
         self.upload = upload
         self.send = send
+        permissions = defaults.string(forKey: Self.permissionsKey).flatMap(PermissionMode.init) ?? .ask
         settings = (defaults.object(forKey: Self.settingsKey) as? Bool).map(StartSettings.init)
         app = defaults.string(forKey: Self.appKey)
     }
@@ -94,7 +100,8 @@ final class SessionStarts {
             guard original?.message.id == m.id else { return }
             message = ready
             ask(for: StartRequest(id: m.id, projectId: chosenProject?.id, projectName: name, appId: currentApp?.id, text: ready.text,
-                                  attachments: ready.attachments.isEmpty ? nil : ready.attachments, voice: ready.voice))
+                                  attachments: ready.attachments.isEmpty ? nil : ready.attachments, voice: ready.voice,
+                                  permissions: canChoosePermissions ? permissions : nil))
         }
     }
 
@@ -113,7 +120,7 @@ final class SessionStarts {
     func tryAgain() {
         guard progress?.isRunning == false, let original else { return }
         // The Mac may have got the last one after all: with the same id it cannot become two chats.
-        if let r = request, isUnheard, (r.projectId, r.projectName, r.appId) == (chosenProject?.id, name, currentApp?.id) { return ask(for: r) }
+        if let r = request, isUnheard, (r.projectId, r.projectName, r.appId) == (chosenProject?.id, name, currentApp?.id), r.permissions == (canChoosePermissions ? permissions : nil) { return ask(for: r) }
         // Refused for good, and its files may be gone from the relay.
         var m = original.message, names: [String: String] = [:]
         m.id = UUID().uuidString.lowercased()
@@ -212,7 +219,7 @@ final class SessionStarts {
         let work = ClaudeApp(id: "b", name: "ayse@demirtasarim.com", chats: [], projects: ["demir-tasarim-web", "fatura-api", "rapor-araci", "yedek"], needsMac: true)
         options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: "~/Projeler") }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents")
         app = "b"
-        if screen == "new-chat-project" { project = "fatura-api" }
+        if screen == "new-chat-project" { (project, app, permissions) = ("kargo-bot", "a", .bypass) }
         guard ["new-chat-opening", "new-chat-mac", "new-chat-failed"].contains(screen) else { return }
         message = ChatMessage(sessionId: "demo", author: .user, text: "Müşterilerin randevu alabildiği basit bir site yap. Taslağı fotoğrafta.",
                               attachments: [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: "taslak.png", mime: "image/png", size: 240_000, width: 1200, height: 900)], delivery: .sending)

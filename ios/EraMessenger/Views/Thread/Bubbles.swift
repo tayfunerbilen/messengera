@@ -253,9 +253,10 @@ struct LongText: View {
     static func isLong(_ text: String) -> Bool { text.count > 1400 || text.count { $0.isNewline } > 30 }
 
     var body: some View {
-        let styled = isMine ? AgentText.linked(text) : AgentText.styled(text)
+        let parts = isMine ? [] : AgentText.styledParts(text)
+        let styled = isMine ? AgentText.linked(text) : AgentText.joined(parts.map(\.text))
         if showsAll || !Self.isLong(text) {
-            BubbleText(text: styled, footer: footer)
+            if parts.contains(where: \.isCode) { PartsText(parts: parts, footer: footer) } else { BubbleText(text: styled, footer: footer) }
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 Text(styled).lineLimit(Self.lines).fixedSize(horizontal: false, vertical: true)
@@ -269,6 +270,37 @@ struct LongText: View {
     }
 
     private var showAll: some View { ShowAllButton { place?.hold(); showsAll = true } }
+}
+
+/// Sentences, and every block of code in a box of its own.
+private struct PartsText: View {
+    let parts: [AgentText.Part]
+    let footer: BubbleFooter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
+                if part.isCode {
+                    Text(part.text).font(.command)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(10)
+                        .background(Color.code, in: .rect(cornerRadius: 10, style: .continuous))
+                } else if let text = part.text.withoutEmptyEnds {
+                    BubbleText(text: text, footer: i == parts.count - 1 ? footer : nil)
+                }
+            }
+            // Below a box the time has a line of its own.
+            if let last = parts.last, last.isCode || last.text.withoutEmptyEnds == nil { BubbleText(text: "", footer: footer).accessibilityHidden(true) }
+        }
+    }
+}
+
+private extension AttributedString {
+    /// The box keeps its distance by itself. Nil: nothing is left.
+    var withoutEmptyEnds: AttributedString? {
+        guard let from = characters.firstIndex(where: { !$0.isWhitespace }), let to = characters.lastIndex(where: { !$0.isWhitespace }) else { return nil }
+        return AttributedString(self[from...to])
+    }
 }
 
 struct ShowAllButton: View {

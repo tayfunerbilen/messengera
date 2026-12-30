@@ -45,9 +45,14 @@ import Testing
         b.starter.onRun.value = b.starter.onOpen.value
         b.link.phone(.startQuery)
         #expect(try await eventually { await options(b) }.apps.map(\.needsMac) == [nil, true])
-        let r = StartRequest(projectId: "/tmp/proje", appId: "/c/Claude", text: "Merhaba")
+        let r = StartRequest(projectId: "/tmp/proje", appId: "/c/Claude", text: "Merhaba", permissions: .bypass)
         b.link.phone(.start(r))
         #expect(try await end(b).phase == .started)
+        b.link.phone(.setPermissions(PermissionChange(sessionId: r.id, permissions: .auto)))
+        // Only a chat that the service runs by itself.
+        b.link.phone(.setPermissions(PermissionChange(sessionId: "s1", permissions: .bypass)))
+        _ = try await eventually { await b.service.session(r.id)?.info.permissions == .auto ? true : nil }
+        #expect(b.starter.modes.value == [.bypass, .auto])
         #expect(b.starter.live.value == [r.id] && b.starter.opened.value.isEmpty)
         #expect(await b.service.session(r.id)?.info.isInBackground == true)
         #expect(try await b.inbox(r.id).text == "Merhaba")
@@ -55,10 +60,12 @@ import Testing
         b.starter.live.value = []; b.processes.value = [:]
         b.link.phone(.chat(ChatMessage(sessionId: r.id, author: .user, text: "Devam")))
         _ = try await eventually { b.starter.live.value == [r.id] ? true : nil }
+        #expect(b.starter.modes.value == [.bypass, .auto, .auto])
         b.link.phone(.openOnMac(SessionRef(sessionId: r.id)))
         _ = try await eventually { b.starter.opened.value == [.init(id: r.id, folder: "/c/Claude")] ? true : nil }
         #expect(b.starter.live.value.isEmpty)
         #expect(await b.service.session(r.id)?.info.isInBackground == nil)
+        #expect(await b.service.session(r.id)?.info.permissions == nil)
     }
 
     @Test func startsWithoutAMessage() async throws {
@@ -264,6 +271,15 @@ import Testing
         _ = try await eventually { await b.link.sent.contains(.startSettings(StartSettings(isAutomatic: true))) ? true : nil }
         let reply = try await b.service.handle(SocketCommand(cmd: "plugin.starts", args: nil))
         #expect(reply.body["isAutomatic"] == .bool(true))
+    }
+
+    @Test func aToolWithoutInputShowsNoBraces() {
+        var i = RequestInput(sessionId: "s1", cwd: "/tmp", kind: .permission)
+        i.toolName = "mcp__claude_ai_Higgsfield__balance"; i.detail = "{}"
+        let t = RequestTexts(i, sessionName: "")
+        #expect(t.detail == nil && t.title.hasPrefix("Higgsfield aracında balance"))
+        i.detail = "{\n  \"a\" : 1\n}"
+        #expect(RequestTexts(i, sessionName: "").detail == i.detail)
     }
 
     @Test func titles() {

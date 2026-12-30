@@ -2,6 +2,7 @@ import type { EngineInterface, PluginState, Register, SessionState, TurnComplete
 
 import type { Activity } from './activity'
 import { Bubbles, StepText } from './bubbles'
+import { commandFailed, commandIn, commandOnlyAtMac, commandRan, commandRefused, isOnlyAtMac, isRefused, outputOf, RELOAD, RELOAD_SENT } from './commands'
 import { CARD_TOOLS, cardNote, deviceId, offersToKeep, type Card } from './cards'
 import { failedNote, FINISHED, limitEnd, NOT_TAKEN, REFUSED, STOPPED_ON_MAC } from './endings'
 import { cancelRequest, era, isOpen, newId, rest, runLong, sendFiles, sendMessage, service, waitUntilClosed, WAIT_MS, type Closed, type Commands, type Draft, type Failure, type InboxMessage, type Reply } from './era'
@@ -181,12 +182,15 @@ function sendWritten($: EngineInterface, more: string[], isEnd = false) {
 }
 
 function send($: EngineInterface, messages: Message[]) {
+  const named = messages.map(message => ({ messageId: newId(), ...message }))
+  const last = named.findLast(message => !message.isNote)
+  if (last) live.said(last.messageId)
   // Asked now: after a /resume the process goes on with another session, while these may still wait for the service.
   const from = Promise.all([$.session.id(), $.session.cwd()]).catch(() => undefined)
   outbox = outbox.then(async () => {
     const [sessionId, cwd] = (await from) ?? []
     if (sessionId === undefined || cwd === undefined) return
-    for (const message of messages) await sendMessage($, { sessionId, cwd, ...message })
+    for (const message of named) await sendMessage($, { sessionId, cwd, ...message })
   }).catch(() => undefined)
 }
 
@@ -430,6 +434,7 @@ async function listen($: EngineInterface) {
 
 /** Tells whether there was anything new to do. */
 async function receive($: EngineInterface, message: InboxMessage, signal: AbortSignal) {
+  if (commands.has(message.id)) return false
   const known = await prompts.known(message.id)
   if (known.isOnItsWay) return false
   if (known.delivered !== undefined) {
@@ -456,6 +461,7 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
 
   // Switched off or in another conversation by now: it was not meant for that one.
   if (signal.aborted) return false
+  if (message.requestId === undefined && (await takeCommand($, message))) return true
   await nowOnPhone($)
   // The last copy of an older question may still be open while Claude works.
   const isStoppedOpen = Boolean(open)
@@ -484,6 +490,71 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
   if (signal.aborted) return false
   await prompts.add({ ...prompt, ...(isSaid && { isAlone: true as const }) })
   return true
+}
+
+/** Slash commands from the phone that wait or run. */
+const commands = new Set<string>()
+
+/** Runs what the user wrote as a command, once Claude rests. False: it is an ordinary message, such as one that begins with a path. */
+async function takeCommand($: EngineInterface, { id, text }: InboxMessage) {
+  const asked = commandIn(text)
+  if (!asked || !session) return false
+  const at = session
+  const isNo = isRefused(asked.name)
+  const name = isNo ? asked.name : (await at.commands().catch(() => [])).find(known => known.toLowerCase() === asked.name.toLowerCase())
+  if (name === undefined) return false
+  commands.add(id)
+  await nowOnPhone($)
+  if (isNo) {
+    void at.acknowledge(id, false)
+    at.send([{ text: commandRefused(name), isNote: true }])
+    return true
+  }
+  await at.keepCommand({ id, name })
+  // Inside a hook Claude Code refuses it.
+  at.after(0, () => void runCommand(at, id, name, asked.args))
+  return true
+}
+
+const RELOAD_MS = 6_000
+
+async function runCommand(at: NonNullable<typeof session>, id: string, name: string, args: string) {
+  const turns = turnCount
+  if (name === RELOAD && (await at.reload().catch(() => false))) {
+    // The new copy of this plugin tells that it is there, see `endCommand`.
+    at.after(RELOAD_MS, () => {
+      void at.acknowledge(id, true)
+      at.send([{ text: RELOAD_SENT, isNote: true }])
+      void at.keepCommand(null)
+    })
+    return
+  }
+  try {
+    const { text } = await at.run({ command: name, args })
+    const isRefusedThere = isOnlyAtMac(text)
+    void at.acknowledge(id, !isRefusedThere)
+    const output = isRefusedThere ? { text: commandOnlyAtMac(name), isNote: true as const } : outputOf(text)
+    if (output) at.send([output])
+    else
+      // One that is a prompt for Claude gets its answer.
+      at.after(1_500, () => {
+        if (turns === turnCount && !isTurnRunning) at.send([{ text: commandRan(name), isNote: true }])
+      })
+  } catch (error) {
+    void at.acknowledge(id, false)
+    at.send([{ text: commandFailed(name, error), isNote: true }])
+  }
+  void at.keepCommand(null)
+}
+
+/** The command ended the copy of this plugin that had started it. */
+async function endCommand(at: Session & { send: (messages: Message[]) => void }) {
+  const left = await at.command()
+  if (!left) return
+  await at.keepCommand(null)
+  commands.add(left.id)
+  void at.acknowledge(left.id, true)
+  at.send([{ text: commandRan(left.name), isNote: true }])
 }
 
 /** "Hemen okusun": ends the turn. The messages that wait enter by themselves then, all in order. The service says it once, so it is kept in mind. */
@@ -866,6 +937,7 @@ export const register: Register = on => {
     })
     if (await isOn($)) {
       await start($)
+      void endCommand(session).catch(() => undefined)
       const { value: stopped } = await $.state.get(STOPPED)
       if (stopped) {
         unanswered = stopped.unanswered
@@ -962,6 +1034,17 @@ export const register: Register = on => {
   })
 
   // Answered at tool.call, ahead of the permission check: calling the user must not need the user's permission.
+  // Only listens.
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    live.callBegan(e.tool_use_id, e.tool)
+    try {
+      return await next(e)
+    } finally {
+      live.callEnded(e.tool_use_id, e.tool)
+    }
+  })
+
   on('tool.call', { tool: 'mcp__callme__call_user' }, async ($, e, next) => {
     const draft = callDraft(e as unknown as CallInput, await $.session.cwd())
     if (!draft.summary || !draft.prompt) return { deny: 'summary and question are needed. The user was not called.' }

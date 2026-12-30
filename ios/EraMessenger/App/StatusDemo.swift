@@ -8,7 +8,7 @@ extension Demo {
 
     /// What the names stand for. The connection itself comes from `connection(of:)`.
     private static let phases: [String: (phase: SessionActivity.Phase, text: String?, cause: SessionActivity.Cause?, minutes: Millis)] = [
-        "writing": (.writing, nil, nil, 0), "working": (.working, "Şu an: Fatura testlerini çalıştırma", nil, 4), "long": (.working, "Yardımcıları çalışıyor", nil, 65),
+        "writing": (.writing, nil, nil, 0), "steps": (.working, "Şu an: Fatura testlerini çalıştırır", nil, 0), "steps-few": (.working, "Düşünüyor", nil, 0), "steps-picture": (.working, "Şu an: Fatura testlerini çalıştırır", nil, 0), "steps-detail": (.working, "Şu an: Fatura testlerini çalıştırır", nil, 0), "steps-over": (.working, "Düşünüyor", nil, 0), "working": (.working, "Şu an: Fatura testlerini çalıştırma", nil, 4), "long": (.working, "Yardımcıları çalışıyor", nil, 65),
         "model": (.waitingForModel, nil, nil, 1), "model-late": (.waitingForModel, nil, nil, 3), "compacting": (.compacting, nil, nil, 0), "question": (.waitingForYou, nil, nil, 0),
         "permission": (.waitingAtMac, nil, .permission, 0), "window": (.waitingAtMac, nil, .window, 0), "limit": (.limited, nil, nil, 0), "limit-unknown": (.limited, nil, nil, 0),
         "stopped": (.stopped, nil, nil, 0), "background": (.background, nil, nil, 0), "idle": (.idle, nil, nil, 0),
@@ -76,15 +76,31 @@ extension Demo {
         let absence: SessionAbsence.Reason? = ["off": .off, "closed": .closed, "silent": .silent][name]
         m.store.receive(.session(SessionInfo(id: id, name: title, project: "dagitim", isEnabled: name != "off", isOnline: absence == nil, absence: absence.map { SessionAbsence(reason: $0, since: .now - 60_000) })))
         act(id, name, in: m)
+        if name == "steps-over" { Task { try? await Task.sleep(for: .seconds(1)); 
+            m.store.receive(.steps(StepGroup(id: "demo", sessionId: id, since: .now - 150_000, until: .now, steps: steps)))
+            act(id, "idle", in: m)
+            m.store.receive(.chat(ChatMessage(sessionId: id, author: .agent, text: "Bitti. İade süresi artık 14 gün.")))
+        } }
+        if name.hasPrefix("steps") { m.showDemoStep(); if let d = stepStill { m.showDemoPreview(d, "toolu_demo6") } }
     }
 
     @MainActor static func act(_ id: String, _ name: String, in m: AppModel) {
         guard let p = phases[name] else { return }
         let now = Millis.now
         revision += 1
-        m.store.receive(.activity(SessionActivity(sessionId: id, phase: p.phase, text: p.text, cause: p.cause, until: name == "limit" ? now + 5_400_000 : nil, since: now - p.minutes * 60_000 - 1_000, at: now, rev: now + revision)))
+        m.store.receive(.activity(SessionActivity(sessionId: id, phase: p.phase, text: p.text, cause: p.cause, until: name == "limit" ? now + 5_400_000 : nil, since: now - p.minutes * 60_000 - 1_000, at: now, rev: now + revision,
+                                                        group: name.hasPrefix("steps") ? StepGroup(id: "demo", sessionId: id, since: now - 150_000, steps: name == "steps-few" ? Array(steps.prefix(2)) : steps) : nil)))
     }
     @MainActor private static var revision: Int64 = 0
+    static let stepPicture = StepDetail(sessionId: id, toolUse: "toolu_demo6", parts: [.init(title: "~/Projeler/fatura-api/ekran.png", text: "", language: "image",
+        picture: Attachment(id: "00000000-0000-4000-e001-000000000001", number: 1, name: "ekran.png", mime: "image/png", size: 1, width: 720, height: 1280))])
+    static let stepDetail = StepDetail(sessionId: id, toolUse: "toolu_demo5", parts: [.init(title: "~/Projeler/fatura-api/src/iade.ts", text: "  export function iade(gun: number) {\n-   return gun < 7\n+   // Yasal süre 14 gün\n+   return gun <= 14\n  }", language: "diff")])
+    private static let steps: [ActivityStep] = [
+        ActivityStep(id: 1, kind: .search, text: "Dosyalarda aradı", isDone: true, toolUse: "toolu_demo1"), ActivityStep(id: 2, kind: .read, text: "Dosya okudu", object: "fatura.ts", isDone: true, toolUse: "toolu_demo2"),
+        ActivityStep(id: 3, kind: .web, text: "İnternette aradı", object: "iyzico iade süresi", isDone: true, toolUse: "toolu_demo3"), ActivityStep(id: 4, kind: .read, text: "Dosya okudu", object: "iade.ts", isDone: true, toolUse: "toolu_demo4"),
+        ActivityStep(id: 5, kind: .edit, text: "Dosya düzenledi", object: "iade.ts", isDone: true, toolUse: "toolu_demo5"), ActivityStep(id: 6, kind: .read, text: "Dosya okudu", object: "ekran.png", isDone: true, toolUse: "toolu_demo6"),
+        ActivityStep(id: 7, kind: .run, text: "Fatura testlerini çalıştırır", isDone: false, toolUse: "toolu_demo7"),
+    ]
 
     @MainActor private static func showAll(in m: AppModel) {
         for (i, name) in ["writing", "working", "model-late", "compacting", "question", "permission", "window", "limit", "background", "silent", "closed", "off", "stopped", "idle"].enumerated() {

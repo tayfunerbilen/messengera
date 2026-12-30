@@ -189,6 +189,8 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     public var activity: SessionActivity?
     /// It was begun from the phone and runs on the Mac without the Claude app. It can be opened there.
     public var isInBackground: Bool?
+    /// Only with `isInBackground`. Nil: `.ask`.
+    public var permissions: PermissionMode?
     public init(id: String, name: String, project: String, isEnabled: Bool, isOnline: Bool, isWorking: Bool? = nil, lastActivityAt: Millis = .now, settings: ChatSettings? = nil,
                 absence: SessionAbsence? = nil, activity: SessionActivity? = nil) {
         self.id = id; self.name = name; self.project = project; self.isEnabled = isEnabled

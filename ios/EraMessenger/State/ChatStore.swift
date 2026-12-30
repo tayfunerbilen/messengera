@@ -141,6 +141,7 @@ struct ThreadItem: Identifiable, Equatable {
         case card(RequestCardModel)
         case answer(SentAnswer)
         case call(CallRecord)
+        case steps(StepGroup)
     }
     var id: String
     var kind: Kind
@@ -148,7 +149,7 @@ struct ThreadItem: Identifiable, Equatable {
     var tick: Tick?
 
     static func build(_ messages: [ChatMessage], cards: [RequestCardModel], answers: [SentAnswer] = [], calls: [CallRecord] = [],
-                      unread: (first: String, count: Int)? = nil, leftPhone: Set<String> = [], calendar: Calendar = .current) -> [ThreadItem] {
+                      unread: (first: String, count: Int)? = nil, leftPhone: Set<String> = [], groups: [StepGroup] = [], calendar: Calendar = .current) -> [ThreadItem] {
         var open = Dictionary(cards.map { ($0.id, $0) }) { $1 }
         let mentioned = Set(messages.filter { $0.author == .agent }.compactMap(\.requestId))
         var rows: [(at: Millis, item: ThreadItem)] = messages.map { m in
@@ -160,6 +161,14 @@ struct ThreadItem: Identifiable, Equatable {
             + calls.map { ($0.at, ThreadItem(id: "call-\($0.id)", kind: .call($0))) }
         for (at, item) in loose.sorted(by: { ($0.0, $0.1.id) < ($1.0, $1.1.id) }) {
             rows.insert((at, item), at: rows.firstIndex { $0.at > at } ?? rows.count)
+        }
+        for g in groups {
+            var at = g.after.flatMap { id in rows.firstIndex { $0.item.id == id } }.map { $0 + 1 } ?? rows.firstIndex { $0.at > g.since } ?? rows.count
+            // Below others that were done after the same message.
+            while at < rows.count, case .steps = rows[at].item.kind { at += 1 }
+            // What goes on now stands at the end, until Claude has written something new.
+            if g.until == nil, !rows[at...].contains(where: { if case .message(let m, nil) = $0.item.kind { m.author == .agent } else { false } }) { at = rows.count }
+            rows.insert((at > 0 ? rows[at - 1].at : g.since, ThreadItem(id: "steps-\(g.id)", kind: .steps(g))), at: at)
         }
         var out: [ThreadItem] = []
         var day: Date?
@@ -184,6 +193,12 @@ final class ThreadModel: Identifiable {
     fileprivate(set) var showsDots = false
     /// What Claude does, below the last message.
     fileprivate(set) var line: String?
+    /// The steps that go on now; the line is their title then.
+    fileprivate(set) var group: StepGroup?
+    /// The newest steps, whether they go on or not.
+    fileprivate(set) var newestGroup: String?
+    /// The user looks at what stands behind it.
+    var shownStep: ActivityStep?
     /// Why the own messages below were not read yet.
     fileprivate(set) var waiting: WaitingLine?
     @ObservationIgnored fileprivate var foot = ChatFoot()
@@ -197,6 +212,8 @@ final class ThreadModel: Identifiable {
     fileprivate(set) var isPinned = false
     /// It runs on the Mac without the Claude app, and can be opened there.
     fileprivate(set) var isInBackground = false
+    /// As the Mac says it, never what was only asked for.
+    fileprivate(set) var permissions = PermissionMode.ask
     fileprivate(set) var isMuted = false
     /// The one pinned last at the end.
     fileprivate(set) var pinned: [PinnedMessage] = []
@@ -482,7 +499,11 @@ final class ChatStore {
             if case .closed(let c) = card.phase, !counts { card.note = c.text }
             return card
         }
-        let items = ThreadItem.build(messages, cards: cards, answers: answers, calls: state.calls.filter { $0.sessionId == t.id }, unread: t.unread, leftPhone: state.leftPhone)
+        // As it goes on now counts more than an end that was only assumed.
+        let live = status(t.id, now).group
+        let groups = (state.stepGroups[t.id] ?? []).filter { $0.id != live?.id } + [live].compactMap(\.self)
+        if groups.last?.id != t.newestGroup { t.newestGroup = groups.last?.id }
+        let items = ThreadItem.build(messages, cards: cards, answers: answers, calls: state.calls.filter { $0.sessionId == t.id }, unread: t.unread, leftPhone: state.leftPhone, groups: groups)
         if items != t.items { t.items = items }
         let question = openRequest(in: t.id, now: now).flatMap { card($0.id, now: now) }
         if question != t.question { t.question = question }
@@ -497,7 +518,8 @@ final class ChatStore {
         let settings = state.settings(t.id), isMuted = state.isMuted(t.id, now: now), canCall = (question != nil || state.canCall(t.id)) && status.kind != .refused, project = state.sessions[t.id]?.project ?? ""
         let pinned = settings.pinnedMessages.compactMap { state.message($0, in: t.id) }.map { PinnedMessage(id: $0.id, isMine: $0.author == .user, text: $0.summary, at: $0.createdAt) }
         if settings.isPinned != t.isPinned { t.isPinned = settings.isPinned }
-        let isInBackground = state.sessions[t.id]?.isInBackground == true
+        let isInBackground = state.sessions[t.id]?.isInBackground == true, permissions = state.sessions[t.id]?.permissions ?? .ask
+        if permissions != t.permissions { t.permissions = permissions }
         if isInBackground != t.isInBackground { t.isInBackground = isInBackground }
         if isMuted != t.isMuted { t.isMuted = isMuted }
         if canCall != t.canCall { t.canCall = canCall }
@@ -512,6 +534,7 @@ final class ChatStore {
         if t.foot.showsDots != t.showsDots { t.showsDots = t.foot.showsDots }
         if t.foot.line != t.line { t.line = t.foot.line }
         if t.foot.waiting != t.waiting { t.waiting = t.foot.waiting }
+        if t.group != t.status.group { t.group = t.status.group }
         return next
     }
 

@@ -1,12 +1,13 @@
-import type { EngineInterface, PromptSubmitArgs, PluginState } from 'claude-code'
+import type { CommandRunArgs, EngineInterface, PromptSubmitArgs, PluginState } from 'claude-code'
 
-import { insist } from './era'
+import { era, insist } from './era'
 
 type State = PluginState['callme']
 
 const RECEIVED = { plugin: 'callme', key: 'received' } as const
 const QUEUED = { plugin: 'callme', key: 'queued' } as const
 const TURN = { plugin: 'callme', key: 'turn' } as const
+const COMMAND = { plugin: 'callme', key: 'command' } as const
 const LIMIT = { plugin: 'callme', key: 'limit' } as const
 
 /**
@@ -19,6 +20,11 @@ export function sessionOf($: EngineInterface) {
     abort: (turnId: string) => $.turn.abort({ turnId }),
 
     submit: (args: PromptSubmitArgs) => $.prompt.submit(args),
+    commands: async () => (await $.command.list()).map(c => c.name),
+    reload: async () => (await era($, 'reload', { sessionId: await $.session.id() })).value?.isTaken === true,
+    run: (args: CommandRunArgs) => $.command.run(args),
+    command: async () => (await $.state.get(COMMAND)).value ?? undefined,
+    keepCommand: (command: State['command']) => $.state.set(COMMAND, command),
     /** What the user has said so far, by the conversation itself. */
     said: async () => (await $.session.messages()).filter(m => m.role === 'user').map(m => m.text),
     acknowledge: (messageId: string, delivered: boolean) =>

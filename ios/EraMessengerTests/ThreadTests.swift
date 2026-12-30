@@ -94,7 +94,7 @@ private func request(kind: RequestKind = .call, risk: Risk = .medium, title: Str
 @Suite struct AgentTextTests {
     /// The parts that are drawn differently.
     private func marked(_ s: String, _ intent: InlinePresentationIntent) -> [String] {
-        let a = AgentText.styled(s)
+        let a = AgentText.parsed(s)
         return a.runs.filter { $0.inlinePresentationIntent?.contains(intent) == true }.map { String(a[$0.range].characters) }
     }
 
@@ -102,7 +102,7 @@ private func request(kind: RequestKind = .call, risk: Risk = .medium, title: Str
         let text = "## Özet\n\n- **Fatura:** `a_b` hazır\n  * iki\n1. üç\n```bash\nnpm run build -- **/*.ts\n# not\n```\nBitti."
         #expect(AgentText.plain(text) == "Özet\n\n• Fatura: a_b hazır\n  • iki\n1. üç\nnpm run build -- **/*.ts\n# not\nBitti.")
         #expect(marked(text, .stronglyEmphasized) == ["Özet", "Fatura:"])
-        #expect(marked(text, .code) == ["a_b", "npm run build -- **/*.ts", "# not"])
+        #expect(marked(text, .code) == ["a_b", "npm run build -- **/*.ts\n# not"])
         #expect(marked("## **Özet** ve `x`", .stronglyEmphasized) == ["Özet ve ", "x"])
         #expect(marked("**`foo` eksik**, (**bu** da). **Fatura**'yı", .stronglyEmphasized) == ["foo", " eksik", "bu", "Fatura"])
     }
@@ -139,7 +139,19 @@ private func request(kind: RequestKind = .call, risk: Risk = .medium, title: Str
         }
     }
 
+    @Test(arguments: ["bash", "json", "diff", "html", "sql", "python", "swift", ""]) func coloursChangeNoCharacter(language: String) {
+        for code in ["rm -rf \"$HOME/x\" 'a\\' && echo ${Y} \\\n  -f # son\n", "{\"a\": [1, \"b\\\"\", null], // x\n", "- a\n+ b\n@@ c\n\n", "<a href='x'>Mac'te</a><!-- y", "SELECT 'x' -- y", "def f(x): return f'{x}' + \"\"\"a\nb\"\"\"",
+                     "let s = `a\n${b}` /* açık", "\"", "\\", "$", "é👩‍👩‍👧 'x", ""] {
+            #expect(AgentText.plain("```\(language)\n\(code)\n```") == code)
+            #expect(String(AgentText.styled("```\(language)\n\(code)\n```").characters) == code)
+        }
+    }
+
     @Test func aLongPlanIsFast() {
+        let file = "```swift\n" + String(repeating: "    let x = try await load(\"dosya\", 12) // not\n", count: 600) + "```"
+        let code = ContinuousClock().measure { _ = AgentText.styled(file) }
+        print("CODE \(file.count) characters:", code)
+        #expect(code < .milliseconds(100))
         let plan = String(repeating: "## Adım\n- **Dosya** `src/x.ts` için https://a.example/b bak ve değiştir.\n", count: 420)
         let time = ContinuousClock().measure { _ = AgentText.styled(plan) }
         let chat = ContinuousClock().measure { for _ in 0..<300 { _ = AgentText.styled(String(repeating: "Dosyaların çoğu değişmedi, **testler** geçti. ", count: 5)) } }
@@ -178,5 +190,24 @@ private func request(kind: RequestKind = .call, risk: Risk = .medium, title: Str
 
     @Test(arguments: [(20.0, 5.0, true), (20, -5, true), (14, 10, false), (-20, 0, false), (0, 20, false)]) func onlyAClearMovementToTheRightCounts(x: Double, y: Double, isMeant: Bool) {
         #expect(RightPanDelegate.isMeant(CGPoint(x: x, y: y)) == isMeant)
+    }
+}
+
+struct StepPlaceTests {
+    private func says(_ id: String, _ author: ChatMessage.Author, _ at: Millis) -> ChatMessage { ChatMessage(id: id, sessionId: "s", author: author, text: id, createdAt: at) }
+    private func did(_ id: String, after: String? = nil, _ since: Millis, until: Millis? = nil) -> StepGroup {
+        StepGroup(id: id, sessionId: "s", after: after, since: since, until: until, steps: [ActivityStep(id: 1, kind: .read, text: "Dosya okudu", isDone: true)])
+    }
+    private func order(_ m: [ChatMessage], _ g: [StepGroup]) -> [String] { ThreadItem.build(m, cards: [], groups: g).map(\.id).filter { !$0.hasPrefix("day") } }
+
+    @Test func whatIsOverStaysBelowItsMessage() {
+        let m = [says("soru", .user, 1_000), says("cevap", .agent, 5_000), says("soru2", .user, 9_000), says("cevap2", .agent, 20_000)]
+        #expect(order(m, [did("a", 2_000, until: 4_000), did("b", after: "cevap", 6_000, until: 7_000), did("c", 10_000, until: 19_000)])
+            == ["soru", "steps-a", "cevap", "steps-b", "soru2", "steps-c", "cevap2"])
+    }
+
+    @Test func whatGoesOnStandsAtTheEnd() {
+        let m = [says("soru", .user, 1_000), says("cevap", .agent, 5_000), says("ek", .user, 9_000)]
+        #expect(order(m, [did("a", 2_000, until: 4_000), did("b", after: "cevap", 6_000)]) == ["soru", "steps-a", "cevap", "ek", "steps-b"])
     }
 }

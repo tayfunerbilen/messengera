@@ -30,7 +30,10 @@ public protocol SessionStarter: Sendable {
     /// The account that `claude` itself uses. Nil: it is not signed in.
     func ownAccount(claude: String?) async -> String?
     /// Runs the session without the app, until `stop`.
-    func run(id: String, folder: String, claude: String, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem)
+    func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem)
+    /// False: it does not run, or did not take it.
+    func setPermissions(_ mode: PermissionMode, of id: String) -> Bool
+    func reloadPlugins(of id: String) -> Bool
     func isRunning(_ id: String) -> Bool
     func stop(_ id: String) async
     func stopAll() async
@@ -269,9 +272,11 @@ public struct ClaudeDesktop: SessionStarter {
         return s.email ?? ""
     }
 
-    public func run(id: String, folder: String, claude: String, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
-        try BackgroundSessions.shared.run(id: id, folder: folder, claude: claude, onEnd: onEnd)
+    public func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
+        try BackgroundSessions.shared.run(id: id, folder: folder, claude: claude, permissions: permissions, onEnd: onEnd)
     }
+    public func reloadPlugins(of id: String) -> Bool { BackgroundSessions.shared.reloadPlugins(of: id) }
+    public func setPermissions(_ mode: PermissionMode, of id: String) -> Bool { BackgroundSessions.shared.setPermissions(mode, of: id) }
     public func isRunning(_ id: String) -> Bool { BackgroundSessions.shared.isRunning(id) }
     public func stop(_ id: String) async { await BackgroundSessions.shared.stop(id) }
     public func stopAll() async { await BackgroundSessions.shared.stopAll() }

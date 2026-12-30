@@ -52,6 +52,8 @@ declare module 'claude-code' {
       queued: string[] | null
       /** The turn of the main conversation that runs, so a reload in the middle knows it. */
       turn: string | null
+      /** A slash command from the phone that waits or runs. `/reload-plugins` ends the copy of this plugin that started it. */
+      command: { id: string; name: string } | null
       /** A usage limit whose end is known. `isOwed`: it ended a turn before the user's words got an answer. Kept with the conversation. */
       limit: { until: number; since: number; isOwed?: boolean } | null
     }

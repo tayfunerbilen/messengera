@@ -304,6 +304,13 @@ public enum Message: Sendable, Hashable {
     case start(StartRequest)
     /// Go on in the Claude app.
     case openOnMac(SessionRef)
+    case setPermissions(PermissionChange)
+    /// One that is over.
+    case steps(StepGroup)
+    case stepPreview(StepPreview)
+    case stepQuery(StepQuery)
+    /// The answer of the Mac.
+    case stepDetail(StepDetail)
     // Both ways
     case startSettings(StartSettings)
     case chat(ChatMessage)
@@ -316,7 +323,7 @@ extension Message: Codable {
     private enum Kind: String, Codable {
         case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
-        case startOptions, startState, startQuery, start, startSettings, openOnMac
+        case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail
     }
 
     public init(from decoder: Decoder) throws {
@@ -349,6 +356,11 @@ extension Message: Codable {
         case .startQuery: self = .startQuery
         case .start: self = .start(try body(StartRequest.self))
         case .openOnMac: self = .openOnMac(try body(SessionRef.self))
+        case .setPermissions: self = .setPermissions(try body(PermissionChange.self))
+        case .steps: self = .steps(try body(StepGroup.self))
+        case .stepPreview: self = .stepPreview(try body(StepPreview.self))
+        case .stepQuery: self = .stepQuery(try body(StepQuery.self))
+        case .stepDetail: self = .stepDetail(try body(StepDetail.self))
         case .startSettings: self = .startSettings(try body(StartSettings.self))
         }
     }
@@ -385,6 +397,11 @@ extension Message: Codable {
         case .startQuery: try c.encode(Kind.startQuery, forKey: .type)
         case .start(let b): try put(.start, b)
         case .openOnMac(let b): try put(.openOnMac, b)
+        case .setPermissions(let b): try put(.setPermissions, b)
+        case .steps(let b): try put(.steps, b)
+        case .stepPreview(let b): try put(.stepPreview, b)
+        case .stepQuery(let b): try put(.stepQuery, b)
+        case .stepDetail(let b): try put(.stepDetail, b)
         case .startSettings(let b): try put(.startSettings, b)
         }
     }

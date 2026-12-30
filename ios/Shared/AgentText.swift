@@ -3,22 +3,44 @@ import Foundation
 /// Agents write a little Markdown: headings, bullets, **bold**, `code`, code blocks and links are understood. Every other character stays visible, above all in
 /// what the user approves: paths such as `src/**/*.o` or `__init__.py`, and where a link leads. The app gives it colours; notifications show it plain.
 enum AgentText {
-    static func parsed(_ text: String) -> AttributedString {
+    static func parsed(_ text: String) -> AttributedString { joined(parts(text).map(\.text)) }
+
+    /// Sentences, or one block of code.
+    struct Part {
+        var text: AttributedString
+        var isCode = false
+        /// As it stands behind the fence.
+        var language = ""
+    }
+
+    static func joined(_ lines: [AttributedString]) -> AttributedString {
+        lines.enumerated().reduce(into: AttributedString()) { $0 += $1.offset == 0 ? $1.element : AttributedString("\n") + $1.element }
+    }
+
+    static func parts(_ text: String) -> [Part] {
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var out: [AttributedString] = []
+        var out: [Part] = [], sentences: [AttributedString] = []
         var i = 0
+        func endSentences() {
+            if !sentences.isEmpty { out.append(Part(text: joined(sentences))) }
+            sentences = []
+        }
         while i < lines.count {
             guard let fence = Fence(lines[i]) else {
-                out.append(line(lines[i]))
+                sentences.append(line(lines[i]))
                 i += 1
                 continue
             }
             let end = lines[(i + 1)...].firstIndex(where: fence.isClosed) ?? lines.count
-            if !fence.words.isEmpty { out.append(block(fence.words)) }
-            out += lines[(i + 1)..<end].map(block)
+            let code = (fence.words.isEmpty ? [] : [fence.words]) + lines[(i + 1)..<end]
+            if !code.isEmpty {
+                endSentences()
+                out.append(Part(text: block(code.joined(separator: "\n")), isCode: true, language: fence.language))
+            }
             i = end + 1
         }
-        return out.enumerated().reduce(into: AttributedString()) { $0 += $1.offset == 0 ? $1.element : AttributedString("\n") + $1.element }
+        endSentences()
+        return out
     }
 
     /// Without the marks, for one line in a list.
@@ -38,6 +60,7 @@ enum AgentText {
         let mark: Substring
         /// What stands behind the mark, unless it is only the name of a language.
         let words: Substring
+        let language: String
 
         init?(_ line: Substring) {
             let line = line.drop(while: \.isWhitespace)
@@ -46,6 +69,7 @@ enum AgentText {
             let rest = line[mark.endIndex...]
             guard mark.count >= 3, !rest.contains("`") else { return nil }
             words = rest.wholeMatch(of: /[\w+#.\-]*\s*/) == nil ? rest : ""
+            language = words.isEmpty ? rest.trimmingCharacters(in: .whitespaces) : ""
         }
 
         func isClosed(by line: Substring) -> Bool {
@@ -67,9 +91,9 @@ enum AgentText {
         return inline(line, [])
     }
 
-    /// Tells a line of a code block from `code` within a sentence.
-    private static func block(_ line: Substring) -> AttributedString {
-        var a = piece(line, .code)
+    /// Tells a code block from `code` within a sentence.
+    private static func block(_ code: String) -> AttributedString {
+        var a = piece(code, .code)
         a.presentationIntent = PresentationIntent(.codeBlock(languageHint: nil), identity: 1)
         return a
     }

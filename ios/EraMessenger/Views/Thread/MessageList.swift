@@ -30,7 +30,9 @@ struct MessageList: View {
     }
 
     /// Dots, line and waiting row: each of them moves the end of the list.
-    private var foot: [Bool] { [thread.showsDots, thread.line != nil, thread.waiting != nil, thread.waiting?.urgent != nil] }
+    private var foot: [Int] {
+        [thread.showsDots, thread.line != nil, thread.waiting != nil, thread.waiting?.urgent != nil].map { $0 ? 1 : 0 } + [thread.group?.steps.count ?? 0]
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -264,7 +266,7 @@ private struct MessageRows: View {
         // Not lazy: only real heights keep a long question anchored at the bottom. A chat has 300 messages at most.
         VStack(spacing: 0) {
             ForEach(ThreadLine.lines(thread.items.dropFirst(hidden))) { line in
-                ThreadLineView(line: line, session: thread.id, canCall: line.isCall && thread.canCall, isNew: line.item.card.map { !knownQuestions.contains($0.request.actionHash) } ?? false)
+                ThreadLineView(line: line, thread: thread, session: thread.id, canCall: line.isCall && thread.canCall, isNew: line.item.card.map { !knownQuestions.contains($0.request.actionHash) } ?? false)
                     .environment(\.isFlashed, line.id == flashed)
                     .padding(.top, line.gap)
             }
@@ -347,6 +349,7 @@ private struct PinBar: View {
 
 private struct ThreadLineView: View {
     let line: ThreadLine
+    let thread: ThreadModel
     let session: String
     let canCall: Bool
     let isNew: Bool
@@ -360,6 +363,7 @@ private struct ThreadLineView: View {
         case .message(let m, let card?): question(card, m)
         case .card(let card): question(card, nil)
         case .answer(let a): AnswerBubble(answer: a, session: session, hasTail: line.endsGroup)
+        case .steps(let g): StepsView(group: g, thread: thread)
         case .call(let c): CallBubble(call: c, hasTail: line.endsGroup, canCall: canCall)
         }
     }

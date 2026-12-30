@@ -8,8 +8,9 @@ struct ThreadFoot: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if thread.showsDots { TypingBubble().modifier(BubbleSide(isMine: false)).padding(.top, Space.l) }
-            if let line = thread.line {
-                FootText(text: line).id(line).transition(.opacity).padding(.top, Space.l)
+            // The steps have it as their title.
+            if let line = thread.line, thread.group == nil {
+                Group { if case .working = thread.status.kind { WorkLine(text: String(line.trimmingPrefix("Şu an: "))) } else { FootText(text: line) } }.id(line).transition(.opacity).padding(.top, Space.l)
             }
             if let waiting = thread.waiting {
                 WaitingRow(waiting: waiting, session: thread.id).transition(.opacity).padding(.top, thread.line == nil ? Space.l : Space.s)

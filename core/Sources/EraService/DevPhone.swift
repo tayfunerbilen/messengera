@@ -21,7 +21,7 @@ actor DevPhone {
       {"cmd":"tap","requestId":"…","verdict":"allow","choiceId":"…","answers":{"q":["a"]},"text":"…","biometric":true}
                                            without requestId: the newest open request; "actionHash" and "decisionId" override
       {"cmd":"chat","sessionId":"…","text":"…","requestId":"…","quote":"<message id>","quoteText":"…","image":"/path.png"}
-      {"cmd":"start","name":"<new project>","text":"…","messageId":"<data folder of the copy of Claude>"}   {"cmd":"openOnMac","sessionId":"…"}
+      {"cmd":"start","name":"<new project>","text":"…","messageId":"<data folder of the copy of Claude>","verdict":"ask|auto|bypass"}   {"cmd":"openOnMac","sessionId":"…"}
       {"cmd":"voice","sessionId":"…","wav":"/path.wav"}   or "text": a voice message
       {"cmd":"call","sessionId":"…","requestId":"…"}      the user calls; without requestId just to talk
       {"cmd":"settings","sessionId":"…","name":"…","pinned":true}
@@ -237,10 +237,18 @@ actor DevPhone {
             return ["messageId": .string(m.id)]
         case "start":
             // "name" is the new project, "messageId" the copy of Claude.
-            let r = StartRequest(projectId: nil, projectName: c.name, appId: c.messageId, text: c.text ?? "")
+            let r = StartRequest(projectId: nil, projectName: c.name, appId: c.messageId, text: c.text ?? "", permissions: c.verdict.flatMap(PermissionMode.init))
             try await send(.startQuery)
             try await send(.start(r))
             return ["sessionId": .string(r.id)]
+        case "permissions":
+            guard let s = c.sessionId, let mode = c.verdict.flatMap(PermissionMode.init) else { throw EraFailure("sessionId and verdict (ask, auto, bypass) are required") }
+            try await send(.setPermissions(PermissionChange(sessionId: s, permissions: mode)))
+            return [:]
+        case "step":
+            guard let s = c.sessionId, let t = c.messageId else { throw EraFailure("sessionId and messageId (the tool use) are required") }
+            try await send(.stepQuery(StepQuery(sessionId: s, toolUse: t)))
+            return [:]
         case "openOnMac":
             guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
             try await send(.openOnMac(SessionRef(sessionId: s)))

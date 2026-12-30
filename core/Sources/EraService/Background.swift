@@ -12,11 +12,12 @@ final class BackgroundSessions: @unchecked Sendable {
 
     func isRunning(_ id: String) -> Bool { lock.withLock { children[id]?.process.isRunning == true } }
 
-    func run(id: String, folder: String, claude: String, onEnd: @escaping @Sendable (Int32) -> Void) throws(StartProblem) {
+    func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) throws(StartProblem) {
         let p = Process(), input = Pipe()
         p.executableURL = URL(fileURLWithPath: claude)
         // What needs a permission is asked: by the plugin on the phone. Nobody else answers, so without the phone it waits.
-        p.arguments = ["-p", "--resume", id, "--permission-mode", "default", "--permission-prompt-tool", "stdio",
+        // The option with "allow" switches nothing off. Without it the user could not choose that later for a running chat.
+        p.arguments = ["-p", "--resume", id, "--permission-mode", permissions.name, "--allow-dangerously-skip-permissions", "--permission-prompt-tool", "stdio",
                        "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
         p.currentDirectoryURL = URL(fileURLWithPath: folder)
         p.environment = Tools.environment(for: claude)
@@ -35,6 +36,19 @@ final class BackgroundSessions: @unchecked Sendable {
             }
             try input.fileHandleForWriting.write(contentsOf: Data(#"{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}"#.utf8 + [10]))
         } catch { throw StartProblem(.other, "claude did not run: \((error as NSError).code)") }
+    }
+
+    func setPermissions(_ mode: PermissionMode, of id: String) -> Bool {
+        tell(id, #"{"subtype":"set_permission_mode","mode":"\#(mode.name)"}"#)
+    }
+
+    /// What `/reload-plugins` does. A plugin cannot run that command itself.
+    func reloadPlugins(of id: String) -> Bool { tell(id, #"{"subtype":"reload_plugins"}"#) }
+
+    private func tell(_ id: String, _ request: String) -> Bool {
+        guard let c = lock.withLock({ children[id] }), c.process.isRunning else { return false }
+        let line = #"{"type":"control_request","request_id":"\#(UUID().uuidString)","request":\#(request)}"#
+        return (try? c.input.write(contentsOf: Data(line.utf8 + [10]))) != nil
     }
 
     /// The end of its input tells it to go. The conversation is on the disk by then.
@@ -60,7 +74,28 @@ final class BackgroundSessions: @unchecked Sendable {
     }
 }
 
+private extension PermissionMode {
+    /// As Claude Code calls it.
+    var name: String {
+        switch self {
+        case .ask: "default"
+        case .auto: "auto"
+        case .bypass: "bypassPermissions"
+        }
+    }
+}
+
 extension Service {
+    /// The user has chosen it on the phone. It counts for this chat alone and ends when the Claude app takes it over.
+    func setPermissions(_ mode: PermissionMode, of id: String) {
+        guard state.background?[id] != nil, let s = session(id), (s.info.permissions ?? .ask) != mode else { return }
+        updateSession(id) { $0.info.permissions = mode == .ask ? nil : mode }
+        log.write("session \(id): permissions \(mode.rawValue)")
+        // One that does not run begins with it.
+        if deps.starter.isRunning(id), !deps.starter.setPermissions(mode, of: id) { log.write("session \(id) did not take it") }
+        changed()
+    }
+
     /// Goes on until the app takes the session over, also after a restart of this service.
     func runInBackground(_ id: String) async throws(StartProblem) {
         guard let s = session(id), !deps.starter.isRunning(id) else { return }
@@ -68,7 +103,7 @@ extension Service {
         // After a crash of this service the older process may still be finishing its turn. Two would write into one conversation.
         while let p = session(id)?.process, deps.process(p.id) == p { try? await Task.sleep(for: .milliseconds(500)) }
         guard state.background?[id] != nil, !deps.starter.isRunning(id) else { return }
-        try await deps.starter.run(id: id, folder: s.cwd, claude: claude) { [weak self] status in
+        try await deps.starter.run(id: id, folder: s.cwd, claude: claude, permissions: session(id)?.info.permissions ?? .ask) { [weak self] status in
             Task { await self?.backgroundEnded(id, status) }
         }
     }
@@ -104,7 +139,8 @@ extension Service {
         waking.insert(id)
         Task {
             state.background?[id] = nil
-            updateSession(id) { $0.info.isInBackground = nil }
+            let permissions = session(id)?.info.permissions
+            updateSession(id) { $0.info.isInBackground = nil; $0.info.permissions = nil }
             await deps.starter.stop(id)
             do throws(StartProblem) {
                 let all = await deps.starter.apps()
@@ -113,7 +149,7 @@ extension Service {
             } catch {
                 log.write("session \(id) could not be opened in the app: \(error.failure.rawValue) \(error.note)")
                 state.background = (state.background ?? [:]).merging([id: folder]) { $1 }
-                updateSession(id) { $0.info.isInBackground = true }
+                updateSession(id) { $0.info.isInBackground = true; $0.info.permissions = permissions }
                 _ = systemMessage("Sohbet Mac'teki Claude uygulamasında açılamadı. Buradan devam edebilirsin.", session: id)
             }
             waking.remove(id)

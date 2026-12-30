@@ -36,6 +36,8 @@ struct ChatState: Codable, Equatable, Sendable {
     /// Per session, oldest first.
     private(set) var messages: [String: [ChatMessage]] = [:]
     private(set) var decisions: [String: SentDecision] = [:]
+    /// Per session, oldest first: what Claude did between its messages.
+    private(set) var stepGroups: [String: [StepGroup]] = [:]
     private(set) var lastRead: [String: Millis] = [:]
     /// Marked by hand, until the chat is opened.
     private(set) var markedUnread: Set<String> = []
@@ -56,6 +58,7 @@ struct ChatState: Codable, Equatable, Sendable {
 
     static let keptMessages = 300
     static let keptCalls = 200
+    static let keptGroups = 100
     static let keptRemoved = 200
 
     // MARK: From the Mac
@@ -68,10 +71,14 @@ struct ChatState: Codable, Equatable, Sendable {
             dropConfirmedChanges()
         case .request(let r): requests[r.id] = r
         case .chat(let m): receive(m)
+        case .steps(let g):
+            guard g.since > deletedAt[g.sessionId] ?? 0 else { return }
+            let others = (stepGroups[g.sessionId] ?? []).filter { $0.id != g.id }
+            stepGroups[g.sessionId] = Array((others.filter { $0.since <= g.since } + [g] + others.filter { $0.since > g.since }).suffix(Self.keptGroups))
         case .receipt(let r):
             if decisions[r.requestId]?.id == r.decisionId { decisions[r.requestId]?.receipt = r }
         case .hello, .callRing, .callSay, .callSpeech, .callHint, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange, .activity, .chatUrgent,
-             .startOptions, .startState, .startQuery, .start, .startSettings, .openOnMac: break
+             .startOptions, .startState, .startQuery, .start, .startSettings, .openOnMac, .setPermissions, .stepPreview, .stepQuery, .stepDetail: break
         }
     }
 
@@ -208,6 +215,7 @@ struct ChatState: Codable, Equatable, Sendable {
         let gone = Set(messages[session]?.map(\.id) ?? [])
         unsent.removeAll { gone.contains($0) }
         messages[session] = nil
+        stepGroups[session] = nil
         lastRead[session] = nil
         drafts[session] = nil
         avatars[session] = nil
@@ -308,6 +316,7 @@ extension ChatState {
         requests = entries(.requests)
         messages = (entries(.messages) as [String: [Entry<ChatMessage>]]).mapValues { $0.compactMap(\.value) }
         decisions = entries(.decisions)
+        stepGroups = (entries(.stepGroups) as [String: [Entry<StepGroup>]]).mapValues { $0.compactMap(\.value) }
         lastRead = entries(.lastRead)
         markedUnread = Set(list(.markedUnread))
         // Until December 2026 a draft was only its text.

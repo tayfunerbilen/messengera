@@ -20,6 +20,8 @@ struct ChatStatus: Equatable, Sendable {
     let kind: Kind
     /// When the present step began, by the clock of this phone.
     let since: Millis?
+    /// What is being done now. Nil: nothing yet, or an older Mac or plugin does not say it.
+    let group: StepGroup?
     /// `/callme off`, as far as the phone knows. Also without a connection: otherwise the message field would come and go with it.
     let isOff: Bool
 
@@ -44,6 +46,10 @@ struct ChatStatus: Equatable, Sendable {
             }
         }
         self.since = since
+        group = switch kind {
+        case .writing, .working, .waitingForModel, .compacting, .waitingForYou, .waitingAtMac: live?.group
+        default: nil
+        }
     }
 
     private static func kind(of a: ActivityStore.Live, _ since: inout Millis?) -> Kind {
@@ -98,7 +104,7 @@ struct ChatStatus: Equatable, Sendable {
     func line(now: Millis) -> String? {
         switch kind {
         case .silent: "Mac'inde bu sohbet yanıt vermiyor. Mac'ine bakman gerekebilir."
-        case .working(let text): text.map { $0 + minutes(now) }
+        case .working(let text): text.map { (group == nil ? $0 : String($0.trimmingPrefix("Şu an: "))) + minutes(now) }
         case .waitingForModel: (lasts(now) < 2 * Self.minute ? "Claude'un cevabı bekleniyor" : "Claude'dan cevap gelmiyor") + minutes(now)
         case .compacting: "Uzun sohbeti özetliyor" + minutes(now)
         case .waitingAtMac(true): "Mac'inde bir izin penceresi açık. Onaylanana kadar bekliyor."
@@ -139,7 +145,9 @@ struct ChatStatus: Equatable, Sendable {
     private static let minute: Millis = 60_000
     private func lasts(_ now: Millis) -> Millis { since.map { max(0, now - $0) } ?? 0 }
     private var isTimed: Bool {
-        switch kind {
+        // The list of steps has a clock of its own.
+        guard group == nil else { return false }
+        return switch kind {
         case .working(.some), .waitingForModel, .compacting: since != nil
         default: false
         }

@@ -42,6 +42,14 @@ final class AvatarStore {
         return i
     }
 
+    /// A small one that comes from the Mac.
+    func keep(_ data: Data, as name: String) { try? data.write(to: folder.appending(path: name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+
+    /// Deletes all others.
+    func sweep(keeping names: Set<String>) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !names.contains(name) { remove(name) }
+    }
+
     func remove(_ name: String) {
         cache.removeObject(forKey: name as NSString)
         try? FileManager.default.removeItem(at: folder.appending(path: name))

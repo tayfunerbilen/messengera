@@ -62,9 +62,7 @@ private struct Choices: View {
                         }
                     }
                     if app.needsMac == true {
-                        Text("Bu hesapta Claude, ancak Mac'inde sohbete bir kez yazınca cevap vermeye başlar.")
-                            .font(.quoteText).foregroundStyle(Color.meta).fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, Space.xl).padding(.top, -Space.l)
+                        ChoiceNote(text: String(localized: "Bu hesapta Claude, ancak Mac'inde sohbete bir kez yazınca cevap vermeye başlar."))
                     }
                 }
                 ChoiceCard(title: "Proje") {
@@ -78,6 +76,23 @@ private struct Choices: View {
                     if count > near.count {
                         ChoiceRow(symbol: "magnifyingglass", title: String(localized: "Tüm projeler"), opensMore: true) { showsAll = true }
                     }
+                }
+                if starts.canChoosePermissions {
+                    ChoiceCard(title: "İzinler") {
+                        PermissionMenu(mode: starts.permissions) { starts.permissions = $0 } row: {
+                            HStack(spacing: Space.l) {
+                                Image(systemName: starts.permissions.symbol).foregroundStyle(Color.accentColor).frame(width: ChoiceLine.icon)
+                                Text(verbatim: starts.permissions.title).foregroundStyle(Color(.label))
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Color.meta)
+                            }
+                            .padding(.horizontal, Space.xl)
+                            .frame(minHeight: Hit.button)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ChoiceNote(text: starts.permissions.meaning)
                 }
             }
             .frame(maxWidth: 520)
@@ -104,6 +119,17 @@ private struct ChoiceCard<Rows: View>: View {
                 .background(Color.card)
                 .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
         }
+    }
+}
+
+/// Below a card.
+private struct ChoiceNote: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.quoteText).foregroundStyle(Color.meta).fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Space.xl).padding(.top, -Space.l)
     }
 }
 

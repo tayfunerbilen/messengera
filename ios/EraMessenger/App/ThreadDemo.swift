@@ -2,7 +2,7 @@
 import EraCore
 import SwiftUI
 
-/// Chats in every state, in a session of their own. Screens: bubbles, calls-in-chat, plan, permission, refused-answer, form-answered, long-text, unread-long,
+/// Chats in every state, in a session of their own. Screens: bubbles, calls-in-chat, code, code-command, plan, permission, refused-answer, form-answered, long-text, unread-long,
 /// jump, swipe, failed-dialog, long-name, stream.
 extension Demo {
     private static let id = "s-dagitim"
@@ -59,6 +59,12 @@ extension Demo {
             guard screen == "refused-answer" else { break }
             let d = r.decision(.allow)
             m.store.update { $0.decided(d); $0.apply(.receipt(DecisionReceipt(decisionId: d.id, requestId: r.id, result: .rejected, message: "Soru değişti. Yeniden okuyup cevapla."))) }
+        case "code":
+            say(.agent, "Hız sınırını `fiyat.ts` içine ekledim:\n\n```ts\n// Dakikada en çok 30 istek\nexport async function fiyat(id: string) {\n  const r = await fetch(`${API}/urun/${id}`)\n  if (!r.ok) throw new Error(\"yok\")\n  return r.json()\n}\n```\n\nDenemek için:\n\n```bash\nnpm run dev -- --port 3000\ncurl \"$URL/fiyat\" | jq .toplam  # sonuç\n```", ago: 4)
+            say(.agent, "Gelen cevap:\n```json\n{\n  \"toplam\": 149.9,\n  \"stokta\": true\n}\n```", ago: 3)
+            ask(request(.permission, title: "fiyat.ts dosyasını değiştirmek istiyor", prompt: "İzin veriyor musun?", detail: "src/fiyat.ts\n- const SINIR = 10\n+ const SINIR = 30", tool: "Edit"))
+        case "code-command":
+            ask(request(.permission, title: "commit atmak ve push etmek istiyor", prompt: "İzin veriyor musun?", detail: "cd ~/site && git add -A\ngit commit -m \"Fiyat sayfası\" && git push origin main", tool: "Bash"))
         case "form-answered":
             let r = request(.question, prompt: "Ne zaman?\nKime haber vereyim?", questions: [Question(id: "Ne zaman?", choices: [Choice(id: "1", label: "Bu gece"), Choice(id: "2", label: "Yarın")]), Question(id: "Kime haber vereyim?", choices: [Choice(id: "3", label: "Ekibe"), Choice(id: "4", label: "Müşteriye")], allowsMultiple: true)])
             ask(r)

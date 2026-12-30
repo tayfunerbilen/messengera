@@ -24,6 +24,7 @@ final class AppModel {
     let calls: CallController
     @ObservationIgnored let images: ImageStore
     @ObservationIgnored let avatars: AvatarStore
+    @ObservationIgnored private let previews: AvatarStore
     let starts: SessionStarts
     let recorder = VoiceRecorder()
     let player = VoicePlayer()
@@ -105,6 +106,7 @@ final class AppModel {
         calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults)
         let cache = URL.cachesDirectory.appending(path: demo == nil ? "images" : "demo-images")
         avatars = AvatarStore(folder: demo == nil ? dir.appending(path: "avatars") : URL.cachesDirectory.appending(path: "demo-avatars"))
+        previews = AvatarStore(folder: demo == nil ? dir.appending(path: "previews") : URL.cachesDirectory.appending(path: "demo-previews"))
         images = ImageStore(folder: cache, outgoing: demo == nil ? dir.appending(path: "outgoing") : nil) { [weak link] id in
             if let demoImages { return try await demoImages(id) }
             guard let link else { throw RelayError.offline }
@@ -191,6 +193,7 @@ final class AppModel {
         try? link.configure(p.config, folder: folder)
         let files = Set((store.state.messages.values.joined().flatMap(\.attachments) + store.state.requests.values.flatMap(\.attachments)).flatMap(\.blobs))
         Task { [images] in await images.sweep(keeping: files) }
+        previews.sweep(keeping: Set(store.state.stepGroups.values.joined().flatMap(\.steps).compactMap(\.toolUse)))
         if let d = defaults.data(forKey: Self.placeKey), let place = try? EraJSON.decode(Place.self, from: d), .now - place.at < Place.kept {
             tab = place.tab
             if let chat = place.chat, store.rows.contains(where: { $0.id == chat }) { self.chat = chat }
@@ -282,6 +285,15 @@ final class AppModel {
         case .receipt(let r):
             store.update { $0.apply(m) }
             if r.requestId == callRequestId { calls.receive(m) }
+        case .stepPreview(let p):
+            // It becomes the name of a file.
+            guard p.toolUse.wholeMatch(of: /[A-Za-z0-9_\-]{8,100}/) != nil, p.data.count < 100_000 else { return }
+            previews.keep(p.data, as: p.toolUse)
+            newPreviews += 1
+        case .stepDetail(let d):
+            // Only for looking at; a few are enough.
+            if stepDetails.count > 20 { stepDetails = [:] }
+            stepDetails[d.toolUse] = d
         case .startOptions, .startState, .startSettings:
             starts.receive(m)
             if let new = starts.started {
@@ -530,8 +542,25 @@ final class AppModel {
         if isLive { link.send(.chatUrgent(ChatUrgent(sessionId: session, messageId: message)), ttl: 120) }
     }
 
+    /// The small picture of a step.
+    func preview(_ toolUse: String?) -> UIImage? {
+        _ = newPreviews
+        return toolUse.flatMap(previews.image)
+    }
+    private var newPreviews = 0
+
+    /// By tool use, as long as the app runs.
+    private(set) var stepDetails: [String: StepDetail] = [:]
+    #if DEBUG
+    func showDemoStep() { for d in [Demo.stepDetail, Demo.stepPicture] { stepDetails[d.toolUse] = d } }
+    func showDemoPreview(_ data: Data, _ toolUse: String) { previews.keep(data, as: toolUse) }
+    #endif
+    func askStep(_ toolUse: String, in session: String) { link.send(.stepQuery(StepQuery(sessionId: session, toolUse: toolUse)), ttl: 15) }
+
     /// The Claude app on the Mac takes the chat over.
     func openOnMac(_ session: String) { link.send(.openOnMac(SessionRef(sessionId: session)), ttl: 60) }
+
+    func setPermissions(_ mode: PermissionMode, of session: String) { link.send(.setPermissions(PermissionChange(sessionId: session, permissions: mode)), ttl: 60) }
 
     static let tooLong = "Mesaj çok uzun"
     static let closed = "Mesaj gönderilemedi"
@@ -956,6 +985,7 @@ final class AppModel {
     private func forgetMac() async {
         await images.clear()
         avatars.clear()
+        previews.sweep(keeping: [])
         chat = nil
         tab = .chats
         store.reset()

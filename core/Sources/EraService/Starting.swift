@@ -108,13 +108,13 @@ extension Service {
         }
         guard usesApp else {
             state.background = (state.background ?? [:]).merging([r.id: app?.folder ?? ""]) { $1 }
-            updateSession(r.id) { $0.info.isInBackground = true }
+            updateSession(r.id) { $0.info.isInBackground = true; $0.info.permissions = r.permissions == .ask ? nil : r.permissions }
             do throws(StartProblem) {
                 try await runInBackground(r.id)
                 guard await isBack(r.id) else { throw StartProblem(.notOpened, "it did not come online") }
             } catch {
                 state.background?[r.id] = nil
-                updateSession(r.id) { $0.info.isInBackground = nil }
+                updateSession(r.id) { $0.info.isInBackground = nil; $0.info.permissions = nil }
                 await deps.starter.stop(r.id)
                 throw error
             }

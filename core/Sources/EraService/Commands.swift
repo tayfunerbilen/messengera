@@ -10,6 +10,7 @@ extension Service {
     private struct WaitArgs: Decodable { var requestId: String; var timeoutMs: Millis? }
     private struct CancelArgs: Decodable { var requestId, sessionId, by: String?; var reason: RequestStatus? }
     private struct InboxArgs: Decodable { var sessionId: String; var timeoutMs: Millis?; var pid: Int32? }
+    private struct ReloadArgs: Decodable { var sessionId: String }
     private struct AckArgs: Decodable { var messageId: String; var delivered: Bool; var reason: String? }
     private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [HandedFile]; var text: String?; var isHere: Bool? }
     private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote, isUrgent: Bool?; var messageId: String? }
@@ -55,6 +56,11 @@ extension Service {
             let a = try args.decode(AckArgs.self)
             acknowledge(messageId: a.messageId, delivered: a.delivered)
             return SocketReply()
+
+        case "plugin.reload":
+            // Only a session that this service runs. The others belong to the Claude app or a terminal.
+            let id = try args.decode(ReloadArgs.self).sessionId
+            return SocketReply(.object(["isTaken": .bool(state.background?[id] != nil && deps.starter.reloadPlugins(of: id))]))
 
         case "plugin.message":
             try requirePhone()

@@ -12,6 +12,11 @@ extension Color {
     static let card = Color("Card")
     static let bubbleUser = Color("BubbleUser")
     static let code = Color("Code")
+    /// Words of a language; texts; numbers, options and variables; names of commands, functions and types.
+    static let codeKeyword = Color("CodeKeyword")
+    static let codeString = Color("CodeString")
+    static let codeNumber = Color("CodeNumber")
+    static let codeName = Color("CodeName")
     static let hairline = Color("Hairline")
     /// Small grey text. The system's own grey is too pale on these backgrounds.
     static let meta = Color("Meta")

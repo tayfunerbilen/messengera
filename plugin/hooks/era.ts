@@ -71,6 +71,8 @@ export type Commands = {
   message: [{ sessionId: string; cwd: string; text: string; isLast?: boolean; isNote?: boolean; isUrgent?: boolean; messageId?: string }, { messageId: string }]
   /** Files for the chat on the phone. Answered once they are prepared, which takes a minute or more for a video. `isHere`: the user reads there now. */
   files: [{ sessionId: string; cwd: string; files: string[]; text?: string; isHere: boolean }, { messageIds: string[]; refused: RefusedFile[] }]
+  /** Loads the plugins of a session anew that the service itself runs. An older service does not know it. */
+  reload: [{ sessionId: string }, { isTaken: boolean }]
   /** `delivered: true`: Claude has read it. */
   ack: [{ messageId: string; delivered: boolean; reason?: 'refused' }, object]
 }

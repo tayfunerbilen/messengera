@@ -118,7 +118,7 @@ private struct DetailText: View {
         let isCode = Self.isCode(request)
         VStack(alignment: .leading, spacing: 0) {
             // Everything that is not written for the user is shown exactly as it will be used.
-            BubbleText(text: isCode || ![.plan, .stopped].contains(request.kind) ? AttributedString(text) : AgentText.styled(text), footer: footer)
+            BubbleText(text: isCode ? CodeText.styled(text, of: request) : [.plan, .stopped].contains(request.kind) ? AgentText.styled(text) : AttributedString(text), footer: footer)
                 .font(isCode ? .command : .bubble)
                 .lineLimit(folds ? Self.lines(request) : nil)
             if folds { ShowAllButton(action: showAll) }

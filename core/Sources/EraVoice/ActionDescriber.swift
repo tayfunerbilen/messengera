@@ -15,7 +15,9 @@ enum ActionDescriber {
         case "WebSearch": return ["web'de arama yapmak"]
         case let t where t.hasPrefix("mcp__"):
             let parts = t.dropFirst(5).components(separatedBy: "__")
-            let service = (parts.first ?? "").replacingOccurrences(of: "_", with: " ")
+            // Connectors of the account are called `claude_ai_Gmail`. Where they come from says nothing to the user.
+            let name = parts.first ?? "", own = "claude_ai_"
+            let service = (name.hasPrefix(own) && name != own ? String(name.dropFirst(own.count)) : name).replacingOccurrences(of: "_", with: " ")
             let action = (parts.count > 1 ? parts.last! : "").replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
             let losses = dataLosses(detail)
             if !losses.isEmpty { return losses.map { "\(service) aracında \($0)" } }

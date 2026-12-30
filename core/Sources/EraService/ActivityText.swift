@@ -1,3 +1,4 @@
+import EraCore
 import Foundation
 
 /// The line that says what Claude does. The plugin cuts it and makes it from Claude's own description; here it only has to be safe to show.
@@ -13,6 +14,18 @@ enum ActivityText {
         // What had to be blacked out says too little to be shown with holes in it.
         guard isPlain(words), Redactor.redact(line) == line else { return tool.map(general) ?? "Çalışıyor" }
         return RequestTexts.cut(line, maxLength)
+    }
+
+    /// Secrets are never shown. What had to be blacked out is left out with its whole line.
+    static func clean(_ steps: [ActivityStep]?) -> [ActivityStep]? {
+        guard let steps, !steps.isEmpty else { return nil }
+        return steps.suffix(60).map { step in
+            var s = step
+            func safe(_ t: String) -> String? { Redactor.redact(t) == t ? RequestTexts.cut(t, maxLength) : nil }
+            s.text = safe(s.text) ?? general("")
+            s.object = s.object.flatMap(safe)
+            return s
+        }
     }
 
     static func general(_ tool: String) -> String {

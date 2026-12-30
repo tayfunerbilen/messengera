@@ -35,7 +35,7 @@ struct RequestTexts {
         prompt = Self.cut(given(i.prompt) ?? defaults.prompt, 2_000)
         summary = Self.cut(given(i.summary) ?? (i.kind == .permission ? tool.summary : ""), 4_000)
         newDetail = i.newDetail.map { Self.cut($0.trimmingCharacters(in: .whitespacesAndNewlines), Self.maxDetail) }
-        detail = (given(i.detail) ?? tool.detail).map { d in
+        detail = tool.detail.map { d in
             d.count <= Self.maxDetail ? d
                 : String(d.prefix(Self.maxDetail)) + "\n\n[… \(d.count - Self.maxDetail) karakter daha var; tamamı Mac'te görünüyor]"
         }
@@ -69,7 +69,10 @@ struct RequestTexts {
 
     /// The title says what would happen, so list, notification and card name the action itself.
     private static func toolTexts(_ name: String?, _ input: JSONValue?, detail: String?) -> (title: String, summary: String, detail: String?) {
-        let detail = detail ?? toolDetail(name, input)
+        // A tool that is called without anything to go by: `{}` says nothing.
+        // Of a change the lines are shown with their marks, as in every other tool.
+        let given = (name == "Edit" && input?["new_string"] != nil ? toolDetail(name, input) : nil) ?? detail ?? toolDetail(name, input), isEmpty = given.map { ["{}", "\(name ?? "")\n{}"].contains($0.trimmingCharacters(in: .whitespacesAndNewlines)) } == true
+        let detail = isEmpty ? nil : given
         let about = input?["description"]?.string.map { "Amacı: \($0.trimmingCharacters(in: CharacterSet(charactersIn: " .\n")))." }
         guard let wish = ActionText.wish(tool: name, detail: detail) else { return ("İzin gerekiyor", "Devam etmek için iznin gerekiyor.", detail) }
         return (wish, about ?? "", detail)

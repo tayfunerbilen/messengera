@@ -55,6 +55,8 @@ public actor Service {
     var refusedCall: String?
 
     var link: (any PhoneLink)?
+    /// Pictures behind steps that the relay has, so that a second tap does not send them again. By tool use.
+    var stepPictures: [String: (at: Millis, pictures: [Attachment])] = [:]
     var channel: SecureChannel?
     /// Changes with every new pairing; work that belongs to an older link stops.
     var linkId = UUID()
@@ -342,7 +344,9 @@ public actor Service {
         case .start(let r): start(r)
         case .startSettings(let s): change(s)
         case .openOnMac(let r): openOnMac(r.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState: break
+        case .stepQuery(let q): tellStep(q)
+        case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         }

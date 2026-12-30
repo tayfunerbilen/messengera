@@ -21,8 +21,14 @@ export type Details = {
   until?: number
 }
 
+/** One thing Claude did in this turn. The list is only drawn inside the chat, never in a notification, so it may name a file, a page or what was searched for. */
+export type Step = { id: number; kind: 'read' | 'edit' | 'run' | 'search' | 'web' | 'agent' | 'plan' | 'other'; text: string; object?: string; isDone: boolean; toolUse?: string }
+
 /** Times are milliseconds since 1970 by the clock of the Mac. */
-export type Activity = Details & { phase: Phase; since: number }
+/** What was done between two texts of Claude. `after`: the bubble above it; without one its time tells the place. No `until`: it still goes on. */
+export type StepGroup = { id: string; after?: string; since: number; until?: number; steps: readonly Step[] }
+
+export type Activity = Details & { phase: Phase; since: number; groups?: readonly StepGroup[] }
 
 /** Of several that fit, the first one is shown. */
 const RANK: readonly Phase[] = ['waitingForYou', 'waitingAtMac', 'compacting', 'writing', 'waitingForModel', 'working', 'limited', 'stopped', 'background']
@@ -120,4 +126,63 @@ export function activityText(tools: readonly { name: string; input?: unknown }[]
   }
   const first = tools[0]?.name
   return first === undefined ? { text: THINKING } : { text: general(first), tool: first }
+}
+
+/** What is done, and what was done. */
+const STEPS: readonly [tool: RegExp, kind: Step['kind'], now: string, done: string][] = [
+  [/^(Read|LSP)$/, 'read', 'Dosya okuyor', 'Dosya okudu'],
+  [/^(Grep|Glob)$/, 'search', 'Dosyalarda arıyor', 'Dosyalarda aradı'],
+  [/^(Edit|MultiEdit|NotebookEdit)$/, 'edit', 'Dosya düzenliyor', 'Dosya düzenledi'],
+  [/^Write$/, 'edit', 'Dosya yazıyor', 'Dosya yazdı'],
+  [/^WebSearch$/, 'web', 'İnternette arıyor', 'İnternette aradı'],
+  [/^WebFetch$/, 'web', 'Sayfa okuyor', 'Sayfa okudu'],
+  [/^(Agent|Task)$/, 'agent', 'Yardımcı çalışıyor', 'Yardımcı çalıştı'],
+  [/^(Bash|Monitor)$/, 'run', 'Komut çalıştırıyor', 'Komut çalıştırdı'],
+  [/^(TodoWrite|Task(Create|Update|List|Get))$|__update_plan$/, 'plan', 'Planı güncelliyor', 'Planı güncelledi'],
+  [/^ToolSearch$/, 'other', 'Araç hazırlıyor', 'Araç hazırladı'],
+]
+
+/** The phone shows a call and the files that were sent in ways of their own. */
+const isOwn = (tool: string) => tool.startsWith('mcp__callme__')
+
+function clean(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const line = value.replace(/\s+/g, ' ').trim()
+  if (!line || KEY.test(line.replace(/[-_.]/g, ' '))) return undefined
+  return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line
+}
+
+const lastPart = (path: unknown) => (typeof path === 'string' ? clean(path.split('/').filter(Boolean).at(-1)) : undefined)
+
+function objectOf(tool: string, input: Record<string, unknown>): string | undefined {
+  switch (tool) {
+    case 'Read':
+    case 'Edit':
+    case 'MultiEdit':
+    case 'Write':
+      return lastPart(input.file_path)
+    case 'NotebookEdit':
+      return lastPart(input.notebook_path)
+    case 'WebSearch':
+      return clean(input.query)
+    case 'WebFetch':
+      return typeof input.url === 'string' ? clean(/^https?:\/\/(?:www\.)?([^/?#:@]+)/.exec(input.url)?.[1]) : undefined
+    case 'Agent':
+    case 'Task':
+      return clean(input.description)
+  }
+  return undefined
+}
+
+/** `mcp__claude_ai_Higgsfield__balance` is "Higgsfield". */
+const serviceOf = (tool: string) => clean(tool.split('__')[1]?.replace(/^claude_ai_/, '').replace(/_/g, ' '))
+
+export function stepOf(id: number, tool: string, given: unknown, isDone = false): Step | undefined {
+  if (isOwn(tool)) return undefined
+  const input = (given ?? {}) as Record<string, unknown>
+  const [, kind, now, done] = STEPS.find(([name]) => name.test(tool)) ?? [undefined, 'other' as const, 'Araç kullanıyor', 'Araç kullandı']
+  // Claude's own words for a command say more than any of ours.
+  const words = kind === 'run' ? clean(input.description) : undefined
+  const object = words ? undefined : tool.startsWith('mcp__') && kind === 'other' ? serviceOf(tool) : (objectOf(tool, input) ?? (kind === 'other' && tool !== 'ToolSearch' ? clean(tool) : undefined))
+  return { id, kind, text: words ?? (isDone ? done : now), ...(object ? { object } : {}), isDone }
 }

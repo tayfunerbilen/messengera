@@ -12,10 +12,23 @@ struct ThreadView: View {
             .background { BackFromEdgeOnly() }
             .modifier(Writing(thread: thread))
             .threadHeader(thread) { isInfoShown = true }
+            .modifier(ShownStep(thread: thread))
             .modifier(InfoPresentation(session: thread.id, isPresented: $isInfoShown))
             // A pinned message was chosen there, a notification was tapped, or "Mesaj" in a call.
             .onChange(of: model.chatRequests) { isInfoShown = false }
     }
+}
+
+/// Belongs to the chat and not to its row, which moves up when Claude writes the next message.
+private struct ShownStep: ViewModifier {
+    @Bindable var thread: ThreadModel
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $thread.shownStep) { step in StepSheet(step: now(step), session: thread.id) }
+    }
+
+    /// It may have ended meanwhile.
+    private func now(_ step: ActivityStep) -> ActivityStep { thread.group?.steps.first { $0.toolUse == step.toolUse } ?? step }
 }
 
 /// The composer below the messages, and the large microphone over both. Inside the bar it would blur the messages behind it.

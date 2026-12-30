@@ -1,0 +1,120 @@
+import EraCore
+import SwiftUI
+
+/// What stands behind a step: the change, the file, the command and what came out. Asked of the Mac when it opens.
+struct StepSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let step: ActivityStep
+    let session: String
+    @State private var isLate = false
+
+    var body: some View {
+        let detail = step.toolUse.flatMap { model.stepDetails[$0] }
+        NavigationStack {
+            Group {
+                if let detail, !detail.parts.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Space.xl) {
+                            // The other changes of one step are in the same file.
+                            let file = detail.parts.first.map { ($0.title as NSString).pathExtension } ?? ""
+                            ForEach(Array(detail.parts.enumerated()), id: \.offset) { _, part in
+                                if let picture = part.picture { StepPicture(title: part.title, picture: picture, session: session) } else { StepPart(part: part, file: file) }
+                            }
+                            if detail.isRunning == true { Text("Bu adım sürüyor.").font(.footnote).foregroundStyle(Color.meta) }
+                        }
+                        .padding(Space.xl)
+                    }
+                } else if detail != nil {
+                    ContentUnavailableView("Gösterilecek bir şey yok", systemImage: "doc", description: Text("Bu adımın içeriği Mac'inde bulunamadı."))
+                } else if isLate || !model.link.isMacReachable {
+                    ContentUnavailableView {
+                        Label("Mac'ten cevap gelmedi", systemImage: "laptopcomputer.slash")
+                    } actions: {
+                        Button("Yeniden dene") { ask() }
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.canvas)
+            .navigationTitle(step.object ?? step.text)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Kapat", systemImage: "xmark") { dismiss() } }
+                if let detail, detail.parts.contains(where: { !$0.text.isEmpty }) {
+                    ToolbarItem(placement: .primaryAction) { Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.parts.map(\.text).joined(separator: "\n\n") } }
+                }
+            }
+        }
+        .task(id: "\(isLate)\(step.isDone)") {
+            guard !isLate else { return }
+            // One that was still going on may have a result by now.
+            if detail == nil || detail?.isRunning == true, let id = step.toolUse { model.askStep(id, in: session) }
+            try? await Task.sleep(for: .seconds(12))
+            if !Task.isCancelled { isLate = true }
+        }
+    }
+
+    private func ask() { isLate = false }
+}
+
+/// What Claude looked at. A tap opens it on the whole screen.
+private struct StepPicture: View {
+    let title: String
+    let picture: Attachment
+    let session: String
+    @State private var isOpen = false
+    @Namespace private var zoom
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            if !title.isEmpty { Text(verbatim: title).font(.footnote).foregroundStyle(Color.meta).textSelection(.enabled) }
+            Button { isOpen = true } label: {
+                AttachmentImage(attachment: picture, maxPixels: 1600, mode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(CGFloat(picture.width ?? 4) / CGFloat(max(picture.height ?? 3, 1)), contentMode: .fit)
+                    .background(Color.card)
+                    .clipShape(.rect(cornerRadius: 14, style: .continuous))
+                    .photoSource(picture.id, in: zoom)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Tam ekran açar")
+        }
+        .fullScreenCover(isPresented: $isOpen) { ImageViewer(photos: [picture], start: picture.id, session: session, zoom: zoom) }
+    }
+}
+
+private struct StepPart: View {
+    let part: StepDetail.Part
+    /// Its ending.
+    let file: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            if !part.title.isEmpty { Text(verbatim: part.title).font(.footnote).foregroundStyle(Color.meta).textSelection(.enabled) }
+            code
+                .font(.command)
+                .textSelection(.enabled)
+                .padding(.vertical, Space.l)
+                .background(Color.card)
+                .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    @ViewBuilder private var code: some View {
+        if part.language == "diff" {
+            VStack(spacing: 0) {
+                ForEach(Array(CodeText.changes(part.text, CodeText.language(file) ?? .plain, limit: Self.limit).enumerated()), id: \.offset) { _, c in
+                    line(c.text).background(c.kind?.color.opacity(0.12) ?? .clear)
+                }
+            }
+        } else {
+            line(CodeText.styled(part.text, CodeText.language(part.language) ?? .plain, limit: Self.limit))
+        }
+    }
+
+    private static let limit = 20_000
+    private func line(_ text: AttributedString) -> some View { Text(text).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Space.l) }
+}

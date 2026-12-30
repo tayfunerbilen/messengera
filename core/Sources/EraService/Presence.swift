@@ -25,6 +25,7 @@ struct Life: Sendable {
         var cause: SessionActivity.Cause?
         var until: Millis?
         var since: Millis
+        var group: StepGroup?
     }
     /// Nil: idle, or nothing is known.
     var doing: Doing?
@@ -46,6 +47,10 @@ struct Life: Sendable {
     var wasCut = false
     /// A message or a decision from the phone is part of what it does now.
     var isForPhone = false
+    /// The steps that the phone got for good. The plugin tells them more than once.
+    var toldGroups: [StepGroup] = []
+    /// The steps whose pictures the phone has.
+    var previewed: Set<String> = []
     /// What the phone was told last, and when.
     var told: Doing?
     var toldAt: Millis = 0
@@ -79,6 +84,18 @@ struct ActivityInput: Decodable {
     var cause: SessionActivity.Cause?
     var until, since: Millis?
     var pid: Int32?
+    var groups: [Group]?
+    /// Plugins before 0.10 tell all steps of the turn as one.
+    var steps: [ActivityStep]?
+    var stepsSince: Millis?
+
+    struct Group: Decodable {
+        var id: String
+        var after: String?
+        var since: Millis
+        var until: Millis?
+        var steps: [ActivityStep]
+    }
 }
 
 /// What each session does now, whether it can be reached, and what of it the phone is told.
@@ -103,9 +120,25 @@ extension Service {
         life[i.sessionId, default: Life()].tellsActivity = true
         life[i.sessionId]?.heardAt = now
         defer { changed() }
+        let groups = s.info.isEnabled ? (i.groups ?? i.steps.map { [.init(id: "tur-\(i.stepsSince ?? 0)", since: i.stepsSince ?? i.since ?? now, steps: $0)] } ?? []).compactMap { group($0, of: i.sessionId) } : []
+        // Before the state that comes after them, so that nothing is missing in between.
+        for g in groups where g.until != nil { keep(g) }
+        groups.forEach(sendPreviews)
         guard s.info.isEnabled, i.phase != .idle else { return setDoing(i.sessionId, nil) }
         setDoing(i.sessionId, Life.Doing(phase: i.phase, text: i.phase == .working ? ActivityText.clean(i.text, tool: i.tool) : nil, cause: i.phase == .waitingAtMac ? i.cause : nil,
-                                         until: i.phase == .limited ? i.until : nil, since: min(i.since ?? now, now)))
+                                         until: i.phase == .limited ? i.until : nil, since: min(i.since ?? now, now),
+                                         group: i.phase.isBusy ? groups.last { $0.until == nil } : nil))
+    }
+
+    private func group(_ g: ActivityInput.Group, of id: String) -> StepGroup? {
+        ActivityText.clean(g.steps).map { StepGroup(id: g.id, sessionId: id, after: g.after, since: min(g.since, now), until: g.until.map { min($0, now) }, steps: $0) }
+    }
+
+    /// The phone keeps it. It also gets there when the phone is away.
+    private func keep(_ g: StepGroup) {
+        guard life[g.sessionId]?.toldGroups.contains(g) != true else { return }
+        life[g.sessionId, default: Life()].toldGroups = Array(((life[g.sessionId]?.toldGroups ?? []).filter { $0.id != g.id } + [g]).suffix(8))
+        post(.steps(g))
     }
 
     /// An older plugin says with its `session` only that a turn runs.
@@ -122,6 +155,7 @@ extension Service {
         var l = life[id] ?? Life()
         let wasBusy = l.doing?.phase.isBusy ?? false, isBusy = new?.phase.isBusy ?? false
         if l.doing != new { l.changedAt = now }
+        let left = l.doing?.group
         l.doing = new
         l.isFrozen = false
         if wasBusy, !isBusy { l.isForPhone = false }
@@ -129,6 +163,12 @@ extension Service {
         if isBusy, !wasBusy, !l.wasCut { workingSince[id] = new?.since }
         l.wasCut = isCut && (wasBusy || l.wasCut)
         life[id] = l
+        // The turn was cut off, so its plugin does not say how they ended.
+        if var left, left.id != new?.group?.id, !l.toldGroups.contains(where: { $0.id == left.id }) {
+            left.until = now
+            for k in left.steps.indices { left.steps[k].isDone = true }
+            keep(left)
+        }
         tell(id)
     }
 
@@ -158,7 +198,7 @@ extension Service {
 
     private func activity(_ id: String, _ d: Life.Doing) -> SessionActivity {
         lastRev = max(lastRev + 1, now)
-        return SessionActivity(sessionId: id, phase: d.phase, text: d.text, cause: d.cause, until: d.until, since: d.since, at: now, rev: lastRev)
+        return SessionActivity(sessionId: id, phase: d.phase, text: d.text, cause: d.cause, until: d.until, since: d.since, at: now, rev: lastRev, group: d.group)
     }
 
     /// The session as the phone gets it. What passes must not wait at the relay for a phone that is away.
