@@ -1,0 +1,615 @@
+import EraCore
+import EraVoice
+import Foundation
+
+/// The one call that can exist at a time. Lives in memory; a restart ends it.
+struct Call {
+    enum Phase { case ringing, active }
+    let id: String
+    let sessionId: String
+    /// Empty while the user only talks to the session.
+    var requestId: String
+    /// The user called on their own: stands in for a request that nobody made.
+    var talk: EraRequest?
+    /// They still have something to say once the open requests are settled.
+    var wantsTalk = false
+    var phase = Phase.ringing
+    let ringEndsAt: Millis
+
+    var conversation: (any Conversation)?
+    /// The action the conversation was opened with.
+    var actionHash = ""
+    /// Goes up whenever running work (speech, interpretation) must no longer have an effect.
+    var generation = 0
+    var isBusy = false
+    /// The work is an answer of the user, not our own opening.
+    var isListening = false
+
+    var turn = 0
+    var lastSay: CallSay?
+    var saidAt: Millis = 0
+    /// Characters of `lastSay` that the phone can have spoken at most, up to where the user cut in.
+    var heardChars = 0
+    /// When the phone, or our own work, counts as gone.
+    var deadline: Millis = 0
+    /// One of the two devices lost the relay.
+    var lostSince: Millis?
+    /// Set with the last sentence: the call only waits for it to be spoken.
+    var ending: CallEnd.Reason?
+    /// What the user has told about the current request. Hanging up does not take it back.
+    var told: Outcome?
+    /// The same for a request that stays open.
+    var aside: String?
+    /// Requests already talked about in this call.
+    var discussed: Set<String> = []
+
+    static let lostLimit: Millis = 30_000
+
+    func nextWake(_ p: RingPolicy) -> [Millis] {
+        phase == .ringing ? [ringEndsAt + p.answerSlack] : [deadline] + (lostSince.map { [$0 + Self.lostLimit] } ?? [])
+    }
+}
+
+extension Service {
+    /// Generous reading time for Turkish speech, so the phone is never cut off.
+    static func speechTime(_ text: String) -> Millis { Millis(text.count) * 1000 / 7 }
+    /// The other way round, and faster than any voice: what cannot have been heard yet after this time.
+    static func spokenChars(in time: Millis) -> Int { Int(max(0, time) * 22 / 1000) }
+    /// The longest recording plus its upload.
+    static let replyTime: Millis = 105_000
+    static let approvalTime: Millis = 180_000
+    static let workTime: Millis = 90_000
+    static let goodbyeTime: Millis = 6_000
+    static let maxAudio = 4 << 20
+
+    // MARK: Ringing
+
+    func ring(_ requestId: String) {
+        guard call == nil, let i = index(requestId) else { return }
+        let r = state.requests[i].request
+        let c = Call(id: UUID().uuidString.lowercased(), sessionId: r.sessionId, requestId: requestId, ringEndsAt: now + policy.ringTime)
+        call = c
+        state.currentCallId = c.id
+        state.recentRings = ((state.recentRings ?? []) + [RecentRing(callId: c.id, requestId: requestId, sessionId: r.sessionId, at: now)]).suffix(5)
+        // Planned before the phone rings, so a crash neither loses the retry nor rings forever.
+        state.requests[i].attempts += 1
+        state.requests[i].isAlertQuiet = nil
+        state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: c.ringEndsAt)
+        let ring = CallRing(callId: c.id, requestId: requestId, sessionId: r.sessionId, callerName: session(r.sessionId)?.info.name ?? r.sessionName,
+                            hasImages: r.attachments.contains { $0.mime.hasPrefix("image/") }, expiresAt: c.ringEndsAt)
+        log.write("call \(c.id) rings for \(requestId), attempt \(state.requests[i].attempts)")
+        if macVoice != nil { speaker?.prepare() }
+        push(ring)
+        post(.callRing(ring), ttl: TimeInterval(policy.ringTime) / 1000)
+        changed()
+    }
+
+    /// `tells`: the phone rang and nobody answered, so its notification says that.
+    private func ringMissed(_ c: Call, tells: Bool = false) {
+        guard let i = index(c.requestId), state.requests[i].request.status.isOpen else { return }
+        state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: now)
+        if tells { alert(state.requests[i], isMissed: true) }
+    }
+
+    // MARK: Messages from the phone
+
+    /// The user calls about an open request, or just to say something. No ring and no push: the phone is connected and waits for the first sentence.
+    func phoneCalls(_ r: CallRequest) {
+        let request = r.requestId.flatMap(openRequest).flatMap { $0.isPublished && !isHeld($0.request.id) ? $0.request : nil }
+        guard let s = session(request?.sessionId ?? r.sessionId), request != nil || s.hasPlugin && s.info.isEnabled else {
+            return post(.callEnd(CallEnd(callId: r.callId, reason: .finished)), ttl: 60)
+        }
+        if let c = call {
+            guard c.id != r.callId else { return }
+            guard c.phase == .ringing else { return post(.callEnd(CallEnd(callId: r.callId, reason: .busy)), ttl: 60) }
+            // Both called at the same moment.
+            ringMissed(c)
+            finishCall(c.id, reason: .finished, tell: true)
+        }
+        var c = Call(id: r.callId, sessionId: s.info.id, requestId: request?.id ?? "", phase: .active, ringEndsAt: now)
+        c.wantsTalk = r.requestId == nil && s.hasPlugin && s.info.isEnabled
+        call = c
+        state.currentCallId = r.callId
+        if let i = state.sessions.firstIndex(where: { $0.info.id == s.info.id }) { state.sessions[i].mutedUntil = nil }
+        // Something that waits comes first; it is short, and the user can speak over it.
+        let first = request?.id ?? nextToDiscuss(c)
+        log.write("call \(r.callId) comes from the phone for \(first ?? "a talk")")
+        if macVoice != nil { speaker?.prepare() }
+        if let first { discuss(first, before: "") } else { talk(before: "") }
+    }
+
+    /// No request: the user says what they want done.
+    private func talk(before: String, heard: String? = nil) {
+        guard let c = call, let s = session(c.sessionId) else { return }
+        call?.wantsTalk = false
+        call?.requestId = ""
+        let isAway = !s.info.isOnline
+        let state = isAway ? "The agent's session on the Mac is closed right now. It gets everything as soon as it is open again."
+            : s.info.isWorking == true ? "The agent is working right now and gets the user's words as soon as this turn allows it." : "The agent is idle and starts as soon as the call is over."
+        let hello = isAway ? "Merhaba. Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum." : "Merhaba, seni dinliyorum."
+        converse(about: EraRequest(id: "", sessionId: c.sessionId, sessionName: s.info.name, kind: .talk, risk: .low, title: "", summary: state, prompt: hello,
+                                   createdAt: now, expiresAt: now + Self.requestLife), before: before, heard: heard)
+    }
+
+    func phoneAnswered(_ id: String) {
+        guard var c = call, c.id == id else {
+            // Too late, or a call from before a restart: the phone must not wait in silence.
+            return post(.callEnd(CallEnd(callId: id, reason: .unanswered)), ttl: 600)
+        }
+        guard c.phase == .ringing else {
+            if var s = c.lastSay {
+                // The sound was sent once. A phone that lost it reads the text itself.
+                s.voice = nil
+                post(.callSay(s), ttl: 120)
+            }
+            return
+        }
+        c.phase = .active
+        call = c
+        log.write("call \(id) answered")
+        discuss(c.requestId, before: "")
+    }
+
+    func phoneSpoke(_ u: CallUtterance) {
+        guard let c = call, c.id == u.callId else {
+            discard(u.audioBlobId)
+            return post(.callEnd(CallEnd(callId: u.callId, reason: .failed)), ttl: 600)
+        }
+        guard c.phase == .active, !c.isBusy, u.turn == c.turn, let conversation = c.conversation,
+              c.lastSay?.expects == .reply || c.lastSay?.expects == .confirmation else {
+            log.write("utterance for turn \(u.turn) ignored, now at \(c.turn)")
+            return discard(u.audioBlobId)
+        }
+        let generation = beginWork()
+        call?.isListening = true
+        let l = link
+        if u.interrupts == true { call?.heardChars += Self.spokenChars(in: now - c.saidAt - Millis(u.durationMs)) }
+        let heard = call?.heardChars ?? 0
+        let spoken = u.interrupts == true ? c.lastSay.map { String($0.text.prefix(heard)) } : nil
+        Task { await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken) }
+    }
+
+    func phoneEnded(_ e: CallEnd) {
+        guard let c = call, c.id == e.callId else {
+            if e.reason == .declined { declinedLate(e.callId) }
+            return
+        }
+        // "Tamam, yap" and down goes the phone: what they said last still counts once it is understood.
+        let stays = c.phase == .active && stayWithLastWords(c)
+        finishCall(c.id, reason: e.reason, tell: false)
+        if !stays { settle(c, reason: e.reason) }
+    }
+
+    private func settle(_ c: Call, reason: CallEnd.Reason) {
+        if settleTold(c) { return changed() }
+        guard let i = index(c.requestId), state.requests[i].request.status.isOpen, c.ending == nil else { return changed() }
+        let sid = state.requests[i].request.sessionId
+        switch (c.phase, reason) {
+        case (.ringing, .declined):
+            declined(session: sid, request: c.requestId)
+        case (.ringing, _):
+            ringMissed(c, tells: true)
+        case (.active, .failed):
+            ringMissed(c)
+        // The question stands in the chat, unanswered; that says it all.
+        case (.active, _): break
+        }
+        changed()
+    }
+
+    /// The user said something that is still being understood: its result counts, although the call is over or goes on without it.
+    private func stayWithLastWords(_ c: Call) -> Bool {
+        guard c.isBusy, c.isListening, c.ending == nil else { return false }
+        leaving[c.generation] = c
+        // Whoever ends the call must not close the conversation in the middle of its work.
+        call?.conversation = nil
+        let generation = c.generation
+        Task {
+            try? await Task.sleep(for: .milliseconds(Self.workTime))
+            guard let c = self.leaving.removeValue(forKey: generation) else { return }
+            if self.subject(c) == nil, let words = c.aside { self.passAside(words, session: c.sessionId) } else { self.settle(c, reason: .hungUp) }
+            await c.conversation?.close()
+        }
+        return true
+    }
+
+    /// The last words of a call that is over have been understood.
+    private func takeLast(_ step: Step, _ old: Call) {
+        var c = old
+        Task { await old.conversation?.close() }
+        if let p = step.problem { log.write("conversation problem: \(p)") }
+        if let t = step.trace { log.write("last words understood: \(t)") }
+        if !step.resumes, !step.keepsTold, step.commit == nil { c.told = step.toldSoFar; c.aside = step.asideSoFar }
+        let r = subject(c)
+        if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: r?.id) }
+        if let r, let outcome = step.commit, refusal(outcome, r, c) == nil { return carryOut(outcome, r, aside: step.aside) }
+        if r == nil {
+            // Settled in the meantime. A yes or no to it comes too late, everything else they said still counts.
+            if let words = (step.commit?.verdict == .instruct ? step.commit?.text : step.aside) ?? c.aside { passAside(words, session: c.sessionId) }
+        }
+        settle(c, reason: .hungUp)
+    }
+
+    /// Hanging up, or a lost connection, does not take back what the user has told. When only a decision can close the request it stays open,
+    /// and their words wait for that decision.
+    @discardableResult
+    func settleTold(_ c: Call) -> Bool {
+        guard c.phase == .active, c.ending == nil else { return false }
+        if c.talk != nil {
+            guard let words = c.told?.text else { return false }
+            passAside(words, session: c.sessionId, isTalk: true)
+            return true
+        }
+        guard let i = index(c.requestId), state.requests[i].request.status.isOpen else { return false }
+        guard let told = c.told, c.lastSay?.expects != .screenApproval else {
+            keep(c.aside, for: c.requestId)
+            return false
+        }
+        return close(c.requestId, as: .decided, outcome: told, spoken: true)
+    }
+
+    /// Words besides the decision. They go to the session once the request is closed.
+    func keep(_ words: String?, for requestId: String) {
+        guard let words, let i = index(requestId) else { return }
+        state.requests[i].told = [state.requests[i].told, words].compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// What the call is about: an open request, or nothing but the user's own words.
+    private func subject(_ c: Call) -> EraRequest? { c.talk ?? openRequest(c.requestId)?.request }
+
+    private func carryOut(_ outcome: Outcome, _ r: EraRequest, aside: String?) {
+        var outcome = outcome
+        outcome.spoken = true
+        guard r.kind != .talk else { return passAside(outcome.text ?? "", session: r.sessionId, isTalk: true) }
+        keep(aside, for: r.id)
+        close(r.id, as: .decided, outcome: outcome, spoken: true)
+    }
+
+    private func declined(session: String, request: String) {
+        if let s = state.sessions.firstIndex(where: { $0.info.id == session }) { state.sessions[s].mutedUntil = now + policy.declineMute }
+        systemMessage("Aramayı reddettin. 30 dakika aranmayacaksın.", session: session, request: request)
+    }
+
+    /// With a bad connection the "no" arrives after the ring was given up, often only when the next ring wakes the app.
+    private func declinedLate(_ callId: String) {
+        guard let r = state.recentRings?.first(where: { $0.callId == callId }), now - r.at <= policy.declineMute, openRequest(r.requestId) != nil else { return }
+        state.recentRings?.removeAll { $0.callId == callId }
+        declined(session: r.sessionId, request: r.requestId)
+        if let c = call, c.phase == .ringing, index(c.requestId).map({ state.requests[$0].request.sessionId }) == r.sessionId {
+            finishCall(c.id, reason: .declined, tell: true)
+        }
+        changed()
+    }
+
+    func callLost() {
+        guard let c = call, c.phase == .active, c.lostSince == nil else { return }
+        call?.lostSince = now
+    }
+    func callFound() { call?.lostSince = nil }
+
+    // MARK: Conversation
+
+    private func beginWork() -> Int {
+        call?.isBusy = true
+        call?.isListening = false
+        generations += 1
+        call?.generation = generations
+        call?.deadline = now + Self.workTime
+        reschedule()
+        return call?.generation ?? 0
+    }
+
+    /// Opens the conversation about a request. `before` is spoken in front of it.
+    private func discuss(_ requestId: String, before: String, heard: String? = nil) {
+        guard let r = openRequest(requestId)?.request else { return moveOn(saying: before, heard: heard, reason: .finished) }
+        call?.requestId = requestId
+        call?.discussed.insert(requestId)
+        // Stays planned until the call ends properly, so that a dropped call or a restart rings again.
+        if let i = index(requestId) {
+            state.requests[i].attempts = max(state.requests[i].attempts, 1)
+            state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: now)
+        }
+        converse(about: r, before: before, heard: heard)
+    }
+
+    private func converse(about r: EraRequest, before: String, heard: String?) {
+        call?.talk = r.kind == .talk ? r : nil
+        call?.actionHash = r.actionHash
+        call?.told = nil
+        call?.aside = nil
+        let old = call?.conversation
+        call?.conversation = nil
+        let generation = beginWork()
+        changed()
+        let history = Array(state.messages.map(\.message).filter { $0.sessionId == r.sessionId }.suffix(r.kind == .talk ? 40 : 20))
+        let voice = config.voice(home: home), make = deps.makeConversation
+        Task {
+            await old?.close()
+            let conversation = await make(r, history, voice)
+            guard self.adopt(conversation, generation) else { return await conversation.close() }
+            var step = await conversation.open(greets: before.isEmpty)
+            let isShownOnly = step.heard == nil && heard != nil
+            if isShownOnly { step.heard = heard }
+            self.take(step, generation, before: before, isHeardKnown: isShownOnly)
+        }
+    }
+
+    private func adopt(_ c: any Conversation, _ generation: Int) -> Bool {
+        guard call?.generation == generation else { return false }
+        call?.conversation = c
+        return true
+    }
+
+    private func listen(to blob: String, _ l: (any PhoneLink)?, _ conversation: any Conversation, _ generation: Int, over spoken: String?) async {
+        var audio: Data?
+        let about = (leaving[generation] ?? call).flatMap { subject($0) }
+        for attempt in 0..<3 where audio == nil && isWanted(generation) {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+            do { audio = try await l?.download(blob) }
+            catch RelayError.http(404) { break }
+            catch {}
+        }
+        try? await l?.deleteBlob(blob)
+        guard isWanted(generation) else { return }
+        guard let audio, audio.count <= Self.maxAudio, audio.prefix(4) == Data("RIFF".utf8) else {
+            log.write("recording could not be read")
+            return take(Self.deaf("Sesin bana ulaşmadı.", about), generation)
+        }
+        let file = home.temp.appendingPathComponent("\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: file) }
+        do { try SafeFile.write(audio, to: file) } catch {
+            log.write("recording could not be stored")
+            return take(Self.deaf("Şu an seni dinleyemiyorum.", about), generation)
+        }
+        guard let spoken else { return take(await conversation.hear(wav: file), generation) }
+        take(await conversation.hear(wav: file, over: spoken), generation)
+    }
+
+    /// Without buttons on the screen the user gets another try.
+    private static func deaf(_ why: String, _ r: EraRequest?) -> Step {
+        var step = r?.kind.isChat == true ? Step(text: "\(why) Tekrar söyler misin?", expects: .reply) : Step(text: "\(why) \(elsewhere(r))", expects: .screenApproval)
+        // Nothing was understood, so nothing that was told before is lost.
+        step.keepsTold = true
+        return step
+    }
+
+    /// Where the answer can be given when the voice cannot take it.
+    private static func elsewhere(_ r: EraRequest?) -> String { r?.hasButtons == true ? "Lütfen ekrandan cevapla." : "Cevabını sohbete yazabilirsin." }
+
+    /// The result still matters, although the user may have hung up.
+    private func isWanted(_ generation: Int) -> Bool { call?.generation == generation || leaving[generation] != nil }
+
+    private func discard(_ blob: String) {
+        let l = link
+        Task { try? await l?.deleteBlob(blob) }
+    }
+
+    /// Acts on what the conversation wants, unless the call moved on in the meantime.
+    /// `isHeardKnown`: the transcript is already in the chat and only goes to the call screen.
+    private func take(_ step: Step, _ generation: Int, before: String = "", isHeardKnown: Bool = false) {
+        if let old = leaving.removeValue(forKey: generation) { return takeLast(step, old) }
+        guard let c = call, c.generation == generation else { return }
+        call?.isBusy = false
+        if let p = step.problem {
+            log.write("conversation problem: \(p)")
+            voiceProblem = p
+        } else if step.heard != nil { voiceProblem = nil }
+        if let t = step.trace { log.write("call understood: \(t) (\(index(c.requestId).map { state.requests[$0].request }.map { "\($0.kind.rawValue), \($0.risk.rawValue)" } ?? "gone"))") }
+        if !step.resumes, !step.keepsTold { call?.told = step.toldSoFar; call?.aside = step.asideSoFar }
+        if step.resumes, let last = c.lastSay { return say(last.text, expects: last.expects, resumes: true) }
+        guard let r = subject(c) else { return moveOn(saying: before + " Bu soru kapandı.", reason: .finished) }
+        if let h = step.heard, !h.isEmpty, !isHeardKnown { spokenMessage(h, session: r.sessionId, request: r.kind == .talk ? nil : r.id) }
+
+        if let outcome = step.commit {
+            if step.goesOn, r.kind != .talk, let s = session(r.sessionId), s.hasPlugin, s.info.isEnabled { call?.wantsTalk = true }
+            if let refusal = refusal(outcome, r, c) {
+                log.write("spoken decision for \(r.id) refused")
+                // A stopped session has no buttons.
+                if r.kind == .stopped { return moveOn(saying: "\(refusal) Sohbete yazabilirsin.", heard: step.heard, reason: .finished, isLast: true) }
+                return say("\(refusal) \(Self.elsewhere(r))", expects: .screenApproval, heard: step.heard)
+            }
+            let isLast = step.endsCall && !c.wantsTalk
+            // Their own words leave after the next request has come up, so that they wait while the call is about it.
+            if r.kind == .talk {
+                moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
+                return carryOut(outcome, r, aside: nil)
+            }
+            carryOut(outcome, r, aside: step.aside)
+            call?.aside = nil
+            return moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
+        }
+        let text = before.isEmpty ? step.text : before + " " + step.text
+        if step.expects == .nothing {
+            // No decision was made; the request stays open in the chat, and what was told beside it waits there too.
+            if r.kind == .talk { if let words = step.asideSoFar { passAside(words, session: r.sessionId, isTalk: true) } } else { keep(step.asideSoFar, for: r.id) }
+            call?.aside = nil
+            // Who called to say something of their own only puts off this request with a "sonra bakarım".
+            if step.endsCall, c.wantsTalk {
+                stopRinging(r.id)
+                return talk(before: text, heard: step.heard)
+            }
+            return moveOn(saying: text, heard: step.heard, reason: .finished, isLast: step.endsCall)
+        }
+        say(text, expects: step.expects, heard: step.heard, showImage: step.showImage)
+    }
+
+    /// The last check before a spoken decision counts, independent of how the conversation understood it.
+    private func refusal(_ o: Outcome, _ r: EraRequest, _ c: Call) -> String? {
+        guard r.kind != .talk else { return nil }
+        guard r.actionHash == c.actionHash, r.computeActionHash() == c.actionHash else { return "Soru bu arada değişti." }
+        guard o.verdict == .allow || o.verdict == .answer else { return nil }
+        // Choosing "Vazgeç" starts nothing, so it needs no read-back. Everything else above low risk was read out, and this is the yes to it.
+        // A stopped session does nothing dangerous below high risk, and it reads the user's own words.
+        let isRead = c.lastSay?.expects == .confirmation || r.risk == .low || r.risk == .medium && r.kind == .stopped || Self.isRefusal(o.choiceLabel)
+        return isRead ? nil : "Neyi onayladığından emin olamadım."
+    }
+
+    /// The whole label has to be a "no": "Hayır, yedek almadan gönder" starts something.
+    static func isRefusal(_ label: String?) -> Bool { YesNo.match(label ?? "") == .no }
+
+    private func say(_ text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil) {
+        guard var c = call else { return }
+        c.turn += 1
+        c.isBusy = false
+        let s = CallSay(callId: c.id, requestId: c.requestId, turn: c.turn, text: text.trimmingCharacters(in: .whitespaces), expects: expects, heard: heard, showImage: showImage, resumes: resumes, voice: resumes == true ? nil : macVoice)
+        c.lastSay = s
+        c.saidAt = now
+        if resumes != true { c.heardChars = 0 }
+        c.deadline = now + Self.speechTime(s.text) + (expects == .nothing ? Self.goodbyeTime : expects == .screenApproval ? Self.approvalTime : Self.replyTime)
+        call = c
+        post(.callSay(s), ttl: 120)
+        if let voice = s.voice { speak(s, voice) }
+        changed()
+    }
+
+    /// The voice of the Mac that the user chose, as long as it is here.
+    private var macVoice: String? { state.phone?.hello.voice.flatMap { v in speaker?.voices.contains { $0.id == v } == true ? v : nil } }
+
+    /// Sends the sound while it is still being made.
+    private func speak(_ s: CallSay, _ voice: String) {
+        speech?.cancel()
+        guard let speaker else { return }
+        let l = log
+        speech = Task {
+            do {
+                for try await audio in speaker.speak(s.text, voice: voice) {
+                    guard !Task.isCancelled else { return }
+                    post(.callSpeech(CallSpeech(callId: s.callId, turn: s.turn, audio: audio)), ttl: 120)
+                }
+                guard !Task.isCancelled else { return }
+                post(.callSpeech(CallSpeech(callId: s.callId, turn: s.turn, audio: Data(), isLast: true)), ttl: 120)
+            } catch {
+                guard !Task.isCancelled else { return }
+                l.write("the voice failed: \(error)")
+                post(.callSpeech(CallSpeech(callId: s.callId, turn: s.turn, audio: Data(), isLast: true, isBroken: true)), ttl: 120)
+            }
+        }
+    }
+
+    /// This request is done with: go to the session's next one, or say goodbye. Other sessions call by themselves.
+    private func moveOn(saying text: String, heard: String? = nil, reason: CallEnd.Reason, isLast: Bool = false) {
+        guard let c = call else { return }
+        generations += 1
+        call?.generation = generations
+        call?.told = nil
+        call?.aside = nil
+        stopRinging(c.requestId)
+        if !isLast, let next = nextToDiscuss(c) {
+            return discuss(next, before: "\(text) Bir konu daha var.", heard: heard)
+        }
+        if !isLast, c.wantsTalk { return talk(before: text, heard: heard) }
+        let old = c.conversation
+        call?.conversation = nil
+        Task { await old?.close() }
+        call?.ending = reason
+        say(text + " Görüşmek üzere.", expects: .nothing, heard: heard)
+    }
+
+    private func nextToDiscuss(_ c: Call) -> String? {
+        let sessionId = c.sessionId
+        let waiting = state.requests.filter { s in
+            let r = s.request
+            guard r.sessionId == sessionId, r.status.isOpen, s.isPublished, r.expiresAt > now, !c.discussed.contains(r.id), r.id != c.requestId, !isGone(s), !isHeld(r.id),
+                  (session(r.sessionId)?.mutedUntil ?? 0) <= now else { return false }
+            // Stopped sessions that ask nothing never had a ring; the rest may be past their retries and still count.
+            // The grace for an answer on the Mac does not apply: the user is on the phone right now.
+            return !(r.kind == .stopped && s.ringAt == nil && s.attempts == 0)
+        }
+        return waiting.map { RingPolicy.Candidate(id: $0.request.id, risk: $0.request.risk, createdAt: $0.request.createdAt, ringAt: 0) }
+            .min(by: RingPolicy.isBefore)?.id
+    }
+
+    /// A tap, an answer on the Mac, an expiry or a withdrawal hit the request the call is about.
+    func requestClosedDuringCall(_ r: StoredRequest) {
+        guard let c = call, c.requestId == r.request.id, c.ending == nil else { return }
+        let onMac = r.request.status == .resolvedLocally && r.request.outcome == nil
+        guard c.phase == .active else {
+            return finishCall(c.id, reason: onMac ? .answeredOnMac : .finished, tell: true)
+        }
+        let text = switch (r.request.status, r.outcome?.verdict) {
+        case (.resolvedLocally, _) where r.request.outcome != nil: "Yazdığını ilettim."
+        case (.resolvedLocally, _): "Bunu Mac'inde cevaplamışsın."
+        case (.expired, _): "Bu soru kapandı."
+        case (.cancelled, _): "Bu soruya artık gerek kalmadı."
+        case (_, .allow?): "Onayını aldım, devam ediyorum."
+        case (_, .deny?): "Tamam, bunu yapmıyorum."
+        case (_, .instruct?): "Notunu aldım, ona göre devam ediyorum."
+        default: "Cevabını aldım, devam ediyorum."
+        }
+        _ = stayWithLastWords(c)
+        moveOn(saying: text, reason: onMac ? .answeredOnMac : .finished)
+    }
+
+    /// Hands words to the session as a message of their own.
+    func passAside(_ text: String, session: String, isTalk: Bool = false) {
+        guard !text.isEmpty else { return }
+        state.inbox.append(InboxItem(messageId: UUID().uuidString.lowercased(), sessionId: session, receivedAt: now, text: Self.asideMark + text, heldUntil: isTalk ? nil : now + Self.asidePause))
+        feedInbox(session)
+        changed()
+    }
+    /// The decision has to arrive first.
+    static let asidePause: Millis = 3_000
+    /// The plugin looks for exactly this.
+    static let asideMark = "[Telefonda söyledi] "
+
+    /// Nobody will read these words any more. The user has to know, they believe it is being worked on.
+    func couldNotPass(_ text: String, session: String) {
+        let words = RequestTexts.withoutNotes(text.hasPrefix(Self.asideMark) ? String(text.dropFirst(Self.asideMark.count)) : text)
+        systemMessage("Telefonda söylediğin şunu iletemedim: “\(words)”", session: session)
+    }
+
+    // MARK: End
+
+    private func stopRinging(_ requestId: String) {
+        if let i = index(requestId) { state.requests[i].ringAt = nil }
+    }
+
+    func finishCall(_ id: String, reason: CallEnd.Reason, tell: Bool) {
+        guard let c = call, c.id == id else { return }
+        call = nil
+        speech?.cancel(); speech = nil
+        // It was talked about; from here on it waits in the chat.
+        if c.phase == .active, reason != .failed { stopRinging(c.requestId) }
+        state.currentCallId = nil
+        lastCallEndedAt = now
+        log.write("call \(id) ended: \(reason.rawValue)")
+        if tell { post(.callEnd(CallEnd(callId: id, reason: reason)), ttl: 3_600) }
+        Task { await c.conversation?.close() }
+        // Words may have waited for the end of the call.
+        feedInbox(c.sessionId)
+        changed()
+    }
+
+    func checkCall(_ t: Millis) {
+        guard let c = call else { return }
+        if c.phase == .ringing {
+            guard t >= c.ringEndsAt + policy.answerSlack else { return }
+            ringMissed(c, tells: true)
+            return finishCall(c.id, reason: .unanswered, tell: true)
+        }
+        if let since = c.lostSince, t - since >= Call.lostLimit {
+            if stayWithLastWords(c) { return finishCall(c.id, reason: .failed, tell: true) }
+            if !settleTold(c), c.ending == nil { ringMissed(c) }
+            return finishCall(c.id, reason: .failed, tell: true)
+        }
+        guard t >= c.deadline else { return }
+        if let reason = c.ending { return finishCall(c.id, reason: reason, tell: true) }
+        if c.isBusy {
+            // Speech recognition or the interpreter hangs. Its late result is ignored.
+            log.write("conversation took too long")
+            generations += 1
+            call?.generation = generations
+            guard let r = subject(c), !r.kind.isChat else {
+                // What was understood before still counts.
+                settleTold(c)
+                return moveOn(saying: "Cevabını şu an işleyemiyorum. Sohbete yazabilirsin.", reason: .finished, isLast: true)
+            }
+            return say("Cevabını şu an işleyemiyorum. \(Self.elsewhere(r))", expects: .screenApproval)
+        }
+        if settleTold(c) { return finishCall(c.id, reason: .finished, tell: true) }
+        // The phone is there, but the user says nothing, for example because they are muted. The question waits in the chat.
+        if c.lostSince == nil || c.lastSay?.expects == .screenApproval { return finishCall(c.id, reason: .finished, tell: true) }
+        ringMissed(c)
+        finishCall(c.id, reason: .failed, tell: true)
+    }
+}

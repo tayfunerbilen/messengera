@@ -1,0 +1,252 @@
+import CryptoKit
+import EraCore
+import EraVoice
+import Foundation
+import Testing
+@testable import EraService
+
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var t: Millis = 1_800_000_000_000
+    var now: Millis { lock.lock(); defer { lock.unlock() }; return t }
+    func advance(_ seconds: Double) { lock.lock(); t += Millis(seconds * 1000); lock.unlock() }
+}
+
+/// Records what the Mac sends and lets a test play the phone.
+actor FakeLink: PhoneLink {
+    nonisolated let events: AsyncStream<RelayEvent>
+    private nonisolated let yield: AsyncStream<RelayEvent>.Continuation
+    private(set) var sent: [Message] = []
+    private(set) var blobs: [String: Data] = [:]
+    private(set) var deleted: [String] = []
+    var uploadFailures: [any Error] = []
+    init() { (events, yield) = AsyncStream.makeStream(of: RelayEvent.self) }
+
+    func start() { yield.yield(.connected) }
+    func stop() { if let last { yield.yield(.message(last)) } }
+    func send(_ m: Message, ttl: TimeInterval) { sent.append(m) }
+    func upload(_ d: Data) throws -> String {
+        if !uploadFailures.isEmpty { throw uploadFailures.removeFirst() }
+        let id = UUID().uuidString.lowercased()
+        blobs[id] = d
+        return id
+    }
+    func download(_ id: String) throws -> Data {
+        guard let d = blobs[id] else { throw RelayError.http(404) }
+        return d
+    }
+    func deleteBlob(_ id: String) { blobs[id] = nil; deleted.append(id) }
+
+    nonisolated func phone(_ m: Message) { yield.yield(.message(m)) }
+    nonisolated func event(_ e: RelayEvent) { yield.yield(e) }
+    private var last: Message?
+    /// Received in the moment in which the service ends the connection.
+    func deliverWhenStopped(_ m: Message) { last = m }
+    func failUploads(_ e: [any Error]) { uploadFailures = e }
+    func put(_ d: Data) -> String { let id = UUID().uuidString.lowercased(); blobs[id] = d; return id }
+    func keep(_ d: Data, as id: String) { blobs[id] = d }
+    func clear() { sent = [] }
+
+    var says: [CallSay] { sent.compactMap { if case .callSay(let s) = $0 { s } else { nil } } }
+    var rings: [CallRing] { sent.compactMap { if case .callRing(let r) = $0 { r } else { nil } } }
+    var ends: [CallEnd] { sent.compactMap { if case .callEnd(let e) = $0 { e } else { nil } } }
+    var receipts: [DecisionReceipt] { sent.compactMap { if case .receipt(let r) = $0 { r } else { nil } } }
+    var requests: [EraRequest] { sent.compactMap { if case .request(let r) = $0 { r } else { nil } } }
+    var chats: [ChatMessage] { sent.compactMap { if case .chat(let c) = $0 { c } else { nil } } }
+    var snapshots: [Snapshot] { sent.compactMap { if case .snapshot(let s) = $0 { s } else { nil } } }
+}
+
+/// Connects only when the test says so.
+actor QuietLink: PhoneLink {
+    nonisolated let events: AsyncStream<RelayEvent>
+    nonisolated let yield: AsyncStream<RelayEvent>.Continuation
+    init() { (events, yield) = AsyncStream.makeStream(of: RelayEvent.self) }
+    func start() {}
+    func stop() {}
+    func send(_ m: Message, ttl: TimeInterval) {}
+    func upload(_ d: Data) throws -> String { throw RelayError.offline }
+    func download(_ id: String) throws -> Data { throw RelayError.offline }
+    func deleteBlob(_ id: String) {}
+}
+
+/// Plays back prepared steps, one per utterance.
+actor FakeConversation: Conversation {
+    let opening: Step
+    var steps: [Step]
+    /// `hear` waits until `release()`.
+    var isHeld: Bool
+    private(set) var isClosed = false
+    private(set) var heard: [Data] = []
+    private var gate: [CheckedContinuation<Void, Never>] = []
+    init(opening: Step = Step(text: "Form hazır. Göndereyim mi?", expects: .reply), steps: [Step] = [], isHeld: Bool = false) {
+        self.opening = opening; self.steps = steps; self.isHeld = isHeld
+    }
+    private(set) var greeted: Bool?
+    func open(greets: Bool) async -> Step { greeted = greets; return opening }
+    /// What the phone had said when it was interrupted.
+    private(set) var over: [String] = []
+    func hear(wav: URL, over spoken: String) async -> Step { over.append(spoken); return await hear(wav: wav) }
+    func hear(wav: URL) async -> Step {
+        heard.append((try? Data(contentsOf: wav)) ?? Data())
+        if isHeld { await withCheckedContinuation { gate.append($0) } }
+        // Closing ends the interpreter in the middle of its work.
+        if isClosed { return Step(text: "Cevabını şu an yorumlayamıyorum.", expects: .reply) }
+        return steps.isEmpty ? Step(text: "Anlayamadım.", expects: .reply) : steps.removeFirst()
+    }
+    func hold() { isHeld = true }
+    func release() { isHeld = false; gate.forEach { $0.resume() }; gate = [] }
+    func close() async { isClosed = true }
+}
+
+final class Shared<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: T
+    init(_ v: T) { self.v = v }
+    var value: T { get { lock.lock(); defer { lock.unlock() }; return v } set { lock.lock(); v = newValue; lock.unlock() } }
+}
+
+actor FakePusher: PushSender {
+    private(set) var sent: [Push] = []
+    var result = PushResult.sent(.sandbox)
+    func send(_ p: Push) async -> PushResult { sent.append(p); return result }
+    func answer(_ r: PushResult) { result = r }
+}
+
+struct Phone: Sendable {
+    var clock = TestClock()
+    let tap = P256.Signing.PrivateKey(), bio = P256.Signing.PrivateKey()
+    var hello: PhoneHello {
+        PhoneHello(deviceName: "Test iPhone", appVersion: "1", bundleId: "com.example.era", voipToken: "aa11", alertToken: "bb22", pushEnvironment: .sandbox,
+                   tapKey: tap.publicKey.x963Representation.base64EncodedString(), biometricKey: bio.publicKey.x963Representation.base64EncodedString())
+    }
+    func decide(_ r: EraRequest, _ verdict: Decision.Verdict, choice: String? = nil, answers: [String: [String]] = [:], text: String? = nil,
+                channel: Decision.Channel = .tap, change: (inout Decision) -> Void = { _ in }) -> Decision {
+        var d = Decision(requestId: r.id, actionHash: r.actionHash, verdict: verdict, choiceId: choice, answers: answers, text: text, channel: channel, createdAt: clock.now)
+        change(&d)
+        d.signature = try! (channel == .biometric ? bio : tap).signature(for: d.signingPayload).derRepresentation.base64EncodedString()
+        return d
+    }
+}
+
+let wav = Data("RIFF".utf8) + Data(count: 40)
+
+func tempHome() throws -> EraHome {
+    let h = EraHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("era-test-\(UUID().uuidString.prefix(8))"))
+    try h.prepare()
+    return h
+}
+
+/// Polls until `check` gives a value; work inside the service runs in tasks.
+func eventually<T>(_ what: String = "", _ location: SourceLocation = #_sourceLocation, _ check: () async throws -> T?) async throws -> T {
+    for _ in 0..<600 {
+        if let v = try await check() { return v }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("timed out: \(what)", sourceLocation: location)
+    throw EraFailure("timed out: \(what)")
+}
+
+/// A service with a paired phone, an injected clock and no timer of its own.
+struct Bench {
+    let home: EraHome
+    let clock = TestClock()
+    let link = FakeLink()
+    let pusher = FakePusher()
+    let phone: Phone
+    let service: Service
+    let conversations = Shared<[FakeConversation]>([])
+    let awake = Shared(false)
+
+    init(home: EraHome? = nil, paired: Bool = true, risk: Risk = .low, asks: Bool = true, push: Bool = true, name: String? = "Ödeme sayfası",
+         adjust: (inout Dependencies) -> Void = { _ in }) async throws {
+        let home = try home ?? tempHome()
+        self.home = home
+        phone = Phone(clock: clock)
+        let clock = clock, link = link, pusher = pusher, conversations = conversations, awake = awake
+        var d = Dependencies(makeConversation: { _, _, _ in
+            var all = conversations.value
+            let next = all.isEmpty ? FakeConversation() : all.removeFirst()
+            conversations.value = all
+            return next
+        }, assessRisk: { max($0.requested ?? .low, risk) }, needsAnswer: { _ in asks })
+        d.now = { clock.now }
+        d.sessionName = { _, _ in name }
+        d.makeLink = { _, _, _ in link }
+        d.makePusher = { _, _ in push ? pusher : nil }
+        d.createRoom = { _, _ in try EraJSON.decode(RelayClient.NewRoom.self, from: Data(#"{"room":"r2","macToken":"t2","code":"c2"}"#.utf8)) }
+        d.newCode = { _ in "c3" }
+        d.deleteRoom = { _ in }
+        d.keepAwake = { awake.value = $0 }
+        d.uploadRetry = 0.01
+        d.runsTimer = false
+        adjust(&d)
+        if !FileManager.default.fileExists(atPath: home.secrets.path) {
+            var s = EraSecrets(), c = EraConfig()
+            s.pairing = RelayConfig(relay: "http://localhost:1", room: "r1", token: "t", rootKey: SecureChannel.newRootKey().base64url)
+            s.relaySecret = String(repeating: "x", count: 32)
+            c.relay = "http://localhost:1"; c.macName = "Test Mac"
+            try SettingsStore(home: home).save(s)
+            try SettingsStore(home: home).save(c)
+        }
+        service = try Service(home: home, dependencies: d, log: EraLog(url: home.log))
+        await service.start()
+        if paired {
+            link.event(.peer(online: true))
+            link.phone(.hello(phone.hello))
+            let service = service
+            _ = try await eventually("pairing") { await service.state.phone }
+        }
+    }
+
+    func input(_ kind: RequestKind = .call, session: String = "s1", images: [String] = [], risk: Risk? = nil) -> RequestInput {
+        var i = RequestInput(sessionId: session, cwd: "/tmp/proje", kind: kind)
+        i.summary = "Form hazır."; i.prompt = "Göndereyim mi?"; i.images = images; i.risk = risk
+        return i
+    }
+
+    /// Creates a request and waits until the phone has it.
+    func request(_ kind: RequestKind = .call, session: String = "s1", images: [String] = [], risk: Risk? = nil) async throws -> EraRequest {
+        let id = try await service.createRequest(input(kind, session: session, images: images, risk: risk), fromPlugin: true)
+        return try await eventually("request on the phone") { await link.requests.last { $0.id == id } }
+    }
+
+    func pass(_ seconds: Double) async { clock.advance(seconds); await service.tick() }
+
+    func ring(_ index: Int = 0) async throws -> CallRing {
+        try await eventually("ring \(index)") { let r = await link.rings; return r.count > index ? r[index] : nil }
+    }
+    func say(_ turn: Int, call: String? = nil) async throws -> CallSay {
+        try await eventually("turn \(turn)") { await link.says.last { $0.turn == turn && (call == nil || $0.callId == call) } }
+    }
+    func status(_ id: String) async -> RequestStatus? { await service.state.requests.first { $0.request.id == id }?.request.status }
+
+    /// Rings and answers; returns the call after the first sentence.
+    func answeredCall(_ conversation: FakeConversation = FakeConversation(), after seconds: Double = 6) async throws -> CallRing {
+        conversations.value.append(conversation)
+        let before = await link.rings.count
+        await pass(seconds)
+        let r = try await ring(before)
+        link.phone(.callAnswer(CallRef(callId: r.callId)))
+        _ = try await say(1, call: r.callId)
+        return r
+    }
+    @discardableResult
+    func speak(_ call: CallRing, turn: Int) async -> String {
+        let blob = await link.put(wav)
+        link.phone(.callUtterance(CallUtterance(callId: call.callId, turn: turn, audioBlobId: blob, durationMs: 900)))
+        return blob
+    }
+    func hangUp(_ call: String, _ reason: CallEnd.Reason = .hungUp) async throws {
+        link.phone(.callEnd(CallEnd(callId: call, reason: reason)))
+        _ = try await eventually("the call is over") { await service.call == nil ? true : nil }
+    }
+    /// The next words for the session, as its plugin reads them.
+    func inbox(_ session: String = "s1") async throws -> InboxMessage {
+        try await eventually("inbox") { await service.inbox(session, timeoutMs: 0).first }
+    }
+    func online(_ session: String = "s1", working: Bool = false) async throws {
+        _ = try await service.updateSession(id: session, cwd: "/tmp/proje", name: nil, enabled: true, online: true, working: working)
+    }
+    /// Lets queued tasks run, to check that something did NOT happen.
+    func settle() async throws { try await Task.sleep(for: .milliseconds(60)) }
+}

@@ -1,0 +1,245 @@
+import EraCore
+import os
+import SwiftUI
+import Testing
+import UIKit
+@testable import EraMessenger
+
+/// The chat as it stands on the screen.
+@MainActor @Suite(.serialized) struct ThreadScreenTests {
+    /// A question that is out of sight looks like no question at all.
+    @Test(arguments: [10, 95, 290]) func aChatOpensAtItsNewestEntry(count: Int) async throws {
+        var state = ChatState()
+        for i in 0..<count {
+            let text = i % 4 == 1 ? "İlk deneme 42 saniye sürdü. Dosyaların çoğu değişmediği için ikincisi çok daha hızlı olacak." : "Tamam."
+            state.add(ChatMessage(id: "m\(i)", sessionId: "s", author: i % 3 == 0 ? .user : .agent, text: text, createdAt: .now - Int64(count - i) * 60_000))
+        }
+        state.apply(.request(EraRequest(id: "r", sessionId: "s", sessionName: "Yedek", kind: .permission, risk: .medium, title: "Komut çalıştırmak istiyor", summary: "", prompt: "İzin veriyor musun?",
+                                        detail: "rsync -a \\\n  ~/Projeler/ \\\n  /Volumes/Yedek/ \\\n  --log-file=x\necho bitti", toolName: "Bash", expiresAt: .now + 60_000)))
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state)
+        m.demo(pairing: Pairing(config: RelayConfig(relay: "http://127.0.0.1:1", room: "oda", token: "", rootKey: ""), macName: "Mac"), callRequest: nil)
+        m.chat = "s"
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(2))
+
+        let below = try pointsBelow(window)
+        #expect(abs(below) < 2, "\(below) points are out of sight")
+    }
+
+    private func pointsBelow(_ window: UIWindow) throws -> CGFloat {
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        let list = try #require(scrolls(window).filter { !($0 is UICollectionView) && !($0 is UITextView) }.max { $0.contentSize.height < $1.contentSize.height })
+        return list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.maxY
+    }
+
+    /// Claude's answer comes in several messages, sometimes all at once.
+    @Test(arguments: [0, 40, 80, 160, 300]) func theChatFollowsMessagesInARow(gap: Int) async throws {
+        var state = ChatState()
+        for i in 0..<30 { state.add(ChatMessage(id: "m\(i)", sessionId: "s", author: .agent, text: "Tamam.", createdAt: .now - Int64(60 - i) * 60_000)) }
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state)
+        m.demo(pairing: Pairing(config: RelayConfig(relay: "http://127.0.0.1:1", room: "oda", token: "", rootKey: ""), macName: "Mac"), callRequest: nil)
+        m.chat = "s"
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(2))
+        for i in 0..<6 {
+            m.store.update { $0.add(ChatMessage(id: "n\(i)", sessionId: "s", author: .agent, text: String(repeating: "Dosyaların çoğu değişmediği için ikincisi çok daha hızlı olacak. ", count: 5), createdAt: .now)) }
+            if gap > 0 { try await Task.sleep(for: .milliseconds(gap)) }
+        }
+        try await Task.sleep(for: .seconds(2.5))
+        let below = try pointsBelow(window)
+        #expect(abs(below) < 2, "\(below) points are out of sight")
+    }
+
+    /// The model and the window of a chat with short messages from both sides.
+    private func open(_ change: (inout ChatState) -> Void) async throws -> (AppModel, UIWindow) {
+        var state = ChatState()
+        change(&state)
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state)
+        m.demo(pairing: Pairing(config: RelayConfig(relay: "http://127.0.0.1:1", room: "oda", token: "", rootKey: ""), macName: "Mac"), callRequest: nil)
+        m.chat = "s"
+        // What the model does itself while the app is in front.
+        m.store.visible = "s"
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m))
+        window.isHidden = false
+        try await Task.sleep(for: .seconds(2))
+        return (m, window)
+    }
+
+    private func message(_ i: Int) -> ChatMessage {
+        ChatMessage(id: "m\(i)", sessionId: "s", author: i % 3 == 0 ? .user : .agent, text: "Tamam.", createdAt: .now - Int64(200 - i) * 60_000)
+    }
+
+    @Test func manyUnreadMessagesAreReadFromTheFirst() async throws {
+        let (_, window) = try await open { state in
+            for i in 0..<40 { state.add(message(i)) }
+            state.markRead("s")
+            for i in 0..<40 { state.add(ChatMessage(id: "n\(i)", sessionId: "s", author: .agent, text: "Yeni", createdAt: .now - Int64(40 - i) * 1000)) }
+        }
+        defer { window.isHidden = true }
+        #expect(try pointsBelow(window) > 300)
+    }
+
+    @Test func aJumpLeavesTheEndAndIsDoneOnce() async throws {
+        let (m, window) = try await open { state in
+            for i in 0..<120 { state.add(message(i)) }
+            state.markRead("s")
+        }
+        defer { window.isHidden = true }
+        #expect(abs(try pointsBelow(window)) < 2)
+        m.store.thread("s").target = "m10"
+        try await Task.sleep(for: .seconds(2))
+        #expect(try pointsBelow(window) > 1000)
+        #expect(m.store.thread("s").target == nil)
+    }
+
+    /// Before iOS 18 every place counts as the user's choice, but the list must not take that for a finger: it would stop on its way to the first unread message.
+    @Test func withoutScrollPhasesOnlyThePlaceCounts() {
+        let place = ListPlace()
+        place.knowsWhoScrolls = false
+        place.moved(to: .far)
+        #expect(place.isFollowing && !place.isUserScrolling, "it is still opening")
+        place.isOpening = false
+        place.moved(to: .far)
+        #expect(!place.isFollowing && !place.isUserScrolling)
+        place.moved(to: .here)
+        #expect(place.isFollowing)
+    }
+
+    private nonisolated static func picture() -> Data {
+        UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).pngData { UIColor.orange.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 1200, height: 900)) }
+    }
+
+    private func photo(_ number: Int) -> EraCore.Attachment {
+        EraCore.Attachment(id: UUID().uuidString.lowercased(), number: number, name: "", mime: "image/png", size: 1, width: 1200, height: 900)
+    }
+
+    /// The relay gives it another id. It is the same picture and stays on the screen.
+    @Test func aSentPhotoIsNotLoadedAgain() async throws {
+        let photos = (1...3).map(photo), new = UUID().uuidString.lowercased(), asked = OSAllocatedUnfairLock(initialState: Set<String>())
+        var state = ChatState()
+        state.add(ChatMessage(id: "p", sessionId: "s", author: .user, text: "", attachments: photos, delivery: .sending, createdAt: .now))
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state, demoImages: { id in
+            asked.withLock { _ = $0.insert(id) }
+            return Self.picture()
+        })
+        m.demo(pairing: Pairing(config: RelayConfig(relay: "http://127.0.0.1:1", room: "oda", token: "", rootKey: ""), macName: "Mac"), callRequest: nil)
+        m.chat = "s"
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(2))
+        #expect(asked.withLock { $0 } == Set(photos.map(\.id)))
+        m.store.update { $0.replaceAttachment(photos[0].id, with: new, of: "p", in: "s") }
+        try await Task.sleep(for: .seconds(1))
+        #expect(m.store.state.message("p", in: "s")?.attachments.first?.id == new && !asked.withLock { $0 }.contains(new))
+    }
+
+    /// The folded iPhone Duo has its status bar at the side.
+    @Test func aPhotoFillsItsPageAndStaysWhenThePhoneIsFolded() async throws {
+        struct Viewer: View {
+            @Namespace private var zoom
+            let photos: [EraCore.Attachment]
+            var body: some View { ImageViewer(photos: photos, start: photos[2].id, session: "s", zoom: zoom) }
+        }
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: ChatState(), demoImages: { _ in Self.picture() })
+        let host = UIHostingController(rootView: Viewer(photos: (1...4).map(photo)).environment(m))
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = host
+        defer { window.isHidden = true }
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        func resize(_ size: CGSize) async throws -> UIScrollView {
+            window.frame = CGRect(origin: .zero, size: size)
+            window.isHidden = false
+            window.layoutIfNeeded()
+            host.additionalSafeAreaInsets.right = (size == CallWindowTests.folded ? CallWindowTests.side : 0) - window.safeAreaInsets.right
+            try await Task.sleep(for: .seconds(1))
+            return try #require(scrolls(window).first { $0.isPagingEnabled })
+        }
+        for (size, page) in [(CallWindowTests.folded, 2.0), (CallWindowTests.unfolded, 2), (CallWindowTests.folded, 1)] {
+            let pager = try await resize(size)
+            #expect(pager.bounds.width == size.width && pager.contentSize.width == 4 * size.width, "\(pager.contentSize) in \(size)")
+            #expect(abs(pager.contentOffset.x - page * size.width) < 1, "\(pager.contentOffset) in \(size)")
+            guard size == CallWindowTests.unfolded else { continue }
+            // As a finger does it.
+            pager.delegate?.scrollViewWillBeginDragging?(pager)
+            pager.contentOffset.x = size.width
+            pager.delegate?.scrollViewDidEndDragging?(pager, willDecelerate: false)
+            try await Task.sleep(for: .seconds(0.5))
+        }
+    }
+
+    @Observable final class Sent { var photos: [EraCore.Attachment] = [] }
+
+    /// It is no longer kept under the old id then.
+    @Test func aPhotoThatIsSentWhileTheViewerIsOpenIsLoadedUnderItsNewId() async throws {
+        struct Viewer: View {
+            @Namespace private var zoom
+            let sent: Sent
+            var body: some View { ImageViewer(photos: sent.photos, start: sent.photos[0].id, session: "s", zoom: zoom) }
+        }
+        let sent = Sent(), asked = OSAllocatedUnfairLock(initialState: Set<String>())
+        sent.photos = (1...4).map(photo)
+        let old = sent.photos[3].id, new = UUID().uuidString.lowercased()
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: ChatState(), demoImages: { id in
+            asked.withLock { _ = $0.insert(id) }
+            return Self.picture()
+        })
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: Viewer(sent: sent).environment(m))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1))
+        sent.photos[3].id = new
+        try await Task.sleep(for: .seconds(0.3))
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        let pager = try #require(scrolls(window).first { $0.isPagingEnabled })
+        pager.contentOffset.x = 3 * window.bounds.width
+        try await Task.sleep(for: .seconds(1))
+        #expect(asked.withLock { $0.contains(new) && !$0.contains(old) })
+    }
+
+    /// Two chats may hold the same photo.
+    @Test func aPhotoBelongsToTheChatItWasOpenedFrom() {
+        var state = ChatState()
+        for (n, chat) in ["a", "b"].enumerated() {
+            state.add(ChatMessage(id: chat, sessionId: chat, author: .user, text: chat, attachments: [EraCore.Attachment(id: "p", number: 1, name: "", mime: "image/png", size: 1)], createdAt: Int64(n)))
+        }
+        #expect(state.origin(ofPhoto: "p", in: "b") == PhotoOrigin(at: 1, caption: "b") && state.origin(ofPhoto: "p", in: "c") == nil)
+    }
+
+    /// The keyboard makes the list shorter.
+    @Test func theEndStaysInSightWhenTheListGetsShorter() async throws {
+        let (_, window) = try await open { state in
+            for i in 0..<60 { state.add(message(i)) }
+            state.markRead("s")
+        }
+        defer { window.isHidden = true }
+        window.rootViewController?.additionalSafeAreaInsets.bottom = 300
+        try await Task.sleep(for: .seconds(1))
+        #expect(abs(try pointsBelow(window)) < 2)
+        window.rootViewController?.additionalSafeAreaInsets.bottom = 0
+        try await Task.sleep(for: .seconds(1))
+        #expect(abs(try pointsBelow(window)) < 2)
+    }
+
+    /// Otherwise pulling a message to the right would leave the chat.
+    @available(iOS 26, *)
+    @Test func aChatIsLeftFromTheEdgeOnly() async throws {
+        let (m, window) = try await open { $0.add(message(1)) }
+        defer { window.isHidden = true }
+        func pages(_ c: UIViewController) -> [UINavigationController] { [c as? UINavigationController].compactMap(\.self) + c.children.flatMap(pages) }
+        let chat = try #require(window.rootViewController.flatMap { pages($0).first { $0.viewControllers.count > 1 } })
+        #expect(chat.interactiveContentPopGestureRecognizer?.isEnabled == false && chat.interactivePopGestureRecognizer?.isEnabled == true)
+        m.chat = nil
+        try await Task.sleep(for: .seconds(1))
+        #expect(chat.interactiveContentPopGestureRecognizer?.isEnabled == true)
+    }
+}

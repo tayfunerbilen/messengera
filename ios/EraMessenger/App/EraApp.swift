@@ -1,0 +1,115 @@
+import EraCore
+import Intents
+import SwiftUI
+import UserNotifications
+
+@main
+struct EraApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(delegate.model)
+                .environment(\.locale, Locale(identifier: "tr_TR"))
+                .onOpenURL { url in
+                    if let code = try? PairingCode(url: url) { delegate.model.offeredPairing = code }
+                }
+                .onContinueUserActivity("INStartCallIntent") { activity in
+                    // An entry in the phone's Recents was tapped; its handle is the session id.
+                    let intent = activity.interaction?.intent as? INStartCallIntent
+                    if let session = intent?.contacts?.first?.personHandle?.value { delegate.model.call(session) }
+                }
+                .onContinueUserActivity("INSendMessageIntent") { activity in
+                    // iOS suggests chats that wrote before.
+                    let intent = activity.interaction?.intent as? INSendMessageIntent
+                    if let session = intent?.conversationIdentifier { delegate.model.show(session) }
+                }
+        }
+        .onChange(of: phase, initial: true) { _, p in
+            switch p {
+            case .active: delegate.model.becameActive()
+            case .background: delegate.model.enteredBackground()
+            default: break
+            }
+        }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// Created before anything can arrive: a VoIP push may launch the app without a window.
+    /// Static, because `UIApplication.shared.delegate` is a wrapper of SwiftUI.
+    static let model: AppModel = {
+        #if DEBUG
+        if let m = Demo.modelFromLaunchArguments() { return m }
+        if CommandLine.arguments.contains("-silent-audio") {
+            let m = AppModel(audio: ScriptedAudio(), useCallKit: !CommandLine.arguments.contains("-no-callkit"))
+            if CommandLine.arguments.contains("-auto-answer") { m.calls.autoAnswer() }
+            if let s = ProcessInfo.processInfo.environment["ERA_PAIR"], let code = PairingCode(pasted: s) {
+                Task { _ = await m.pair(code) }
+            }
+            return m
+        }
+        #endif
+        return AppModel()
+    }()
+    var model: AppModel { Self.model }
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(AlertCategory.all)
+        // On every launch: a push may start the app without a window, and the Mac needs the token then too.
+        model.registerForAlerts()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        model.received(alertToken: token)
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let c = UISceneConfiguration(name: nil, sessionRole: session.role)
+        c.delegateClass = SceneDelegate.self
+        return c
+    }
+
+    /// Only a window that is wide and high turns: the open iPhone Duo.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        guard let t = window?.windowScene?.traitCollection, t.horizontalSizeClass == .regular, t.verticalSizeClass == .regular else { return .portrait }
+        return [.portrait, .landscape]
+    }
+}
+
+/// SwiftUI keeps the window; this one only gets what SwiftUI does not pass on.
+@MainActor
+final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        if let item = options.shortcutItem { QuickActions.run(item, AppDelegate.model) }
+        // An iPhone Duo was opened or folded, so other orientations are allowed now.
+        (scene as? UIWindowScene)?.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (scene: UIWindowScene, _: UITraitCollection) in
+            for w in scene.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor item: UIApplicationShortcutItem, completionHandler done: @escaping (Bool) -> Void) {
+        QuickActions.run(item, AppDelegate.model)
+        done(true)
+    }
+}
+
+/// A long press on the icon calls one of the first chats.
+@MainActor
+enum QuickActions {
+    static func items(_ rows: [ChatRow]) -> [UIApplicationShortcutItem] {
+        rows.filter(\.canCall).prefix(3).map {
+            UIApplicationShortcutItem(type: "call", localizedTitle: $0.name, localizedSubtitle: "Sesli arama", icon: UIApplicationShortcutIcon(systemImageName: "phone"),
+                                      userInfo: ["session": $0.id as NSString])
+        }
+    }
+
+    static func run(_ item: UIApplicationShortcutItem, _ model: AppModel) {
+        if let session = item.userInfo?["session"] as? String { model.call(session) }
+    }
+}

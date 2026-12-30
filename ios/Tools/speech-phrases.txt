@@ -1,0 +1,8 @@
+Merhaba, form hazır. Göndermeden önce onayını almak istedim.
+Mikrofon izni kapalı olduğu için seni duyamıyorum. Şimdilik kapatıyorum, sohbetten yazabilirsin.
+Seni duyamadım, tekrar söyler misin?
+Seni duyamıyorum, şimdilik kapatıyorum. Sohbetten yazabilirsin.
+Söylediğini Mac'e iletemedim. Tekrar söyler misin?
+Mac'ine ulaşamıyorum. Bağlanınca devam edeceğim.
+Mac'ten yanıt alamıyorum. Biraz daha bekliyorum.
+Ses kesildi, tekrar söyler misin?

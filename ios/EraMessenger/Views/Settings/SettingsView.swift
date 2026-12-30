@@ -1,0 +1,151 @@
+import EraCore
+import SwiftUI
+
+enum SettingsPage: Hashable { case mac, voice, betterVoice }
+
+/// One column, or the list with the chosen page beside it when the window is wide.
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var path: [SettingsPage] = []
+
+    var body: some View {
+        Group {
+            if width == .regular {
+                NavigationSplitView(columnVisibility: .constant(.all)) {
+                    SettingsList(selection: chosen).toolbar(removing: .sidebarToggle).navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
+                } detail: {
+                    NavigationStack(path: rest) {
+                        if let first = path.first { page(first).navigationDestination(for: SettingsPage.self, destination: page) } else { Color(.systemGroupedBackground).ignoresSafeArea() }
+                    }
+                }
+                .navigationSplitViewStyle(.balanced)
+            } else {
+                NavigationStack(path: $path) { SettingsList(selection: nil).navigationDestination(for: SettingsPage.self, destination: page) }
+            }
+        }
+        .onChange(of: model.tabTaps) { if model.tab == .settings { path = [] } }
+        #if DEBUG
+        .onAppear {
+            switch Demo.screen {
+            case "mac", "mac-remove", "mac-away": path = [.mac]
+            case "voice", "voice-phone": path = [.voice]
+            case "better-voice": path = [.voice, .betterVoice]
+            default: break
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder private func page(_ p: SettingsPage) -> some View {
+        switch p {
+        case .mac: MacView()
+        case .voice: VoiceView()
+        case .betterVoice: BetterVoiceView()
+        }
+    }
+
+    private var chosen: Binding<SettingsPage?> { Binding { path.first } set: { path = $0.map { [$0] } ?? [] } }
+    /// What was opened from the chosen page.
+    private var rest: Binding<[SettingsPage]> { Binding { Array(path.dropFirst()) } set: { path = path.prefix(1) + $0 } }
+}
+
+private struct SettingsList: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(Voices.voiceKey) private var voiceId = ""
+    @AppStorage(Voices.macVoicesKey) private var macData: Data?
+    /// Nil where a page covers the list, and nothing stays chosen.
+    let selection: Binding<SettingsPage?>?
+
+    var body: some View {
+        List(selection: selection) {
+            Section {
+                NavigationLink(value: SettingsPage.mac) { SettingsRow(title: model.macName, symbol: "laptopcomputer", value: model.link.macState) }
+                if model.link.problem == .refused { ReconnectButton() }
+            }
+            Section {
+                NavigationLink(value: SettingsPage.voice) { SettingsRow(title: "Ses", symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }
+            }
+            if model.permissions.isRead { MissingPermissions(permissions: model.permissions) }
+        }
+        .listStyle(.insetGrouped)
+        .scrollsToTop(.settings)
+        .tabTitle("Ayarlar")
+        .task { if Demo.isOff { await model.permissions.refresh() } }
+    }
+}
+
+private struct SettingsRow: View {
+    let title: String
+    let symbol: String
+    let value: String
+
+    var body: some View {
+        LabeledContent {
+            Text(verbatim: value).foregroundStyle(Color.meta)
+        } label: {
+            SettingsLabel(title: title, symbol: symbol)
+        }
+    }
+}
+
+private struct SettingsLabel: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        // Large text needs the room of the symbol.
+        if typeSize.isAccessibilitySize {
+            Text(verbatim: title)
+        } else {
+            Label { Text(verbatim: title) } icon: { Image(systemName: symbol).foregroundStyle(Color.accentColor) }
+        }
+    }
+}
+
+/// Only what the app needs and may not do. What is allowed is found in the settings of iOS.
+private struct MissingPermissions: View {
+    let permissions: Permissions
+
+    var body: some View {
+        if permissions.notifications != .granted || permissions.microphone != .granted {
+            Section {
+                if permissions.notifications != .granted {
+                    PermissionRow(title: "Bildirimler kapalı", symbol: "bell.slash", state: permissions.notifications, settings: UIApplication.openNotificationSettingsURLString) {
+                        await permissions.askNotifications()
+                    }
+                }
+                if permissions.microphone != .granted {
+                    PermissionRow(title: "Mikrofon kapalı", symbol: "mic.slash", state: permissions.microphone, settings: UIApplication.openSettingsURLString) {
+                        _ = await permissions.askMicrophone()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct PermissionRow: View {
+    @Environment(\.openURL) private var openURL
+    let title: String
+    let symbol: String
+    let state: Permissions.State
+    /// Its page in the settings of iOS, which has a switch only for what was asked before.
+    let settings: String
+    let ask: () async -> Void
+
+    var body: some View {
+        Button {
+            if state == .unknown { Task { await ask() } } else if let url = URL(string: settings) { openURL(url) }
+        } label: {
+            LabeledContent {
+                Text("Aç").foregroundStyle(Color.accentColor)
+            } label: {
+                SettingsLabel(title: title, symbol: symbol).foregroundStyle(Color(.label))
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

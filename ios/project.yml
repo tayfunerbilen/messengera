@@ -1,0 +1,128 @@
+# Generate the project with `xcodegen` in this folder.
+name: EraMessenger
+options:
+  bundleIdPrefix: com.tayfunerbilen
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: tr
+  createIntermediateGroups: true
+packages:
+  EraCore:
+    path: ../core
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: ABCDE12345
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: 1
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+targets:
+  EraMessenger:
+    type: application
+    platform: iOS
+    sources:
+      - EraMessenger
+      - Shared
+    dependencies:
+      - package: EraCore
+        product: EraCore
+      - target: EraNotifications
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tayfunerbilen.eramessenger
+        # Set per target, because XcodeGen puts its own default there.
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: EraMessenger/Info.plist
+      properties:
+        CFBundleDisplayName: Messengera
+        CFBundleDevelopmentRegion: tr
+        CFBundleLocalizations: [tr]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.tayfunerbilen.eramessenger.pair
+            CFBundleURLSchemes: [era, messengera]
+        EraKeychainGroup: $(AppIdentifierPrefix)com.tayfunerbilen.eramessenger.shared
+        EraAppGroup: group.com.tayfunerbilen.eramessenger
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Mac'indeki kodu okutman ve sohbetlere fotoğraf çekmen için kamerayı kullanır.
+        NSFaceIDUsageDescription: Önemli işlemleri senden başkası onaylayamasın diye Face ID'yi kullanır.
+        NSLocalNetworkUsageDescription: Mac'ine ev ağından doğrudan bağlanmak için yerel ağı kullanır.
+        NSMicrophoneUsageDescription: Aramalarda ve sesli mesajlarda söylediklerini şifreleyip Mac'ine iletmek için mikrofonu kullanır.
+        NSPhotoLibraryAddUsageDescription: Sohbetteki fotoğrafları Fotoğraflar'a kaydeder.
+        NSUserActivityTypes: [INStartCallIntent, INSendMessageIntent]
+        UIBackgroundModes: [voip, audio]
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        # Only for wide windows; `AppDelegate` keeps the others upright.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    entitlements:
+      path: EraMessenger/EraMessenger.entitlements
+      properties:
+        aps-environment: development
+        com.apple.developer.usernotifications.communication: true
+        com.apple.developer.usernotifications.time-sensitive: true
+        com.apple.security.application-groups: [group.com.tayfunerbilen.eramessenger]
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.tayfunerbilen.eramessenger
+          - $(AppIdentifierPrefix)com.tayfunerbilen.eramessenger.shared
+  EraNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - EraNotifications
+      - Shared
+    dependencies:
+      - package: EraCore
+        product: EraCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tayfunerbilen.eramessenger.notifications
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+    info:
+      path: EraNotifications/Info.plist
+      properties:
+        CFBundleDisplayName: Messengera
+        CFBundleDevelopmentRegion: tr
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        EraKeychainGroup: $(AppIdentifierPrefix)com.tayfunerbilen.eramessenger.shared
+        EraAppGroup: group.com.tayfunerbilen.eramessenger
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: EraNotifications/EraNotifications.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.tayfunerbilen.eramessenger]
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.tayfunerbilen.eramessenger.shared
+  EraMessengerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - EraMessengerTests
+    dependencies:
+      - target: EraMessenger
+      - package: EraCore
+        product: EraCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tayfunerbilen.eramessenger.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  EraMessenger:
+    build:
+      targets:
+        EraMessenger: all
+        EraMessengerTests: [test]
+    test:
+      targets: [EraMessengerTests]

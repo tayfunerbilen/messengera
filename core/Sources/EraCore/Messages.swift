@@ -1,0 +1,275 @@
+import Foundation
+
+/// Also the encrypted content of a VoIP push, so the phone can show the caller before it is connected.
+public struct CallRing: Codable, Sendable, Hashable {
+    public var callId: String
+    public var requestId: String
+    public var sessionId: String
+    /// Caller name: the Claude session's name.
+    public var callerName: String
+    /// True opens the app on answer, so images can be seen.
+    public var hasImages: Bool
+    /// After this time the phone must not ring.
+    public var expiresAt: Millis
+    public init(callId: String, requestId: String, sessionId: String, callerName: String, hasImages: Bool, expiresAt: Millis) {
+        self.callId = callId; self.requestId = requestId; self.sessionId = sessionId
+        self.callerName = callerName; self.hasImages = hasImages; self.expiresAt = expiresAt
+    }
+}
+
+/// The service speaks. The phone reads `text` aloud exactly as written.
+public struct CallSay: Codable, Sendable, Hashable {
+    public enum Expects: String, Codable, Sendable {
+        /// Listen for an answer after speaking.
+        case reply
+        /// Listen for yes or no to the read-back in `text`.
+        case confirmation
+        /// Do not listen: the voice did not help, the answer is given on the screen. The call stays open.
+        case screenApproval
+        /// Speak, then hang up.
+        case nothing
+    }
+    public var callId: String
+    /// The request this sentence is about. It changes when one call moves on to the next waiting request. Empty while the user talks about a matter of their own.
+    public var requestId: String
+    /// Increases by one with every CallSay of the call. An utterance answers one turn.
+    public var turn: Int
+    public var text: String
+    public var expects: Expects
+    /// What the service heard last, to show on screen.
+    public var heard: String?
+    /// Attachment number to bring to the front.
+    public var showImage: Int?
+    /// The interruption was no answer: the phone goes on with the sentence where it stopped. `text` is all of it, in case that is lost.
+    public var resumes: Bool?
+    /// The Mac reads the text itself: `callSpeech` messages with this turn follow. The phone's own voice only steps in when they do not come.
+    public var voice: String?
+    public init(callId: String, requestId: String, turn: Int, text: String, expects: Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, voice: String? = nil) {
+        self.callId = callId; self.requestId = requestId; self.turn = turn; self.text = text; self.expects = expects
+        self.heard = heard; self.showImage = showImage; self.resumes = resumes; self.voice = voice
+    }
+}
+
+/// A piece of the sound of a `CallSay`, in order.
+public struct CallSpeech: Codable, Sendable, Hashable {
+    public var callId: String
+    public var turn: Int
+    /// `VoiceCodec` packets. Empty when there was nothing left to say.
+    public var audio: Data
+    public var isLast: Bool
+    /// The Mac could not go on; the phone reads the text itself.
+    public var isBroken: Bool?
+    public init(callId: String, turn: Int, audio: Data, isLast: Bool = false, isBroken: Bool? = nil) {
+        self.callId = callId; self.turn = turn; self.audio = audio; self.isLast = isLast; self.isBroken = isBroken
+    }
+}
+
+/// A voice that the Mac can speak with.
+public struct MacVoice: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+    public var name: String
+    public var isFemale: Bool
+    public init(id: String, name: String, isFemale: Bool) { self.id = id; self.name = name; self.isFemale = isFemale }
+}
+
+public struct CallUtterance: Codable, Sendable, Hashable {
+    public var callId: String
+    /// The `CallSay.turn` being answered. The service ignores utterances for older turns.
+    public var turn: Int
+    /// Blob with a WAV file: 16 kHz, mono, 16-bit PCM, at most 60 seconds.
+    public var audioBlobId: String
+    public var durationMs: Int
+    /// The user began to speak while the phone was still talking, so the recording may hold the phone's own voice.
+    public var interrupts: Bool?
+    public init(callId: String, turn: Int, audioBlobId: String, durationMs: Int, interrupts: Bool? = nil) {
+        self.callId = callId; self.turn = turn; self.audioBlobId = audioBlobId; self.durationMs = durationMs; self.interrupts = interrupts
+    }
+}
+
+public struct CallEnd: Codable, Sendable, Hashable {
+    public enum Reason: String, Codable, Sendable {
+        case hungUp, declined, unanswered, answeredOnMac, finished, failed, busy
+        /// Focus or a system rule stopped the phone from ringing.
+        case filtered
+    }
+    public var callId: String
+    public var reason: Reason
+    public init(callId: String, reason: Reason) { self.callId = callId; self.reason = reason }
+}
+
+public struct CallRef: Codable, Sendable, Hashable {
+    public var callId: String
+    public init(callId: String) { self.callId = callId }
+}
+
+/// The user calls a session. The phone makes the call id; the first `callSay` connects the call.
+public struct CallRequest: Codable, Sendable, Hashable {
+    public var callId: String
+    public var sessionId: String
+    /// The open request the call is about. Nil: the user has something to say; what waits for them in that chat is still brought up first.
+    public var requestId: String?
+    public init(callId: String, sessionId: String, requestId: String? = nil) { self.callId = callId; self.sessionId = sessionId; self.requestId = requestId }
+}
+
+/// The user changed something about a chat.
+public struct ChatChange: Codable, Sendable, Hashable {
+    public var sessionId: String
+    public var settings: ChatSettings
+    public init(sessionId: String, settings: ChatSettings) { self.sessionId = sessionId; self.settings = settings }
+}
+
+public struct PhoneHello: Codable, Sendable, Hashable {
+    public enum PushEnvironment: String, Codable, Sendable { case sandbox, production }
+    public var deviceName: String
+    public var appVersion: String
+    public var bundleId: String
+    public var voipToken: String?
+    public var alertToken: String?
+    public var pushEnvironment: PushEnvironment
+    /// P-256 public keys, x9.63, base64. The Mac pins them at pairing and refuses changes until re-pairing.
+    public var tapKey: String
+    public var biometricKey: String
+    /// The `MacVoice` the user chose. Nil: the phone speaks with a voice of its own.
+    public var voice: String?
+    public init(deviceName: String, appVersion: String, bundleId: String, voipToken: String?, alertToken: String?,
+                pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil) {
+        self.deviceName = deviceName; self.appVersion = appVersion; self.bundleId = bundleId
+        self.voipToken = voipToken; self.alertToken = alertToken; self.pushEnvironment = pushEnvironment
+        self.tapKey = tapKey; self.biometricKey = biometricKey; self.voice = voice
+    }
+}
+
+public struct Snapshot: Codable, Sendable, Hashable {
+    public var macName: String
+    public var sessions: [SessionInfo]
+    /// Open requests plus the most recent closed ones.
+    public var requests: [EraRequest]
+    /// Newest 200 at most, oldest first.
+    public var messages: [ChatMessage]
+    /// Voices of the Mac, for the settings of the phone.
+    public var voices: [MacVoice]?
+    public init(macName: String, sessions: [SessionInfo], requests: [EraRequest], messages: [ChatMessage], voices: [MacVoice]? = nil) {
+        self.macName = macName; self.sessions = sessions; self.requests = requests; self.messages = messages; self.voices = voices
+    }
+}
+
+/// What a notification offers.
+public enum AlertKind: String, Codable, Sendable {
+    /// Something Claude wrote; also a session that stopped.
+    case message
+    /// A question with choices, a form or an open question.
+    case question
+    /// Yes or no with low or medium risk, and nothing left out.
+    case yesno
+    /// Yes or no with high risk, or with more to read than the notification shows: decided in the chat.
+    case decide
+    /// The phone rang and nobody answered.
+    case missedCall
+
+    /// A kind of a newer service still shows as a notification, without buttons.
+    public init(from decoder: any Decoder) throws {
+        self = AlertKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .message
+    }
+}
+
+/// Encrypted content of an ordinary notification.
+public struct AlertContent: Codable, Sendable, Hashable {
+    public var title: String
+    public var body: String
+    public var sessionId: String
+    public var requestId: String?
+    /// Nil, from an older Mac: `message`.
+    public var kind: AlertKind?
+    /// The body holds everything the user decides about; nothing was cut.
+    public var isComplete: Bool?
+    /// Of the request, for a decision from the notification.
+    public var actionHash: String?
+    /// Words for the yes button.
+    public var yesTitle: String?
+    public init(title: String, body: String, sessionId: String, requestId: String? = nil, kind: AlertKind? = nil,
+                isComplete: Bool? = nil, actionHash: String? = nil, yesTitle: String? = nil) {
+        self.title = title; self.body = body; self.sessionId = sessionId; self.requestId = requestId
+        self.kind = kind; self.isComplete = isComplete; self.actionHash = actionHash; self.yesTitle = yesTitle
+    }
+}
+
+/// Everything the two devices say to each other. Encoded as {"type": "...", "body": {...}}.
+public enum Message: Sendable, Hashable {
+    // Mac to phone
+    case snapshot(Snapshot)
+    /// Insert or replace by id, as are `request` and `chat`.
+    case session(SessionInfo)
+    case request(EraRequest)
+    case callRing(CallRing)
+    case callSay(CallSay)
+    case callSpeech(CallSpeech)
+    case receipt(DecisionReceipt)
+    // Phone to Mac
+    case hello(PhoneHello)
+    case callRequest(CallRequest)
+    case callAnswer(CallRef)
+    case callUtterance(CallUtterance)
+    case decision(Decision)
+    case syncRequest
+    case chatChange(ChatChange)
+    // Both ways
+    case chat(ChatMessage)
+    /// From the Mac: stop ringing or hang up. From the phone: declined, missed or hung up. Never a decision.
+    case callEnd(CallEnd)
+}
+
+extension Message: Codable {
+    private enum Key: String, CodingKey { case type, body }
+    private enum Kind: String, Codable {
+        case snapshot, session, request, callRing, callSay, callSpeech, receipt
+        case hello, callRequest, callAnswer, callUtterance, decision, syncRequest, chatChange, chat, callEnd
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        func body<T: Decodable>(_ type: T.Type) throws -> T { try c.decode(T.self, forKey: .body) }
+        switch try c.decode(Kind.self, forKey: .type) {
+        case .snapshot: self = .snapshot(try body(Snapshot.self))
+        case .session: self = .session(try body(SessionInfo.self))
+        case .request: self = .request(try body(EraRequest.self))
+        case .callRing: self = .callRing(try body(CallRing.self))
+        case .callSay: self = .callSay(try body(CallSay.self))
+        case .callSpeech: self = .callSpeech(try body(CallSpeech.self))
+        case .receipt: self = .receipt(try body(DecisionReceipt.self))
+        case .hello: self = .hello(try body(PhoneHello.self))
+        case .callRequest: self = .callRequest(try body(CallRequest.self))
+        case .callAnswer: self = .callAnswer(try body(CallRef.self))
+        case .callUtterance: self = .callUtterance(try body(CallUtterance.self))
+        case .decision: self = .decision(try body(Decision.self))
+        case .syncRequest: self = .syncRequest
+        case .chatChange: self = .chatChange(try body(ChatChange.self))
+        case .chat: self = .chat(try body(ChatMessage.self))
+        case .callEnd: self = .callEnd(try body(CallEnd.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        func put<T: Encodable>(_ kind: Kind, _ body: T) throws {
+            try c.encode(kind, forKey: .type); try c.encode(body, forKey: .body)
+        }
+        switch self {
+        case .snapshot(let b): try put(.snapshot, b)
+        case .session(let b): try put(.session, b)
+        case .request(let b): try put(.request, b)
+        case .callRing(let b): try put(.callRing, b)
+        case .callSay(let b): try put(.callSay, b)
+        case .callSpeech(let b): try put(.callSpeech, b)
+        case .receipt(let b): try put(.receipt, b)
+        case .hello(let b): try put(.hello, b)
+        case .callRequest(let b): try put(.callRequest, b)
+        case .callAnswer(let b): try put(.callAnswer, b)
+        case .callUtterance(let b): try put(.callUtterance, b)
+        case .decision(let b): try put(.decision, b)
+        case .syncRequest: try c.encode(Kind.syncRequest, forKey: .type)
+        case .chatChange(let b): try put(.chatChange, b)
+        case .chat(let b): try put(.chat, b)
+        case .callEnd(let b): try put(.callEnd, b)
+        }
+    }
+}

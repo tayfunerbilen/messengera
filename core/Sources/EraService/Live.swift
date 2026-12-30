@@ -1,0 +1,18 @@
+import EraCore
+import EraVoice
+import Foundation
+
+public extension Dependencies {
+    /// The real conversation, risk policy and question detector.
+    static var live: Dependencies {
+        var d = Dependencies(
+            makeConversation: { EraVoice.makeConversation(request: $0, history: $1, config: $2) },
+            assessRisk: { i in
+                RiskPolicy.assess(kind: i.kind, toolName: i.toolName, toolInput: i.toolInput.flatMap { try? String(decoding: EraJSON.encode($0), as: UTF8.self) },
+                                  detail: i.detail, prompt: i.prompt, summary: i.summary, requested: i.requested)
+            },
+            needsAnswer: { QuestionDetector.needsAnswer($0) })
+        d.makeSpeaker = { VoiceWorker(home: $0, log: $1) }
+        return d
+    }
+}

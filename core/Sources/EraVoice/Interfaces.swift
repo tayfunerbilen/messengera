@@ -1,0 +1,121 @@
+import EraCore
+import Foundation
+
+/// What the service does next in a call.
+public struct Step: Sendable, Hashable {
+    /// Spoken exactly as written, Turkish.
+    public var text: String
+    public var expects: CallSay.Expects
+    /// Transcript of the utterance this step reacts to.
+    public var heard: String?
+    public var showImage: Int?
+    /// Set only when the user has clearly decided. The service commits it first and speaks `text` after that succeeded.
+    public var commit: Outcome?
+    /// Which helper failed and how, for the log: "interpreter: login", "transcriber: timeout". Never holds words of the user or the request.
+    public var problem: String?
+    /// Nothing was said, although the phone fell silent for it: it goes on with its last sentence.
+    public var resumes = false
+    /// What the user has told so far. It counts when they hang up without another word. Nil when only a decision can close the request.
+    public var toldSoFar: Outcome?
+    /// The same words for a request that stays open: they go to the session when it closes.
+    public var asideSoFar: String?
+    /// This step knows nothing about what was told.
+    public var keepsTold = false
+    /// Work the user asked for besides a decision that has no room for it, such as a permission. It goes to the session as a message.
+    public var aside: String?
+    /// The user does not want to talk now: no other matter is brought up either.
+    public var endsCall = false
+    /// Decided, but something may still come: "Evet, bir şey daha var", or a yes that was for a part only.
+    public var goesOn = false
+    /// How the utterance was understood, for the log: "tell", "approve, high risk". Never holds words of the user or the request.
+    public var trace: String?
+    public init(text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, commit: Outcome? = nil, problem: String? = nil) {
+        self.text = text; self.expects = expects; self.heard = heard; self.showImage = showImage; self.commit = commit; self.problem = problem
+    }
+}
+
+/// Short names for the ways a helper can fail.
+enum Problem {
+    static func category(_ error: any Error) -> String {
+        switch error {
+        case ClaudeProcess.Failure.login: "login"
+        case ClaudeProcess.Failure.refused: "refused"
+        case ClaudeProcess.Failure.timeout, Tool.Failure.timeout: "timeout"
+        case ClaudeProcess.Failure.ended: "ended"
+        case ClaudeInterpreter.Failure.badAnswer: "badAnswer"
+        case Tool.Failure.exit(let status): "exit \(status)"
+        case is Wave.Unreadable: "badAudio"
+        case let e as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile, .executableNotLoadable].contains(e.code): "missing"
+        default: "failed"
+        }
+    }
+}
+
+/// The conversation about one request. Methods never throw: a failure becomes a spoken step that asks for a tap.
+public protocol Conversation: Sendable {
+    /// First thing to say. Also warms up the interpreter. `greets` is false when the call was already about another request.
+    func open(greets: Bool) async -> Step
+    /// `wav`: 16 kHz mono 16-bit PCM.
+    func hear(wav: URL) async -> Step
+    /// `spoken`: what the phone was saying when the user began to speak.
+    func hear(wav: URL, over spoken: String) async -> Step
+    /// Ends helper processes. Safe to call twice.
+    func close() async
+}
+
+public extension Conversation {
+    func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav) }
+}
+
+/// Added to an instruction that touches something risky, so the agent does not read it as an approval.
+public enum ApprovalNote {
+    public static let text = "[Bu bir yönlendirme, riskli bir işlem için onay değildir. Silme, yayınlama, ödeme gibi adımlardan önce kullanıcıdan ayrıca onay al.]"
+    /// What was read out word for word, and what the user said yes to.
+    static func confirmed(_ statements: [String]) -> String { "[Telefonda okundu ve kullanıcı onayladı: “\(statements.joined(separator: " "))”]" }
+    /// Next to `confirmed`, when there is more that nobody read out.
+    static let partly = "[Onay yalnızca okunan işlem içindir; diğer riskli adımlar için ayrıca onay al.]"
+    /// Read out as well, but the yes was for something else.
+    static func refused(_ statements: [String]) -> String { "[Onaylanmadı: “\(statements.joined(separator: " "))” Bunu yapma; gerekiyorsa ayrıca sor.]" }
+    /// The user hung up in the middle of the talk.
+    static let undecided = "[Kullanıcı karar vermeden telefonu kapattı; bu sözler sorduğun şeye onay değildir.]"
+    static let unclear = "[Telefonda söylendi ve tam anlaşılamadı; yazıya dökülürken hata olmuş olabilir. Emin değilsen sor.]"
+}
+
+/// "Build adlı öğeyi silmek istiyor": the title of a permission request, from the same source as the spoken sentence.
+public enum ActionText {
+    public static func wish(tool: String?, detail: String?) -> String? {
+        let actions = ActionDescriber.actions(tool: tool, detail: detail)
+        return actions.isEmpty ? nil : Text.withoutFinalMark(Text.asSentence(ActionDescriber.joined(actions) + " istiyor"))
+    }
+}
+
+public struct VoiceConfig: Sendable, Hashable {
+    public var whisperPath: String
+    public var modelPath: String
+    public var claudePath: String
+    /// Model alias for understanding replies.
+    public var claudeModel: String
+    /// Where the second recogniser lives, see `TinyEar`. Optional.
+    public var earFolder: URL?
+    public init(whisperPath: String = "/opt/homebrew/bin/whisper-cli", modelPath: String, claudePath: String, claudeModel: String = "opus", earFolder: URL? = nil) {
+        self.whisperPath = whisperPath; self.modelPath = modelPath; self.claudePath = claudePath; self.claudeModel = claudeModel; self.earFolder = earFolder
+    }
+}
+
+public extension EraRequest {
+    /// One question that a bare "evet" answers.
+    var isPlainYesNo: Bool { Composer(request: self).isPlainYesNo }
+    /// The call screen has something to press: yes and no, or the choices of one question. Only then may the voice speak of the screen.
+    var hasButtons: Bool {
+        switch kind {
+        case .stopped, .talk: false
+        case .question: questions.isEmpty ? !choices.isEmpty : questions.count == 1 && !questions[0].choices.isEmpty && !questions[0].allowsMultiple
+        case .permission, .plan, .call: !choices.isEmpty || isPlainYesNo
+        }
+    }
+}
+
+public extension RequestKind {
+    /// The user's words are the next message to the session; there is nothing on the screen to press.
+    var isChat: Bool { self == .stopped || self == .talk }
+}

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Stand-in for `era plugin …`, driven by files in $FAKE_ERA_DIR.
+
+script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds before a request is made,
+              "late": seconds until its reply after that, "answers": [{"match": {...}, "after": seconds,
+              "status": "decided", "outcome": {...}}]}   the first unused match answers a request
+answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
+inbox/<messageId>.json   {"text", "requestId"?}          a chat message from the phone
+log.jsonl                every command with its input, written when it starts
+"""
+import json, os, sys, time, uuid
+
+ROOT = os.environ["FAKE_ERA_DIR"]
+path = lambda *parts: os.path.join(ROOT, *parts)
+for d in ("request", "answer", "inbox"):
+    os.makedirs(path(d), exist_ok=True)
+
+
+def read(file, default=None):
+    try:
+        with open(file) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return default
+
+
+def write(file, value):
+    with open(file + ".tmp", "w") as f:
+        json.dump(value, f, ensure_ascii=False)
+    os.replace(file + ".tmp", file)
+
+
+def log(event, value):
+    with open(path("log.jsonl"), "a") as f:
+        f.write(json.dumps({"t": round(time.time(), 2), "cmd": event, "in": value}, ensure_ascii=False) + "\n")
+
+
+def script():
+    return read(path("script.json"), {})
+
+
+def answer_for(request):
+    used = read(path("used.json"), [])
+    for i, a in enumerate(script().get("answers", [])):
+        if i in used and not a.get("repeat"):
+            continue
+        if all(request.get(k) == v for k, v in a.get("match", {}).items()):
+            write(path("used.json"), used + [i])
+            return a
+
+
+def status_of(rid):
+    request = read(path("request", rid + ".json"))
+    if request is None:
+        return {"status": "cancelled"}
+    if request["status"] != "open":
+        return {"status": request["status"]}
+    by_hand = read(path("answer", rid + ".json"))
+    if by_hand:
+        return by_hand
+    a = request.get("answer")
+    if a and time.time() >= request["at"] + a.get("after", 0):
+        return {k: a[k] for k in ("status", "outcome") if k in a}
+    return None
+
+
+def close(status, is_meant, only=None):
+    for rid in [only] if only else [n[:-5] for n in os.listdir(path("request")) if n.endswith(".json")]:
+        request = read(path("request", rid + ".json"))
+        if request and request["status"] == "open" and is_meant(request):
+            write(path("request", rid + ".json"), {**request, "status": status})
+
+
+def fail(message, code=1):
+    print(message, file=sys.stderr)
+    print(json.dumps({"error": message}, ensure_ascii=False))
+    sys.exit(code)
+
+
+def main():
+    command = sys.argv[2] if sys.argv[1:2] == ["plugin"] else None
+    data = json.load(sys.stdin)
+    log(command, data)
+    if script().get("down"):
+        fail("Messengera servisi çalışmıyor.", 3)
+    if command == "session":
+        return {"enabled": data["enabled"], "phonePaired": script().get("paired", True)}
+    if command == "request":
+        if script().get("refuse") or not script().get("paired", True):
+            fail(script().get("refuse", "Eşleşmiş telefon yok. Önce: era pair"))
+        time.sleep(script().get("slow", 0))
+        if data["kind"] == "stopped":
+            # Like the service: the session moved on, so its older question is history.
+            close("cancelled", lambda r: r["input"]["kind"] == "stopped" and r["input"]["sessionId"] == data["sessionId"])
+        rid = str(uuid.uuid4())
+        write(path("request", rid + ".json"), {"at": time.time(), "status": "open", "input": data, "answer": answer_for(data)})
+        time.sleep(script().get("late", 0))
+        return {"requestId": rid}
+    if command in ("wait", "inbox"):
+        end = time.time() + data["timeoutMs"] / 1000
+        while time.time() < end:
+            if command == "wait":
+                found = status_of(data["requestId"])
+                if found:
+                    log("wait-result", {"requestId": data["requestId"], **found})
+                    return found
+            else:
+                names = sorted(n for n in os.listdir(path("inbox")) if n.endswith(".json"))
+                if names:
+                    return {"messages": [{"id": n[:-5], **read(path("inbox", n))} for n in names]}
+            if os.getppid() == 1 or script().get("down"):
+                sys.exit(3)
+            time.sleep(0.1)
+        return {"status": "waiting"} if command == "wait" else {"messages": []}
+    if command == "cancel":
+        close(data["reason"], lambda r: data.get("sessionId", r["input"]["sessionId"]) == r["input"]["sessionId"], data.get("requestId"))
+        return {}
+    if command == "message":
+        return {"messageId": str(uuid.uuid4())}
+    if command == "ack":
+        if data["delivered"] and os.path.exists(path("inbox", data["messageId"] + ".json")):
+            os.remove(path("inbox", data["messageId"] + ".json"))
+        return {}
+    fail("unknown command")
+
+
+print(json.dumps(main(), ensure_ascii=False))

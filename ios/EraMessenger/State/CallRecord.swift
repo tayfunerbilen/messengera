@@ -1,0 +1,79 @@
+import EraCore
+import Foundation
+
+/// One line of the call list, and a small bubble in its chat.
+struct CallRecord: Codable, Hashable, Identifiable, Sendable {
+    enum Result: String, Codable, Sendable {
+        case answered, missed
+        /// Declined, given up before anyone answered, or settled elsewhere while the phone rang.
+        case dismissed
+        /// Our own call that the Mac did not take.
+        case unreachable
+    }
+
+    /// The id of the call.
+    var id: String
+    var requestId: String
+    var sessionId: String
+    var name: String
+    var at: Millis
+    var isOutgoing = false
+    var result: Result
+    var seconds: Int?
+
+    var isMissed: Bool { result == .missed }
+
+    /// In the chat: "Cevapsız arama", "Sesli arama · 2 dk".
+    var title: String {
+        switch result {
+        case .missed: "Cevapsız arama"
+        case .unreachable: "Ulaşılamadı"
+        case .answered, .dismissed: seconds.map { "Sesli arama · \(CallTime.short($0))" } ?? "Sesli arama"
+        }
+    }
+
+    /// In the call list, below the name.
+    var detail: String {
+        switch result {
+        case .missed: "Cevapsız"
+        case .unreachable: "Ulaşılamadı"
+        case .answered, .dismissed: (isOutgoing ? "Giden" : "Gelen") + (seconds.map { " · \(CallTime.short($0))" } ?? "")
+        }
+    }
+}
+
+extension CallRecord {
+    init(_ s: CallMachine.Summary) {
+        let result: Result = if s.seconds != nil || (s.wasAnswered && !s.isOutgoing) { .answered }
+            else if s.isOutgoing { s.reason == .hungUp ? .dismissed : .unreachable }
+            else {
+                switch s.reason {
+                case .declined, .answeredOnMac, .finished: .dismissed
+                default: .missed
+                }
+            }
+        self.init(id: s.ring.callId, requestId: s.ring.requestId, sessionId: s.ring.sessionId, name: s.ring.callerName, at: s.startedAt,
+                  isOutgoing: s.isOutgoing, result: result, seconds: s.seconds)
+    }
+
+    /// A ring the phone could not even show.
+    init(missed r: CallRing, at: Millis = .now) {
+        self.init(id: r.callId, requestId: r.requestId, sessionId: r.sessionId, name: r.callerName, at: at, result: .missed)
+    }
+}
+
+enum CallTime {
+    /// "45 sn", "2 dk", "1 sa 5 dk"
+    static func short(_ seconds: Int) -> String {
+        switch seconds {
+        case ..<60: "\(seconds) sn"
+        case ..<3600: "\(seconds / 60) dk"
+        default: "\(seconds / 3600) sa" + (seconds % 3600 >= 60 ? " \(seconds % 3600 / 60) dk" : "")
+        }
+    }
+
+    /// On the call screen: "0:12".
+    static func clock(_ seconds: Int) -> String {
+        Duration.seconds(max(0, seconds)).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+}

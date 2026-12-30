@@ -1,0 +1,97 @@
+import EraCore
+import SwiftUI
+
+/// Time or state, name, and one sentence when something is wrong.
+struct CallHeader: View {
+    let scene: CallScene
+    var isSmall = false
+
+    var body: some View {
+        VStack(spacing: Space.xs) {
+            CallStatus(scene: scene).font(.callClock).foregroundStyle(.white.opacity(0.85))
+            Text(verbatim: scene.name).font(isSmall ? .title.weight(.semibold) : .callName).lineLimit(2).minimumScaleFactor(0.6)
+                // The name is large already, and the question needs the room.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            if let text = scene.note.text { Text(verbatim: text).padding(.top, Space.s).dynamicTypeSize(...DynamicTypeSize.accessibility2) }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .allowsHitTesting(false)
+    }
+}
+
+/// "bağlanıyor…", then the time. Beside it whose turn it is: bars that follow the user's voice, or dots while the other end thinks.
+struct CallStatus: View {
+    let stage: CallStage
+    let connectedAt: Millis?
+    let isMuted: Bool
+    let showsTurn: Bool
+
+    init(scene: CallScene, showsTurn: Bool = true) {
+        self.showsTurn = showsTurn
+        stage = scene.stage
+        connectedAt = scene.call?.connectedAt
+        isMuted = scene.call?.isMuted == true
+    }
+
+    /// Nil while the clock runs.
+    static func text(_ stage: CallStage) -> String? {
+        switch stage {
+        case .connecting: "bağlanıyor…"
+        case .ringing: "aranıyor…"
+        case .talking: nil
+        case .reconnecting: "yeniden bağlanıyor…"
+        case .ended(.over): "arama bitti"
+        case .ended(.broken): "bağlantı kesildi"
+        case .ended(.busy): "meşgul"
+        case .ended(.unreachable): "ulaşılamadı"
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let text = Self.text(stage) {
+                Text(verbatim: text).id(text)
+            } else if let connectedAt {
+                Text(connectedAt.date, style: .timer).monospacedDigit()
+                    // Beside the time and not in a row with it, or the time would move with every turn.
+                    .overlay(alignment: .trailing) { turn.fixedSize().padding(.leading, 10).frame(width: 0, alignment: .leading) }
+            }
+        }
+        .transition(.opacity)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    @ViewBuilder private var turn: some View {
+        if !showsTurn {
+            EmptyView()
+        } else if isMuted {
+            Image(systemName: "mic.slash.fill").imageScale(.small).foregroundStyle(Color.danger).accessibilityLabel("Mikrofonun kapalı").transition(.opacity)
+        } else if stage == .talking(.listening) {
+            LevelBars().transition(.opacity)
+        } else if stage == .talking(.thinking) {
+            TypingDots().accessibilityElement().accessibilityLabel("Düşünüyor").transition(.opacity)
+        }
+    }
+}
+
+private struct LevelBars: View {
+    @Environment(AppModel.self) private var model
+    @ScaledMetric(relativeTo: .title3) private var unit = 1.0
+
+    var body: some View {
+        let levels = model.calls.meter.levels
+        HStack(spacing: 2.5 * unit) {
+            // Positions are fixed, only heights change.
+            ForEach(levels.indices, id: \.self) { i in
+                Capsule().frame(width: 3.5 * unit, height: (5 + 15 * CGFloat(levels[i])) * unit)
+            }
+        }
+        .animation(.linear(duration: 0.06), value: levels)
+        .accessibilityElement()
+        .accessibilityLabel("Sıra sende")
+    }
+}

@@ -1,0 +1,38 @@
+#if DEBUG
+import EraCore
+import SwiftUI
+
+/// The info of a chat by itself, as the chat and the call list open it: `-demo info`, `info-<edit|emoji|crop|pins|photos|calls>`.
+struct InfoDemo: View {
+    static var isOn: Bool { Demo.screen?.hasPrefix("info") == true }
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        NavigationStack {
+            Color.canvas.navigationDestination(isPresented: .constant(true)) { if let chat = model.chat { page(model.store.thread(chat)) } }
+        }
+    }
+
+    @ViewBuilder private func page(_ thread: ThreadModel) -> some View {
+        switch Demo.screen {
+        case "info-pins": AllPinsView(thread: thread) { _ in }
+        case "info-photos": AllPhotosView(thread: thread)
+        default: ChatInfoView(session: thread.id, showsMessage: Demo.screen == "info-calls")
+        }
+    }
+
+    /// Enough for the pages behind "Tümünü gör".
+    static func fill(_ model: AppModel, _ chat: String) {
+        let texts = ["Görselleri sıkıştırdım, sayfa artık 1,2 saniyede açılıyor.", "Logo için beyaz sürümü kullan.", "İletişim sayfasının adresi değişti.", "Yayın cuma sabahı."]
+        model.store.update { s in
+            for (i, t) in texts.enumerated() {
+                let photos = (0..<4).map { n in
+                    Attachment(id: "00000000-0000-4000-8000-000000001\(i)\(n)\((i + n) % 3 + 1)", number: n + 1, name: "taslak.png", mime: "image/png", size: 1, width: 1200, height: 900)
+                }
+                s.add(ChatMessage(id: "i\(i)", sessionId: chat, author: i == 1 ? .user : .agent, text: t, attachments: photos, delivery: .delivered, createdAt: .now - Int64(9 - i) * 3_600_000))
+            }
+        }
+        for i in texts.indices { model.setPinned(true, message: "i\(i)", in: chat) }
+    }
+}
+#endif

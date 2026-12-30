@@ -1,0 +1,408 @@
+import AVFoundation
+import CallKit
+import EraCore
+import Observation
+import UIKit
+
+/// Loudness history for the meter; separate so that only the meter redraws.
+@MainActor @Observable
+final class LevelMeter {
+    static let count = 5
+    private(set) var levels = [Float](repeating: 0, count: count)
+
+    /// Of the voice at the other end.
+    var voice: Float = 0
+
+    func add(_ level: Float) { levels.removeFirst(); levels.append(level) }
+    func reset() { levels = [Float](repeating: 0, count: Self.count) }
+}
+
+/// Runs `CallMachine` against CallKit, the sound engine and the relay.
+@MainActor @Observable
+final class CallController {
+    private(set) var call: CallMachine.Active?
+    /// The call before, until its screen is closed or another one begins.
+    private(set) var ended: EndedCall?
+    private(set) var route: AudioRoute = .earpiece
+    /// Headphones or a car are there, so the user chooses from the list of the system.
+    private(set) var hasOtherDevices = false
+    let meter = LevelMeter()
+    /// The user answered or began a call, so its screen should open.
+    @ObservationIgnored var onStarted: () -> Void = {}
+    /// After every call, also those that never rang.
+    @ObservationIgnored var onEnded: (CallMachine.Summary) -> Void = { _ in }
+    /// A ring that came too late or during another call, and therefore only shows up in the call list.
+    @ObservationIgnored var onMissed: (CallRing) -> Void = { _ in }
+    /// When a sentence of the Mac begins, which can be later than its arrival.
+    @ObservationIgnored var onSay: (CallSay) -> Void = { _ in }
+
+    @ObservationIgnored private var machine: CallMachine
+    @ObservationIgnored private var timers: [CallMachine.Timer: Task<Void, Never>] = [:]
+    @ObservationIgnored private let link: RelayLink
+    @ObservationIgnored private let audio: CallAudio
+    @ObservationIgnored private let kit: CallKitAdapter?
+    /// Sound from the Mac for the sentences of this call.
+    @ObservationIgnored private var feeds: [(turn: Int, text: String, feed: SpeechFeed)] = []
+    /// Recordings of this call on their way. A hang-up waits for them, because the Mac still acts on what was said last.
+    @ObservationIgnored private var uploads: Task<Void, Never>?
+    /// The hang-up that waits. The connection must last until it is out.
+    @ObservationIgnored private(set) var goodbye: Task<Void, Never>?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private(set) var background = UIBackgroundTaskIdentifier.invalid
+
+    private static let finishedKey = "calls.finished", activeKey = "calls.active"
+
+    init(link: RelayLink, audio: CallAudio, kit: CallKitAdapter?, defaults: UserDefaults = .standard) {
+        self.link = link
+        self.audio = audio
+        self.kit = kit
+        self.defaults = defaults
+        machine = CallMachine(finished: defaults.stringArray(forKey: Self.finishedKey) ?? [])
+        audio.onEvent = { [weak self] in self?.audioEvent($0) }
+        kit?.onEvent = { [weak self] in self?.kitEvent($0) }
+    }
+
+    // MARK: Input
+
+    /// Must stay synchronous up to CallKit: iOS kills an app that does not report a push at once.
+    func ring(_ ring: CallRing?, mustReport: Bool?) {
+        if let ring { run(.ring(ring, mustReport: mustReport)) } else { run(.unreadablePush(mustReport: mustReport ?? true)) }
+    }
+
+    /// The user calls, about the request in `ring` or to say something. `isHopeless`: it will not be answered, and that is shown after a moment.
+    func dial(_ ring: CallRing, talks: Bool, isHopeless: Bool = false) {
+        run(.dial(ring, talks: talks, isHopeless: isHopeless))
+        if link.isMacReachable { macReached() }
+    }
+
+    func macReached() { run(.macReached) }
+    func forgetEnded() { ended = nil }
+
+    func receive(_ message: Message) {
+        switch message {
+        case .callRing(let r): ring(r, mustReport: nil)
+        case .callSay(let s):
+            guard s.callId == call?.ring.callId else { return }
+            // Before the machine speaks it, which can be at once.
+            if s.voice != nil, !feeds.contains(where: { $0.turn == s.turn }) { feeds = feeds.suffix(3) + [(s.turn, s.text, SpeechFeed())] }
+            run(.say(s))
+        case .callSpeech(let s):
+            guard s.callId == call?.ring.callId else { return }
+            feeds.last { $0.turn == s.turn }?.feed.add(s)
+        case .callEnd(let e): run(.macEnded(e))
+        case .receipt(let r) where r.result != .accepted: run(.tapRefused(r.message))
+        default: break
+        }
+    }
+
+    /// A call as it is remembered for the next launch.
+    struct Remembered: Codable {
+        var ring: CallRing
+        var startedAt: Millis
+        var isOutgoing: Bool
+        /// Nobody wants to be told about a call of yesterday.
+        static let news: Millis = 600_000
+    }
+
+    /// The previous process died during a call. The Mac still thinks we are talking.
+    func recoverAfterCrash(now: Millis = .now) -> CallMachine.Summary? {
+        guard let d = defaults.data(forKey: Self.activeKey) else { return nil }
+        defaults.removeObject(forKey: Self.activeKey)
+        // Until December 2026 only the ring was kept.
+        guard call == nil, let c = (try? EraJSON.decode(Remembered.self, from: d))
+            ?? (try? EraJSON.decode(CallRing.self, from: d)).map({ Remembered(ring: $0, startedAt: now, isOutgoing: false) }) else { return nil }
+        link.send(.callEnd(CallEnd(callId: c.ring.callId, reason: .failed)), ttl: 600)
+        // Whether the Mac had taken a call of the user is not known, so the list does not say that it was out of reach.
+        return CallMachine.Summary(ring: c.ring, reason: c.isOutgoing ? .hungUp : .failed, wasAnswered: true, isOutgoing: c.isOutgoing,
+                                   startedAt: c.startedAt, notice: now - c.startedAt < Remembered.news ? "Arama kesildi. Buradan yazabilirsin." : nil)
+    }
+
+    func hangUp() {
+        guard let id = call?.uuid else { return }
+        guard let kit else { return run(.userEnded) }
+        kit.requestEnd(id) { [weak self] in self?.run(.userEnded) }
+    }
+
+    func setMuted(_ muted: Bool) {
+        guard let id = call?.uuid else { return }
+        if let kit { kit.requestMute(id, muted) { [weak self] in self?.mute(muted) } } else { mute(muted) }
+    }
+
+    func toggleSpeaker() { audio.setSpeaker(route != .speaker) }
+    /// A tap on an empty place of the call screen cuts the voice short. The end of an answer is found by its pause.
+    func interrupt() { if call?.phase == .speaking { run(.skipSpeech) } }
+    func tapped() { run(.tapped) }
+
+    private func mute(_ muted: Bool) { audio.setMuted(muted); run(.muted(muted)) }
+
+    private func kitEvent(_ e: CallKitAdapter.Event) {
+        switch e {
+        case .answer(let id, let fulfill):
+            begin(id, .answered, fulfill)
+        case .start(let id, let fulfill):
+            begin(id, .dialed, fulfill)
+        case .end(let id): if call?.uuid == id { run(.userEnded) }
+        case .mute(let id, let on): if call?.uuid == id { mute(on) }
+        case .activated: run(.audioActivated)
+        case .deactivated:
+            audio.stop()
+            run(.audioInterrupted)
+        case .reset: run(.providerReset)
+        }
+    }
+
+    private func begin(_ id: UUID, _ event: CallMachine.Event, _ fulfill: @escaping () -> Void) {
+        guard let c = call, c.uuid == id else {
+            // Given up in the same moment. CallKit must not show a call that nobody can end.
+            fulfill()
+            kit?.reportEnded(id, .remoteEnded)
+            return
+        }
+        audio.configureSession(preferSpeaker: c.ring.hasImages)
+        run(event)
+        onStarted()
+        Task {
+            await link.start()
+            fulfill()
+            #if targetEnvironment(simulator)
+            // The simulator never calls didActivate.
+            try? await Task.sleep(for: .seconds(1))
+            try? AVAudioSession.sharedInstance().setActive(true)
+            run(.audioActivated)
+            #endif
+        }
+    }
+
+    private func audioEvent(_ e: AudioEvent) {
+        switch e {
+        case .speechFinished(let id): run(.speechFinished(id: id))
+        case .level(let l): if call?.phase == .listening { meter.add(l) }
+        case .voice(let l): meter.voice = l
+        case .speechStarted: run(.speechStarted)
+        case .cutIn(let id): run(.cutIn(id: id))
+        case .utterance(let d, let ms): run(.utterance(d, durationMs: ms))
+        case .silence: run(.silence)
+        case .interrupted: run(.audioInterrupted)
+        case .resumed: run(.audioResumed)
+        case .failed: run(.audioFailed)
+        case .microphoneDenied: run(.microphoneDenied)
+        case .route(let r, let others):
+            route = r
+            hasOtherDevices = others
+            UIDevice.current.isProximityMonitoringEnabled = call?.isAnswered == true && r == .earpiece
+        }
+    }
+
+    // MARK: Effects
+
+    private func run(_ event: CallMachine.Event) {
+        let effects = machine.handle(event)
+        let turn = call?.say?.turn
+        call = machine.active
+        if call != nil, ended != nil { ended = nil }
+        if let s = call?.say, s.turn != turn, s.resumes != true { onSay(s) }
+        effects.forEach(perform)
+        if effects.contains(where: { if case .ended = $0 { true } else { false } }) {
+            defaults.set(machine.finished, forKey: Self.finishedKey)
+        }
+    }
+
+    private func perform(_ effect: CallMachine.Effect) {
+        switch effect {
+        case .report(let id, let ring):
+            holdBackground()
+            kit?.report(id, caller: ring.callerName, sessionId: ring.sessionId, hasVideo: ring.hasImages) { [weak self] report in
+                switch report {
+                case .ringing: self?.run(.reported(callId: ring.callId))
+                case .known: break
+                case .refused(let filtered): self?.run(.reportFailed(callId: ring.callId, filtered: filtered))
+                }
+            }
+        case .startInCallKit(let id, let ring):
+            holdBackground()
+            guard let kit else {
+                run(.dialed)
+                return run(.audioActivated)
+            }
+            kit.start(id, caller: ring.callerName, sessionId: ring.sessionId, hasVideo: ring.hasImages) { [weak self] in self?.run(.dialFailed) }
+        case .connectedInCallKit(let id): kit?.reportConnected(id)
+        case .reportAndEnd(let id, let ring):
+            kit?.report(id, caller: ring?.callerName ?? "Messengera", sessionId: ring?.sessionId ?? "", hasVideo: false) { _ in }
+            kit?.reportEnded(id, .unanswered)
+            if let ring { onMissed(ring) }
+        case .endInCallKit(let id, let how):
+            let reason: CXCallEndedReason = switch how {
+            case .failed: .failed
+            case .remote: .remoteEnded
+            case .unanswered: .unanswered
+            case .elsewhere: .answeredElsewhere
+            }
+            kit?.reportEnded(id, reason)
+        case .connect:
+            Task { await link.start() }
+        case .send(let m):
+            // An old answer or hang-up means nothing to a later call, and nobody wants a call they gave up on.
+            var ttl = 600.0
+            switch m {
+            case .callAnswer: rememberActive()
+            case .callRequest(let r):
+                rememberActive()
+                ttl = CallMachine.dialWait
+                if let goodbye {
+                    // The Mac would say that it is busy with the call before.
+                    Task {
+                        await goodbye.value
+                        if call?.ring.callId == r.callId { link.send(m, ttl: ttl) }
+                    }
+                    return
+                }
+            // With a call still on, this one turns away a second caller.
+            case .callEnd where call == nil:
+                if let uploads {
+                    goodbye = Task { [link] in
+                        await Self.wait(for: uploads, seconds: 12)
+                        link.send(m, ttl: ttl)
+                    }
+                    return
+                }
+            default: break
+            }
+            link.send(m, ttl: ttl)
+        case .startAudio: audio.start()
+        case .stopAudio:
+            audio.stop()
+            audio.setMuted(false)
+        case .speak(let id, let text): audio.speak(id: id, text, from: source(text), hears: call?.mayBeCutShort == true)
+        case .resumeSpeech: audio.resumeSpeech(hears: call?.mayBeCutShort == true)
+        case .stopSpeech: audio.stopSpeech()
+        case .ringBack: audio.ringBack()
+        case .think: audio.think()
+        case .stopThinking: audio.stopThinking()
+        case .listen(let seconds):
+            meter.reset()
+            audio.listen(noSpeechSeconds: seconds)
+        case .stopListening: audio.stopListening()
+        case .upload(let callId, let turn, let wav, let ms):
+            let interrupts = call?.isOnHold == true ? true : nil
+            enqueue { await $0.upload(callId, turn, wav, ms, interrupts) }
+        case .uploadLastWords(let callId, let turn, let overSpeech):
+            let interrupts = overSpeech ? true : nil
+            // Asked for at once: the sound stops right after this.
+            let (words, done) = AsyncStream.makeStream(of: (Data, Int).self)
+            audio.lastWords { wav, ms in
+                if let wav { done.yield((wav, ms)) }
+                done.finish()
+            }
+            enqueue { for await (wav, ms) in words { await $0.upload(callId, turn, wav, ms, interrupts) } }
+        case .schedule(let t, let seconds):
+            timers[t]?.cancel()
+            timers[t] = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                if !Task.isCancelled { self?.run(.timer(t)) }
+            }
+        case .cancel(let t): timers.removeValue(forKey: t)?.cancel()
+        case .cancelAllTimers:
+            timers.values.forEach { $0.cancel() }
+            timers = [:]
+        case .ended(let summary):
+            feeds = []
+            defaults.removeObject(forKey: Self.activeKey)
+            UIDevice.current.isProximityMonitoringEnabled = false
+            uploads = nil
+            // iOS may have ended the first one while the phone was ringing; without sound the app would now stop before the hang-up is out.
+            holdBackground()
+            releaseBackground(after: 16)
+            ended = EndedCall(summary)
+            onEnded(summary)
+        }
+    }
+
+    /// The Mac's sentences come with their sound; the phone's own ones were recorded with the same voice.
+    private func source(_ text: String) -> SpeechFeed? {
+        feeds.last { $0.text == text }?.feed ?? Voices.recorded(text, defaults)
+    }
+
+    private func rememberActive() {
+        if let call, let d = try? EraJSON.encode(Remembered(ring: call.ring, startedAt: call.startedAt, isOutgoing: call.isOutgoing)) { defaults.set(d, forKey: Self.activeKey) }
+    }
+
+    /// Every recording names its turn, so none has to wait behind one that is stuck.
+    private func enqueue(_ work: @escaping @MainActor (CallController) async -> Void) {
+        let before = uploads
+        let mine = Task { [weak self] in if let self { await work(self) } }
+        uploads = Task {
+            await before?.value
+            await mine.value
+        }
+    }
+
+    private static func wait(for task: Task<Void, Never>, seconds: Double) async {
+        let (first, done) = AsyncStream.makeStream(of: Void.self)
+        Task { await task.value; done.finish() }
+        Task { try? await Task.sleep(for: .seconds(seconds)); done.finish() }
+        for await _ in first {}
+    }
+
+    private func upload(_ callId: String, _ turn: Int, _ wav: Data, _ ms: Int, _ interrupts: Bool?) async {
+        for wait in [0.6, 1.5, nil] {
+            if let blob = try? await link.upload(wav) {
+                link.send(.callUtterance(CallUtterance(callId: callId, turn: turn, audioBlobId: blob, durationMs: ms, interrupts: interrupts)), ttl: 120)
+                return
+            }
+            if let wait { try? await Task.sleep(for: .seconds(wait)) }
+        }
+        // Not to be mentioned in the next call.
+        if call?.ring.callId == callId { run(.uploadFailed(turn: turn)) }
+    }
+
+    /// Ringing in the background: keep running until the call is over and its last message is out.
+    private func holdBackground() {
+        guard background == .invalid else { return }
+        background = UIApplication.shared.beginBackgroundTask { [weak self] in MainActor.assumeIsolated { self?.releaseBackground() } }
+    }
+    private func releaseBackground(after seconds: Double) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if self?.call == nil { self?.releaseBackground() }
+        }
+    }
+    func releaseBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+}
+
+#if DEBUG
+extension CallController {
+    /// For tests that run without CallKit.
+    func answerWithoutCallKit() {
+        guard kit == nil, call?.isAnswered == false else { return }
+        run(.answered)
+        onStarted()
+        run(.audioActivated)
+    }
+
+    /// Automated runs in the simulator, which shows no call screen: `-auto-answer`.
+    func autoAnswer() {
+        Task {
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let c = call, !c.isAnswered else { continue }
+                // The simulator has no call UI and ends every CallKit call right after the answer, hence `-no-callkit`.
+                if let kit { kit.requestAnswer(c.uuid) } else { answerWithoutCallKit() }
+            }
+        }
+    }
+
+    func show(_ e: EndedCall) { ended = e }
+    func show(_ c: CallMachine.Active, levels: [Float], route: AudioRoute) {
+        machine.show(c)
+        call = c
+        self.route = route
+        if case .external = route { hasOtherDevices = true }
+        levels.forEach(meter.add)
+        meter.voice = 0.6
+    }
+}
+#endif

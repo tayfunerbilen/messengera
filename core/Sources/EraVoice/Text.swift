@@ -1,0 +1,239 @@
+import Foundation
+
+/// Text helpers shared by the matchers. Everything that decides something works on `folded` text.
+enum Text {
+    /// Lower case with Turkish letters reduced to ASCII, so "SİLME", "silme" and a transcript without dots compare equal.
+    static func folded(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.utf8.count)
+        for c in s.lowercased(with: Locale(identifier: "tr_TR")) {
+            switch c {
+            case "ı": out.append("i")
+            case "ş": out.append("s")
+            case "ğ": out.append("g")
+            case "ç": out.append("c")
+            case "ö": out.append("o")
+            case "ü", "û": out.append("u")
+            case "â": out.append("a")
+            case "î": out.append("i")
+            case "’", "‘", "`", "´": out.append("'")
+            case "“", "”": out.append("\"")
+            default: out.append(c)
+            }
+        }
+        // Combining marks (a decomposed "ü") would otherwise survive.
+        return out.folding(options: .diacriticInsensitive, locale: nil)
+    }
+
+    /// Folded words; an apostrophe suffix stays with its word: "main'e".
+    static func words(_ s: String) -> [String] {
+        folded(s).split { !($0.isLetter || $0.isNumber || $0 == "'") }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'")) }.filter { !$0.isEmpty }
+    }
+
+    /// Compiled once: a request is checked against a hundred patterns.
+    private static let compiled = Compiled()
+    private final class Compiled: @unchecked Sendable {
+        private let cache = NSCache<NSString, NSRegularExpression>()
+        subscript(_ pattern: String) -> NSRegularExpression? {
+            if let r = cache.object(forKey: pattern as NSString) { return r }
+            let r = try? NSRegularExpression(pattern: pattern)
+            if let r { cache.setObject(r, forKey: pattern as NSString) }
+            return r
+        }
+    }
+
+    static func matches(_ s: String, _ pattern: String) -> Bool {
+        let r = compiled[pattern]
+        // A broken pattern never matches, which here could mean "harmless". Tests must catch it.
+        assert(r != nil, "bad pattern: \(pattern)")
+        return r?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    static func replace(_ s: String, _ pattern: String, _ with: String) -> String {
+        s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+    }
+
+    static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Splits after . ! ? … when a space follows, so "v2.1" and "index.html" stay whole.
+    static func sentences(_ s: String) -> [String] {
+        var out: [String] = [], current = ""
+        let chars = Array(s)
+        for (i, c) in chars.enumerated() {
+            if c == "\n" { out.append(current); current = ""; continue }
+            current.append(c)
+            let next = i + 1 < chars.count ? chars[i + 1] : " "
+            // "1. madde" is not the end of a sentence.
+            func isNumbering() -> Bool { c == "." && Text.matches(trimmed(current), "^\\d{1,2}\\.$") }
+            if ".!?…".contains(c), next.isWhitespace, !isNumbering() { out.append(current); current = "" }
+        }
+        out.append(current)
+        return out.map(trimmed).filter { !$0.isEmpty }
+    }
+
+    /// Removes what a voice cannot read: code blocks, markdown marks, long links.
+    static func speakable(_ s: String, limit: Int = 600) -> String {
+        var t = replace(s, "(?s)```.*?(```|$)", " ")
+        t = replace(t, "!?\\[([^\\]]*)\\]\\([^)]*\\)", "$1")
+        t = replace(t, "https?://(www\\.)?([^/\\s)]+)[^\\s)]*", "$2")
+        t = replace(t, "(?m)^\\s*(#{1,6}|>|[-*•])\\s+", "")
+        t = replace(t, "\\*\\*|__|`", "")
+        t = replace(t, "(?m)([^.!?…:,;\\s])\\s*\\n+", "$1. ")
+        t = trimmed(replace(t, "\\s+", " "))
+        guard t.count > limit else { return t }
+        // Whole sentences only; the rest is on the screen.
+        var kept = ""
+        for sentence in sentences(t) {
+            if kept.count + sentence.count > limit { break }
+            kept += (kept.isEmpty ? "" : " ") + sentence
+        }
+        return kept.isEmpty ? String(t.prefix(limit)) + "…" : kept
+    }
+
+    static func asSentence(_ s: String) -> String {
+        let t = trimmed(s)
+        guard let first = t.first, let last = t.last else { return "" }
+        let head = String(first).uppercased(with: Locale(identifier: "tr_TR")) + t.dropFirst()
+        return ".!?…".contains(last) ? head : head + "."
+    }
+
+    static func withoutFinalMark(_ s: String) -> String {
+        trimmed(s).trimmingCharacters(in: CharacterSet(charactersIn: ".!?… "))
+    }
+}
+
+/// Words that keep a sentence from being a plain yes.
+enum Lexicon {
+    private static let negative: Set<String> = [
+        "hayir", "sakin", "degil", "yok", "olmaz", "istemiyorum", "istemem", "vazgec", "vazgectim", "iptal",
+        "dur", "durdur", "bekle", "no", "not", "don't", "dont", "stop", "cancel", "asla", "reddet", "reddediyorum",
+    ]
+    private static let conditional: Set<String> = [
+        "ama", "fakat", "ancak", "lakin", "yalniz", "once", "oncesinde", "sonra", "yerine", "eger", "sartiyla", "kosuluyla",
+        "haric", "disinda", "ayrica", "sadece", "but", "first", "instead", "unless", "if", "except", "only", "then",
+    ]
+    /// "geçerse", "alırsan", "bittiyse", "çalışıyorsa". Not "istersen", which is only polite.
+    private static let ifVerb = "^(?!(ister|diler)sen)(\\w{2,}([aeiu]r|m[ae]z|yor|c[ae]k|[dt][iu]y)|var|yok)s[ae](m|n|k|n[iu]z|l[ae]r)?$"
+    /// Nouns and particles that only look like a negated imperative.
+    private static let notImperatives: Set<String> = [
+        "deme", "neme", "tasima", "firma", "tema", "sema", "sistema", "drama", "krema", "problema", "karma", "islemeye",
+        "tamam", "deneme", "uygulama", "gelistirme", "guncelleme", "derleme", "odeme", "duzenleme", "arama", "cekme",
+    ]
+
+    /// "silme", "göndermeyin", "yapmasın", "etmiyorum", "onaylamadım".
+    static func isNegativeVerb(_ word: String) -> Bool {
+        // "silmeme izin veriyorsun": a noun, not a prohibition.
+        if notImperatives.contains(word) || word.hasSuffix("mama") || word.hasSuffix("meme") { return false }
+        return Text.matches(word, "^[\\w']{2,}(ma|me)$")
+            || Text.matches(word, "^\\w{2,}(mayin|meyin|mayiniz|meyiniz|masin|mesin|mayalim|meyelim|mayacak\\w*|meyecek\\w*|madan|meden)$")
+            || Text.matches(word, "^\\w{2,}(miyor|muyor)(um|sun|uz|sunuz|lar)?$")
+            || Text.matches(word, "^\\w{2,}(madim|medim|madin|medin|mamis|memis|mam|mem|maz|mez)$")
+    }
+
+    /// "Sorun yok" and "bekletmeyelim" say yes, although "yok" and "-meyelim" alone say no.
+    private static func withoutIdioms(_ s: String) -> [String] {
+        Text.words(Text.replace(Text.words(s).joined(separator: " "), "\\b(sorun|problem|sikinti|mahsur\\w*|sakinca\\w*) (yok(tur)?|degil)\\b|\\bfark etmez\\b|\\byok (bir |bi )?(sorun|problem|sikinti)\\b|\\b(niye|neden|nicin) olmasin\\b|\\b(bekletme(yelim|yin)?|beklemeyelim|uzatmayalim|(vakit|zaman) kaybetmeyelim)\\b", " "))
+    }
+
+    /// Also without words that only look like a condition or a prohibition: "az önce sorduğun", "silme işlemini onaylıyorum".
+    private static func cleaned(_ s: String) -> [String] {
+        // Before the punctuation goes: "Silme, işlemi durdur" stays a prohibition.
+        let named = Text.replace(Text.folded(s), "\\b\\w{2,}m[ea] (?=(islem|isi\\b|isin|onayi|asama|adim|akis))", " ")
+        // Impatience, not a prohibition: "Onayladım ya, bir daha sorma", "Merak etme, eminim", "Onaylıyorum, başka bir şey yok".
+        let calm = Text.replace(withoutIdioms(named).joined(separator: " "),
+                                "\\b(merak etme(yin)?|(bana )?sorma(yin)?|(hic )?(durma|bekleme(den)?|dusunmeden)|neyi anlamadin|baska (bir |bi )?(sey|soru\\w*|istegim|diyecegim) yok)\\b", " ")
+        return Text.words(Text.replace(calm, "\\b(az|biraz) once\\b|\\bdaha once(?= (\\w+ )?\\w+[dt][iu]g\\w*)", " "))
+    }
+
+    static func hasNegation(_ s: String) -> Bool {
+        cleaned(s).contains { negative.contains($0) || isNegativeVerb($0) }
+    }
+
+    /// Something is forbidden, as opposed to a plain "no": "production'a değil", "sakın", "silme".
+    static func hasProhibition(_ s: String) -> Bool {
+        cleaned(s).contains {
+            // "göndermeden önce" only sets an order.
+            ["sakin", "degil", "asla", "not", "don't"].contains($0) || isNegativeVerb($0) && !$0.hasSuffix("madan") && !$0.hasSuffix("meden")
+        }
+    }
+
+    static func hasCondition(_ s: String) -> Bool {
+        let words = cleaned(s)
+        return words.contains { conditional.contains($0) || Text.matches($0, ifVerb) }
+            || Text.matches(" " + words.joined(separator: " ") + " ", " bir de | yalnizca ")
+    }
+
+    /// "Evet, gönder ama önce…" changes what was asked; "evet, gönder, bir de…" only adds to it.
+    static func changesTheAction(_ s: String) -> Bool {
+        let additions: Set<String> = ["ayrica", "sonra", "then"]
+        let words = cleaned(s)
+        return hasNegation(s) || words.contains { !additions.contains($0) && conditional.contains($0) || Text.matches($0, ifVerb) }
+            || words.contains("yalnizca")
+    }
+
+    /// A part is left as it is, or everything waits: "yayınlama beklesin", "evet, yarın sil". Not when that was the question.
+    static func postpones(_ s: String, _ asked: String) -> Bool {
+        let known = Text.words(asked)
+        return Text.words(s).contains { w in
+            Text.matches(w, "^(kalsin|dursun|beklesin|kalabilir|durabilir|bekleyebilir|yarin|haftaya|birazdan|aksama|geceye|sabaha|sonraya)$") && !known.contains { $0.hasPrefix(w.prefix(3)) }
+        }
+    }
+
+    /// "Hayır, …", "Yok, …", "eskisi kalsın": a correction, not one more wish.
+    static func takesBack(_ s: String) -> Bool { ["hayir", "yok", "yanlis", "dur", "vazgec", "vazgectim"].contains(Text.words(s).first) || postpones(s, "") }
+
+    /// "İkisini de", "hepsini onaylıyorum". The answer is read back, so it may be generous.
+    static func meansAll(_ s: String) -> Bool {
+        !s.contains("?") && Text.matches(Text.words(s).joined(separator: " "), "\\b(ikisi(ni|ne)?|hepsi(ni|ne)?|tumu(nu|ne)?|tamami(ni|na)|her (ikisi(ni|ne)?|sey(i|e))|(onu|digerini|oburunu|gerisini|kalanini) da|digerini de)\\b")
+            && !hasProhibition(s)
+    }
+
+    /// "Evet", "Var", "Evet, bir şey daha var": more is coming.
+    static func announcesMore(_ s: String) -> Bool {
+        let words = Text.words(s)
+        return !s.contains("?") && (words.contains("evet") || words.contains("var")) && words.allSatisfy(["evet", "var", "bir", "bi", "sey", "daha", "abi", "hocam"].contains)
+    }
+
+    /// "Ne dedin?", "Pardon, duyamadım", "Bir daha söyler misin?"
+    static func missedIt(_ s: String) -> Bool {
+        Text.matches(Text.words(s).joined(separator: " "), "^(pardon |efendim |ne )*(efendim|ne dedin|duyamadim|duymadim|dinleyemedim|kacirdim|(tekrar|bir daha|yeniden) (soyle|soyler misin|et|eder misin|oku|okur musun))$")
+    }
+
+    static func endsWithMore(_ s: String) -> Bool {
+        Text.matches(Text.words(s).joined(separator: " "), "\\b(sey|konu|is|soru|istegim|diyecegim) daha (var|soyleyecegim|diyecegim|isteyecegim)$")
+    }
+
+    private static let affirmative = "^(evet|olur|tamam\\w*|onay\\w*|kabul|aynen|tabii|tabi|elbette|kesinlikle|peki|uygun\\w*|dogru|ok|okey|okay|yes|yep|sure|"
+        + "guzel\\w*|harika\\w*|super\\w*|mukemmel\\w*|iyi\\w*|sahane|begen\\w*|hos\\w*|devam|gonder\\w*|yap|basla\\w*|gecebilirsin|edebilirsin|yapabilirsin)$"
+
+    /// The transcript contains at least one word that can carry consent.
+    static func hasAffirmation(_ s: String) -> Bool { Text.words(s).contains { Text.matches($0, affirmative) } || withoutIdioms(s) != Text.words(s) }
+
+    /// Right after a read-back people also say yes with its own verb: "Sil gitsin", "Silebilirsin", "Hallet".
+    static func confirms(_ s: String, _ readBack: String) -> Bool {
+        let known = Text.words(readBack)
+        // "Olsun" alone is a yes, "mavi olsun" is a wish.
+        return hasAffirmation(s) || Text.words(s).first == "olsun" || Text.words(s).contains { word in
+            if Text.matches(word, "^(eminim|hallet|halledebilirsin|gitsin)$") { return true }
+            // başla → başlıyorum, et → ediyorum
+            let verb = Text.replace(word, "y?[ae]bilirsin(iz)?$", "")
+            let stem = ["et": "ed", "git": "gid"][verb] ?? (verb.count > 3 ? Text.replace(verb, "[aeiu]$", "") : verb)
+            return stem.count > 1 && known.contains { $0 == word || Text.matches($0, "^\(NSRegularExpression.escapedPattern(for: stem))\\w?(yor\\w*|m[ae]m[ae]|m[ae]k|[iu]p)$") }
+        }
+    }
+
+    /// "Evet, sadece onu sil" takes nothing away when only one thing was read out.
+    static func withoutOnlyThat(_ s: String, _ readBack: String) -> String {
+        let hasMore = Text.sentences(readBack).count > 1 || Text.matches(Text.folded(readBack), ",|\\bve\\b")
+        return hasMore ? s : Text.replace(Text.words(s).joined(separator: " "), "\\b(sadece|yalnizca|yalniz) (onu|bunu|sunu|o|bu)\\b", "")
+    }
+
+    private static let goodbye: Set<String> = [
+        "yok", "hayir", "bu", "kadar", "bukadar", "simdilik", "sag", "ol", "sagol", "sagolasin", "tesekkur", "tesekkurler", "ederim", "eyvallah", "gorusuruz", "gorusmek", "uzere", "hosca", "kal", "hoscakal",
+        "tamam", "tamamdir", "peki", "ok", "okey", "super", "guzel", "harika", "iyi", "anladim", "oldu", "kapat", "kapatiyorum", "kapatabilirsin", "kapatalim", "kolay", "gelsin", "calismalar", "gunler", "aksamlar", "geceler",
+        "baska", "bir", "sey", "hadi", "o", "zaman", "cok", "abi", "hocam", "bay", "bye", "ben", "simdi", "gerek",
+    ]
+    /// Nothing but thanks and a farewell.
+    static func isGoodbye(_ s: String) -> Bool { let words = Text.words(s); return !words.isEmpty && words.allSatisfy(goodbye.contains) }
+}

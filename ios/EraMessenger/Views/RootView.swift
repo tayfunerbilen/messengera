@@ -1,0 +1,130 @@
+import EraCore
+import SwiftUI
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        #if DEBUG
+        if PartsDemo.section != nil { PartsDemo() } else if InfoDemo.isOn { InfoDemo() } else { app }
+        #else
+        app
+        #endif
+    }
+
+    private var app: some View {
+        Group {
+            if model.isPaired {
+                MainView()
+            } else {
+                PairingView(offered: model.offeredPairing)
+            }
+        }
+        .modifier(CallWindow())
+    }
+}
+
+private struct MainView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Above the tabs, not an inset: the navigation bars would stay under it.
+            ReturnToCallBar().transition(.move(edge: .top).combined(with: .opacity))
+            tabs
+        }
+        // Never without an animation: the open chat would keep the space of the status bar above its first line (iOS 27.2).
+        .animation(Motion.settle(reduceMotion), value: model.calls.call != nil && !model.isCallShown)
+        .modifier(MicrophoneAlert())
+        .modifier(NewPairingAlert())
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in model.today = .now }
+    }
+
+    private var tabs: some View {
+        TabView(selection: Binding { model.tab } set: { model.select($0) }) {
+            ChatsTab()
+                .tabItem { Label("Sohbetler", systemImage: "message.fill") }
+                .badge(model.store.unreadChats.count)
+                .tag(Tab.chats)
+            CallsView()
+                .tabItem { Label("Aramalar", systemImage: "phone.fill") }
+                .tag(Tab.calls)
+            SettingsView()
+                .tabItem { Label("Ayarlar", systemImage: "gearshape.fill") }
+                .tag(Tab.settings)
+        }
+    }
+}
+
+/// The list, and beside it the chat when the window is wide. The same view for both, so that nothing is lost when an iPhone Duo is folded.
+private struct ChatsTab: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var isInfoShown = false
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: column) {
+            ChatsView()
+                // Narrower ones cut the names.
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
+        } detail: {
+            NavigationStack {
+                if let chat = model.chat {
+                    ThreadView(thread: model.store.thread(chat), isInfoShown: $isInfoShown)
+                        .id(chat)
+                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+                } else {
+                    Color.canvas.ignoresSafeArea()
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: model.chat) { isInfoShown = false }
+    }
+
+    /// The selection alone does not open a chat that is not in the list, as during a search.
+    /// Going back from the chat info also reports the list, although the chat is what comes next.
+    private var column: Binding<NavigationSplitViewColumn> {
+        Binding { model.chat == nil ? .sidebar : .detail } set: { if $0 == .sidebar, width == .compact, !isInfoShown { model.chat = nil } }
+    }
+}
+
+private struct MicrophoneAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+
+    func body(content: Content) -> some View {
+        @Bindable var model = model
+        content.alert("Mikrofon kapalı", isPresented: $model.needsMicrophone) {
+            Button("Ayarları aç") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
+            Button("Vazgeç", role: .cancel) {}
+        } message: {
+            Text("Konuşabilmek için mikrofona izin ver.")
+        }
+    }
+}
+
+/// A pairing link was opened while a Mac is connected already.
+private struct NewPairingAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @State private var failure = ""
+    @State private var hasFailed = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Bu Mac'e geçilsin mi?", isPresented: isOffered, presenting: model.offeredPairing) { code in
+                Button("Geç", role: .destructive) { Task { await replace(code) } }
+                Button("Vazgeç", role: .cancel) {}
+            } message: { code in
+                Text("“\(code.macName)” bağlanır, şu anki Mac'in ve sohbetlerin silinir. Kodu sen oluşturmadıysan vazgeç.")
+            }
+            .alert(Text(verbatim: failure), isPresented: $hasFailed) { Button("Tamam") {} }
+    }
+
+    private var isOffered: Binding<Bool> { Binding { model.offeredPairing != nil } set: { if !$0 { model.offeredPairing = nil } } }
+
+    private func replace(_ code: PairingCode) async {
+        if let text = await model.pair(code) { failure = text; hasFailed = true }
+    }
+}

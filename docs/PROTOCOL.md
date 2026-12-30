@@ -1,0 +1,268 @@
+# Messengera protocol
+
+The product is called Messengera. The command `era`, `~/.era`, bundle ids, type names and the pairing scheme keep their first name; people never see "Era" in a text.
+
+Contract between the four parts. `core/Sources/EraCore` is the source of truth for every type named here; change it first, then this file.
+
+```
+Claude session ─ plugin/ ──(runs `era plugin …`)── era service (core/Sources/era)
+                                                      │ RelayClient, encrypted
+                                                   relay/  (sees only envelopes)
+                                                      │ RelayClient, encrypted
+                                                   ios/   + VoIP push sent by the service straight to Apple
+```
+
+User-facing text everywhere is Turkish. Code, comments and logs are English.
+
+**Old and new versions** work together: new fields are always optional, a reader ignores fields it does not know, and a missing field means what it meant before the field existed.
+
+## 1. Relay (`relay/`)
+
+One Bun process, SQLite plus a blob folder, no knowledge of content. Plain HTTP; TLS is the host's job.
+Env: `ERA_RELAY_SECRET` (required, at least 24 characters), `PORT` (8787), `ERA_DATA_DIR` (`./data`), `ERA_TRUST_PROXY` (`1`: the client address is the last value of `X-Forwarded-For`).
+Tokens and codes are random 32 bytes base64url, stored only as SHA-256, compared in constant time. Auth is always `Authorization: Bearer …`, never in a URL.
+
+| Request | Auth | Result |
+|---|---|---|
+| `GET /healthz` | none | `{"ok":true}` |
+| `POST /v1/rooms` | relay secret | `{"room","macToken","code"}` |
+| `POST /v1/rooms/:room/code` | mac token | `{"code"}`; earlier codes stop working |
+| `POST /v1/rooms/:room/claim` body `{"code"}` | none | `{"phoneToken"}`; the code is spent, the previous phone token is revoked and its socket closed, queued envelopes for and from the old phone are dropped |
+| `DELETE /v1/rooms/:room` | mac token | 204; the room, its tokens, envelopes and blobs are gone, sockets close with 4001 |
+| `PUT /v1/rooms/:room/blobs/:id` | mac or phone | 204; body at most 15 MB with a `Content-Length` (otherwise 400); id is a lowercase UUID; an existing id is 409 |
+| `GET`, `DELETE` same path | mac or phone | bytes / 204 |
+| `GET /v1/rooms/:room/ws` | mac or phone | WebSocket; the token decides the role |
+
+Errors are `{"error":"code"}`: 400, 401, 404, 409, 413, 429, 507. A wrong or expired claim is 404. Codes live 10 minutes. Claims and failed auth are limited per IP.
+
+WebSocket frames are JSON text.
+Client: `{"t":"send","env":Envelope}`, `{"t":"ack","cursor":n}`.
+Server: `{"t":"hello","peer":bool}` first, then every unacknowledged envelope in order; `{"t":"msg","cursor":n,"env":Envelope}`; `{"t":"sent","id":envId}` once stored; `{"t":"peer","online":bool}`; `{"t":"error","code":string,"id"?:envId}`.
+
+Rules: `env.from` must equal the socket's role. Envelopes are stored before `sent`, delivered in arrival order to the other role, kept until acknowledged or `expiresAt` (at most 7 days). A repeated envelope id gets `sent` again and is not stored twice, also after it was delivered (remember ids for 7 days). One live socket per role; a newer one replaces the older (close code 4000). Other close codes: 4001 the token was revoked, 1001 the relay is going down. Limits: 256 KB per envelope, 2000 queued envelopes and 500 MB of blobs per room, blobs expire after 7 days. A new blob that does not fit replaces the oldest ones of its room; 507 means that it is larger than the whole room or that the disk is full.
+
+Error codes: `bad_request`, `wrong_role`, `too_large` (that envelope will never be accepted: the client drops it), `queue_full`, `storage_full`, `internal` (the client keeps it and tries again). `id` names the envelope when it is known; without it the error is about the one that is under way.
+The client sends its outbox strictly in `seq` order, also after a reconnect, and the next envelope only after `sent` or a final refusal of the one before. The receiver drops anything that is not newer than the last `seq` it accepted, so an envelope that overtakes an older one would lose the older one.
+`seq` follows the clock: the larger of the last one plus 1 and the current time in milliseconds. A side that lost its state file or got an old one back is therefore still heard.
+`RelayClient.send` throws `RelayError.http(413)` for a message that is too large and queues nothing. `waitUntilSent(timeoutSeconds:)` returns true once the relay has stored everything. The state file exists from `init` on, so a pairing without it means that the app's data was deleted.
+
+## 2. Pairing
+
+`era pair` prints a QR code of `PairingCode.url`. The phone scans it, calls `RelayClient.claim`, creates its two signing keys, connects and sends `hello`. The Mac pins `tapKey`, `biometricKey` and `bundleId` from the first `hello` after `era pair`, answers with `snapshot`, and prints the device name. A later `hello` with other keys is ignored with a warning. `era pair` always starts a new room and `era unpair` leaves none; both delete the old room at the relay, so old keys and tokens die.
+Keys: `tapKey` is a Secure Enclave P-256 key usable after first unlock. `biometricKey` is a Secure Enclave key with `.biometryCurrentSet`; a phone without Face ID or Touch ID cannot be paired. Only the simulator may use software keys.
+
+The phone sends `hello` on every connect and whenever a push token changes; the Mac answers with `snapshot`. A `hello` with a `voipToken` but no `alertToken` comes from an app that has just started: the Mac keeps the alert token it knows. The phone also sends its `ChatSettings` again after a `snapshot` (section 5).
+A `hello` without both tokens means that the phone removed the pairing itself: the Mac forgets both and sends no pushes.
+
+## 3. Push (sent by the service)
+
+VoIP: topic `<bundleId>.voip`, type `voip`, priority 10, expiration 0, payload `{"aps":{},"era":sealPush(CallRing, kind:"voip")}`.
+Alert: topic `<bundleId>`, type `alert`, payload `{"aps":{"alert":{"title":"Messengera","body":"Yeni mesaj"},"mutable-content":1,"sound":"default","interruption-level":"active"},"era":sealPush(AlertContent, kind:"alert")}`. A notification service extension replaces the text and groups by session. Nothing readable for Apple names the session. `apns-collapse-id` is the id of the request or of the message, so a later alert for a request, and a push that was sent twice, take the place of the earlier one. Title and body are cut so that the payload stays below Apple's 4 KB.
+
+One question interrupts once:
+
+| Alert | Level | Sound |
+|---|---|---|
+| a request that will ring | `passive` | no: the call is the interruption |
+| the ring that nobody answered, each time, same collapse id | `active` | yes |
+| a question that waits and cannot ring (the phone gave no VoIP token, or the relay has been away for 30 s when it should ring) | `time-sensitive` | yes |
+| a session that stopped and does not ring; any question during the 30 minutes after a declined call | `active` | yes |
+| what Claude merely says, a note about the session | `active`; `passive` while more of it arrives in a row | the first after 60 s of silence, and the end of a turn that took longer; a note within 10 s of a sound makes none |
+| everything in a muted chat | `passive` | no |
+
+A declined call, one answered on the Mac and one that was talked about send no second alert.
+
+When the Mac cannot reach Apple, the service keeps the alert in memory and sends it again as long as, or as soon as, it has the relay, at most three times. A restart of the service drops it; the message itself is kept. An alert for a request that was closed meanwhile is dropped.
+
+**`AlertContent`** `{title, body, sessionId, requestId?, kind?, isComplete?, actionHash?, yesTitle?}`
+- `kind`: `message` (Claude wrote something, or the session stopped), `question` (choices, a form, an open question), `yesno` (yes or no, `low` or `medium`, and everything it is about stands in `body`), `decide` (yes or no that has to be opened: `high`, or more to read than the notification shows), `missedCall`. Missing or unknown counts as `message`.
+- `isComplete`: nothing was cut, blacked out or left out of `body`. False also when the request has attachments or details that only the chat shows.
+- `actionHash` and `yesTitle` come only with `yesno`. `yesTitle` is `yesLabel`, else "İzin ver" for a permission and "Evet".
+
+**Answering from a notification:** only `yesno` offers yes and no. The answer is an ordinary `decision` with this `requestId` and `actionHash`, signed with `tapKey`, and the service checks it like every tap: `low` and `medium` are accepted, `high` with `allow` is refused (`rejected`). "Hayır" needs no Face ID at any level.
+
+Every ring goes out both as push and as `callRing` over the relay, and only while the Mac is connected to the relay; the phone treats the same `callId` once. A ring is never cancelled by push: the phone connects to the relay as soon as it wakes and receives `callEnd`.
+Without an APNs key everything works while the app is open.
+
+## 4. Life of a request
+
+`open → decided → applied`, or `resolvedLocally`, `expired`, `cancelled`. Only the service changes a status. It sends the full `request` again after every change.
+
+1. The plugin or `era call` creates a request. The service sets the risk, uploads attachments, sends `request`, one agent `chat` message that refers to it, and an alert push (section 3).
+2. After the grace period (default 5 s for `call`, 15 s for the others, so an answer at the Mac does not ring the phone) it rings, if the ring policy allows.
+3. The first valid decision wins, from any channel. The waiting plugin gets it, then the status is `applied` and the phone gets a `receipt` for taps.
+
+**`yesLabel`:** optional words for the yes button of a yes or no question ("Evet, gönder"), given by the caller and never guessed. One line, at most 24 characters, starts with "Evet" and has no negation ("Evet, silme") in it; anything else is dropped, not cut. The service drops it for `high` and for requests with choices or questions, and counts its words for the risk. It is not part of `actionHash`, so older phones that ignore it still compute the same hash. Without it the phone shows "İzin ver" for `permission`, "Başla" for `plan` and "Evet" for the rest; `high` always shows "Face ID ile onayla".
+
+**`summary`** may be empty. Nobody fills it with a sentence that only announces the question ("Sana bir sorum var."); in a call the service adds such words itself. For several questions `prompt` is their texts, one per line. The `chat` message of a request is `summary` and `prompt` with an empty line between them, or `prompt` alone.
+
+**Not a decision:** hanging up, declining, silence, timeouts, unclear speech, lost connections. The request stays open. Words that were understood before that are not lost, see "Nothing said is lost" in section 6; hanging up turns none of them into an approval, only a clear yes is one.
+
+**Ring policy:** one call at a time; waiting requests queue by risk, then age. Ring 35 s. Unanswered: again after 2 and 10 minutes, then chat only. A call that broke off, also because the service restarted, counts as unanswered for the request it was about; one that ended normally does not ring again, and neither does one in which the user said nothing for about 2 minutes while the phone stayed connected (muted, for example): it ends as `finished`. Declined: that session does not ring for 30 minutes unless the user writes or calls, also when the `declined` arrives after the ring was over. An incoming call that CallKit ends within about a second of being shown is reported as `failed`, not `declined`: nobody can have decided that fast. While the Mac is offline nothing rings and no attempt is used up; after connecting it waits 3 s for answers that are on their way. Requests of a session that is offline do not ring. `stopped` requests ring only when the message really asks something; they take `allow`, `deny` and `instruct`. An error or a usage limit is no request: it comes as a system message (section 5). Requests expire after 24 h.
+
+**Risk:** decided by the service. `high`: deleting files or data, force push, `reset --hard`, publishing or deploying to production, payments, secrets or credentials, sending to third parties outside a form the user described as routine, and anything that matches the same words in `call` text (Turkish and English). The grammatical form changes nothing: "dosyaları kaldırayım mı", "dosyalar kaldırılacak" and "dosyaların kaldırılması" are the same action, and so is "dosyalar form üzerinden kaldırılacak". The object may stand in another sentence: "3 tablo var. Kaldıralım mı?". A part of a screen or of the code that is itself the object ("tablonun kenarlığını kaldır") is not data, except in a store such as a database, an account or a folder. A plan or the last message of a finished turn with such a step in it is `high` too, unless the question at its end only asks how something is ("beğendin mi", "çalışıyor mu") and nothing asks for a go-ahead. It has to look like such a question; everything else is judged by its risk. `medium`: other permissions, plans, commits, sending. `low`: choosing between options, design feedback (also about a payment page), read-only actions. A caller may raise the risk, never lower it.
+
+**What an approval takes:**
+
+| Risk | Tap | In a call |
+|---|---|---|
+| `low` | `tap` | one clear answer |
+| `medium` | `tap` | a clear answer to the question of a `stopped` request; otherwise what was understood is read back and needs a "yes" |
+| `high` | `biometric` | the service reads out once exactly what the yes starts and asks "Onaylıyor musun?"; a clear "yes" to that counts |
+
+A spoken approval counts in full. Nobody is sent to the screen or asked for Face ID after it; Face ID belongs to taps on `high` cards only.
+
+**Taps:** the service accepts a `decision` only if the request is open and not expired, `actionHash` matches, the signature verifies with the pinned key of its channel, and `high` + `allow` uses `biometric`. For `high`, `answer` counts as `allow`. A request with choices takes no `allow`, only the `answer` that names one. `deny` and `instruct` need only `tap`.
+A decision that is more than 4 s old when it arrives waits 2 s, because a newer one may be right behind it. The phone offers to change an answer that the Mac has not confirmed only from 5 s after it was given; so when both arrive together, the changed one wins, whether it is the yes or the no. While the relay is not connected it keeps waiting, and after connecting for another 3 s. When the Mac slept meanwhile it waits another 30 s, because a dead connection is noticed only then. Of several the newest counts, the others get `alreadyDecided`. Fresh decisions count at once.
+
+**`ApprovalNote`** are notes in square brackets, in Turkish, that the service puts behind the user's words so that the session knows what they approve. They are not shown on the phone.
+- `[Telefonda okundu ve kullanıcı onayladı: “…”]`: read out in a call, word for word, and the user said yes. This is the approval of exactly what is quoted. It comes with a spoken yes to a risky `stopped` request and with a risky order that the user gave on their own ("eski tabloyu sil"), which is read back once in the same way.
+- `[Onaylanmadı: “…” Bunu yapma; gerekiyorsa ayrıca sor.]` behind it: this was read out as well, but the yes named only the other part. See "A yes to one of two" in section 6.
+- `[Onay yalnızca okunan işlem içindir; …]` behind it: there was more in the words that nobody read out.
+- `[Bu bir yönlendirme, riskli bir işlem için onay değildir. …]`: these words approve nothing, otherwise a typed "evet, sil" would go around the button. See below.
+- `[Kullanıcı karar vermeden telefonu kapattı; …]` and `[Telefonda söylendi ve tam anlaşılamadı; …]`: hung up in the middle, or not understood for certain.
+
+The note that words approve nothing is added to
+- an `instruct` tap on a `high` request without `biometric`,
+- the text of a `deny` without `biometric` on a `high` request other than `stopped` when it sounds like a risky order ("yok arşivleme, sil hepsini"),
+- spoken words that answer a `high` request without approving it, or that sound risky and were not read out,
+- a chat message to a session with an open `high` request that is not `stopped`, to one whose newest request was such a one and ended without an approval (denied, cancelled, expired, answered with a note or by a chat message), and one whose `requestId` names such a request. An answer given at the Mac or a newer request ends this, but a newer permission only when it is `high` itself: Claude may need a harmless one just to look up what the user asked.
+
+A chat message to a session that has `stopped` gets no such note: there is no button there, and the typed words are the answer, as if typed on the Mac.
+
+A chat message from the phone carries `requestId` when exactly one request of its session is open.
+When no plugin can take the message (`era call` outside Claude Code, or calls switched off) and it names an open request of its session, it is the answer to that request: `instruct`, never an approval, with the note above where it applies. The message is then `delivered`. Without such a request it is `failed`.
+
+## 5. Chat
+
+A `chat` is inserted or replaced by its id, and stands where its `createdAt` puts it. A text has at most 20,000 characters: the Mac cuts a longer one, so the phone refuses it. The Mac answers a message from the phone with the same message and its `delivery`: `queued`, then `delivered` once the session has it, or `failed`.
+
+**Order and clocks:** everything sorts by `createdAt`, and the two clocks may differ. What the Mac adds to a chat (Claude's words, the line of a request, system messages, spoken words) is never earlier than the newest message of that chat and the newest answer tapped in it: when the phone's clock is ahead, it gets that time plus 1 ms. The Mac goes at most 10 minutes beyond its own clock, and a message from the phone that is further ahead is set to those 10 minutes, so a wrong clock cannot push a chat into the future. `EraRequest.createdAt` and `expiresAt` stay on the Mac's clock. The relay drops an envelope that is too old by the relay's clock; the receiver allows 60 s more, and so does the phone for the end of a ring.
+The phone therefore
+- takes the Mac's copy of its own message, `createdAt` included, and sorts it in again,
+- keeps as "read up to" the `createdAt` of a message, never the time of its own clock, and lowers a mark that came from its own message when the Mac's copy is earlier,
+- gives a new message a time that is not earlier than the newest message in the chat.
+
+**System messages** (`author: "system"`) are short lines about the chat that nobody wrote: a declined call, a file that could not be sent, words that did not arrive. "Kullanım sınırına ulaşıldı. 15.00'te devam eder." and "Claude bir hatadan dolayı durdu." come from the plugin, with an alert, and close no question. They have no buttons and take no answer; the user just writes.
+
+**`quote`** `{messageId, author, text}` (at most 300 characters): the message that this one answers. When the quoted message belongs to an open request and the new one has no `requestId`, it takes that request's.
+
+**Attachments from the phone** are blobs like all others; only images count, at most 10 of 14 MB each. **`voice`** `{durationMs, levels, isUnclear?}` makes a message a voice message: its only attachment is the recording (AAC in m4a, `audio/mp4`, at most 5 minutes and 4 MB), its `text` is empty. The Mac downloads the files (ten tries; a 404 ends it), and later messages of the same chat wait behind one that is still arriving.
+- Pictures are decoded and written anew as `inbox/<uuid>.jpg`. The session gets their paths. They stay 30 days.
+- A recording is written down by the recognisers of section 6, garbled words are repaired from the last messages, and the sound is not kept. The phone gets the message again with its `text`. When nobody can understand it, `voice.isUnclear` is set, `delivery` is `failed` and nothing goes to the session.
+
+Afterwards the Mac deletes the blobs; the phone keeps its own copy.
+
+**What the session reads** is the text, with notes in square brackets around it:
+
+| Text | Meaning |
+|---|---|
+| `[Şu mesajına cevap: “…”]`, `[Daha önce yazdığım mesaja ek: “…”]` | the quote: Claude's message, or an earlier one of the user |
+| `[Sesli mesaj, yazıya döküldü] …` | a voice message |
+| `[Telefondan bir görsel gönderdim, dosyadan bak: /path]`, `[Telefondan 2 görsel gönderdim, dosyadan bak: /path, /path]` | pictures |
+| `[Telefonda söyledi] …` | said in a call, but no answer to a request; see section 6 |
+| the notes of `ApprovalNote` | section 4 |
+
+**`chatChange`** `{sessionId, settings}`, phone to Mac: the user renamed, pinned or muted a chat, or pinned messages in it. `settings` is always all of `ChatSettings`: `{name?, isPinned, mutedUntil?, pinnedMessages, changedAt}`. The Mac keeps it, so a new installation of the app finds it again, and sends it back as `SessionInfo.settings` in `session` and `snapshot`; nil means that nothing was ever changed. `changedAt` is the phone's clock: a change that is not newer than the known one is ignored and answered with the `session` as it stands. The phone sends its settings again after every `snapshot`, in case one got lost.
+- `name` (one line, at most 40 characters) replaces the session's own name everywhere: `SessionInfo.name`, `EraRequest.sessionName`, the caller, notifications. Without it the session's own name is back.
+- `mutedUntil`: no rings and no sound until then. Requests still arrive in the chat, and the user can still call.
+- `pinnedMessages`: at most 20 ids, the one pinned last at the end. The Mac keeps these messages beyond its limit of 400, and a pinned chat beyond 7 days of silence. A session that is open on the Mac with `/callme on` stays as well.
+
+## 6. A call
+
+1. Phone rings from push or `callRing`; on answer it sends `callAnswer`. The service starts one warm interpreter process for the call.
+2. Service: `callSay` turn 1 with greeting, summary and question. `expects: reply`. Every `callSay` carries the `requestId` it is about, empty in a free call; the buttons on the call screen follow it.
+3. Phone speaks the text, then records one utterance, uploads it as a blob and sends `callUtterance` with that turn. While waiting longer than about 1.5 s it says a short filler.
+4. Service: downloads, transcribes, deletes the blob, adds the transcript to the chat (`isSpoken`), interprets it **with the request's full context**, then either
+   - answers a follow-up question (`reply`),
+   - asks again when unclear (`reply`). After three failures a `stopped` request or a free call ends with a goodbye, because there is nothing to press; the other kinds end with `screenApproval`: "Cevabını ekrandan verebilirsin." when the request has yes and no or the choices of one question, otherwise "Cevabını sohbete yazabilirsin.",
+   - commits a clear answer that needs no read-back (section 4) and says what it recorded (`nothing`),
+   - reads back what it understood and asks yes or no (`confirmation`). For anything risky it reads out what the yes would start ("Eski tabloyu siliyorum. Onaylıyor musun?"), once per approval,
+   - notes what the user told and lets them go on ("Başka bir şey var mı?", `reply`).
+5. In `confirmation` a strict match of the whole phrase is a yes ("evet", "onaylıyorum", "evet onaylıyorum gönder" …); any other yes needs both the interpreter and an affirming word, and nothing in it may be a negation, a condition or a new instruction. "Hayır" to a read-back of what the request asks is a `deny`, at every risk level and without Face ID; to a read-back of the user's own order it drops that order and returns to `reply`. Everything else is interpreted as a new answer. "Evet" to a question that the interpreter asked by itself ("Mobilde de denedin mi?") is no clear answer to the request yet: it is read back first. So is a bare number that could be the place of an option or stand in its name ("üç" for "3 / 2 / 4 sütun").
+6. Before committing the service checks once more that the request is open, that its `actionHash` is the one the conversation began with, and that whatever is above `low` was read out (not for a `medium` `stopped` request).
+7. If another request of **the same session** waits: "Bir konu daha var" and it continues in the same call without a second greeting, also with a request that is still in its grace period. Other sessions ring by themselves. Otherwise it says goodbye with `expects: nothing`: the phone speaks it to the end and hangs up with `callEnd` `finished`; the service ends the call itself if the phone does not.
+
+**The words of a yes:** they come from the request. Where its question names nothing ("Devam edeyim mi?"), the interpreter proposes the sentence as `action`; one that holds a danger which the session's own text does not mention is dropped. When it names fewer dangers than that text, the missing sentences are read out behind it: "Eski tabloyu siliyorum. Şunlar da var: Yeni sürümü yayınlayacağım. Onaylıyor musun?"
+
+**A yes to one of two:** two or more dangerous steps were read out and the answer names only some of them ("silme işlemini onaylıyorum" after a deletion and a release). Then only those are approved.
+- A `stopped` session, a `call` and an order of the user's own can do a part: the outcome is `instruct`, with `[Telefonda okundu ve kullanıcı onayladı: “…”]` for the named part and `[Onaylanmadı: “…” …]` for the rest. The user hears "Tamam, yalnızca şunu onayladın: … Gerisini yapmıyorum."
+- A `permission` or a `plan` runs as a whole: the service asks once more for the rest ("Bunlar ayrılamıyor, şunu da onaylaman gerekiyor: … Onu da onaylıyor musun?"). Only a yes to that approves; a no denies the whole.
+- "Hayır, ikisini de" to "Yalnızca bunu mu onaylıyorsun?" has all of it read out again.
+- What is left for later ("yayınlama beklesin", "yarın yap") is not approved, and a yes that names a danger which was not read out is no yes to the read-back.
+- A yes that names nothing or everything approves all of it. When the named part fits more than one step or none, nothing is divided and the interpreter decides.
+
+**Two recognisers:** Whisper writes down every utterance. When `~/.era/ear` is there, a second, small one hears the same recording, and the interpreter gets its text as `also_heard` when it differs. If one heard "yes" and the other a "no" or a prohibition ("evet, silme"), neither counts and the interpreter decides.
+
+**Nothing said is lost:** every step carries what the user has told so far.
+- When they hang up or the connection breaks, the words answer a `stopped` or `call` request as `instruct`, with the note that nothing was decided. Any other request stays open for a decision.
+- "Sonra bakarım" ends the call like hanging up: what was told until then is handed over at once in the same way, and nothing is decided. If nothing was told, the request stays open and does not ring again.
+- When they hang up while their last sentence is still being understood, the call is over but the work goes on for up to 90 s, and that sentence counts, also as a decision.
+- What they told beside a decision that has no room for it (a permission, a plan, several questions) waits with the request. Once it is closed the words go to the session as a message of their own, `[Telefonda söyledi] …`, 3 s after the decision.
+- Such a message names no request. It is held back while any request of that session other than `stopped` is open: the session is blocked then and would take it for the answer. An open `stopped` question holds it back only while a call is about it.
+- The words wait 7 days for their session (a typed message 24 h). When that time is over, or the session could not take them, the chat says so: "Telefonda söylediğin şunu iletemedim: “…”".
+
+**Interrupting:** `callUtterance.interrupts` says that the user spoke while the phone was still talking. When that was no answer (silence, or the phone's own voice), a `callSay` with `resumes` follows and the phone goes on where it stopped. The service works out from the time how much can have been said by then: a yes that comes before the end of a risky read-back does not count, and the phone goes on as well. The same goes for "Onaylıyorum" while the phone asks "Onaylıyor musun?", because its own voice, cut off, is written down like that.
+
+**More to come:** "Evet, bir şey daha var" decides at once, and the call goes on with "Başka bir şey var mı?". So does a yes to only one of two steps. A bare "Evet" to that question gets "Dinliyorum."; silence after it ends a call in which nothing else is open.
+
+**Voice of the Mac:** `snapshot.voices` lists the voices that the Mac can speak with (`{id, name, isFemale}`), and `hello.voice` holds the one the user chose. The phone sends `hello` again when the choice changes. A `callSay` with `voice` is followed by `callSpeech {callId, turn, audio, isLast, isBroken?}`, in order, while the sound is still being made: 24 kHz mono Opus, 20 ms per packet, every packet behind its length as a little-endian UInt16. The phone reads the text with a voice of its own when `isBroken` is set or when nothing came for 4 s. Without `voice`, as in every `callSay` that only goes on with a held text, no sound follows. Sentences that the phone says by itself come with the app in every voice (`era voice render`).
+
+**The user calls:** the phone makes a `callId` and sends `callRequest {callId, sessionId, requestId?}` with a TTL of 15 s. The service starts the call at once with step 2: no `callRing`, no push, no attempt used up, and the 30 minutes after a declined call are over. A call that is ringing at that moment ends as `finished` and gives way. The phone waits 15 s for the first `callSay`; after that it says that the Mac cannot be reached.
+- With `requestId` the call is about that open request.
+- Without it, or when that request is no longer open, the user calls the session itself, at any time. What waits in that chat comes up first; then, in a call without `requestId`, "Başka bir şey var mı?". With nothing waiting the service only says "Merhaba, seni dinliyorum."
+- While the user talks about a matter of their own, `callSay.requestId` is empty and there are no buttons. Inside the service that part has a request of kind `talk`, which exists only during the call and is never sent or accepted. All that was said goes to the session as one message, `[Telefonda söyledi] …`, when the user is done or hangs up. If the session is closed on the Mac the service says so and delivers it later.
+- Otherwise the answer is `callEnd` with that `callId`: `finished` when the request is not open and the session has calls switched off or is unknown, `busy` while another call is running.
+
+If Whisper or a download fails, the service says so and asks again or points to the buttons. If the interpreter fails, a `stopped` session or a free call gets the words as they are, marked as not understood for certain. It never guesses an approval.
+
+## 7. The `era` command and service
+
+State lives in `$ERA_HOME` (default `~/.era`, mode 0700): `config.json`, `secrets.json` (0600), `state.json`, `relay-<room>.json`, `era.sock` (0600), `logs/`, `files/` (attachments until the phone has them), `inbox/` (pictures from the phone as `<uuid>.jpg`, for the sessions to read, kept 30 days), `models/ggml-large-v3-turbo.bin`, `voice/` (the voice of the Mac) and `ear/` (the second recogniser: `ear`, `tr-az.tzf`, `silero_vad.onnx`; built by `core/Tools/ear/build.sh`). Without `voice/` or `ear/` everything else works. The service is the only writer. The CLI talks to it over the Unix socket: one JSON object per line, `{"cmd":…,"args":{…}}` → `{"ok":true,"result":…}` or `{"ok":false,"error":"…"}`. A connection may stay open while waiting; closing it only ends the wait.
+`status` has `problem` (why pushes fail; a failing ring stays visible while alerts work) and `voiceProblem` (which helper failed for the last spoken answer, such as `interpreter: login`; gone after the next answer that was understood).
+
+User commands: `era setup`, `era pair`, `era status`, `era doctor`, `era daemon` (foreground), `era install` / `era uninstall` (LaunchAgent), `era call "<question>" [--summary …] [--title …] [--option …]… [--image path]… [--risk low|medium|high] [--wait seconds] [--json]`, `era message "<text>" [--image path]…`, `era test-call`, `era unpair` (also withdraws a code that no phone has used yet, as Ctrl+C in `era pair` does), `era logs`.
+Images and files: no names that start with a dot or contain "credential" or "secret". A file that is not an image is also refused when it is called `auth.json`, contains a private key, or lies in a hidden folder below the home folder, unless the session itself works in that hidden folder.
+
+Plugin commands read one JSON object from stdin and print one JSON object. Exit code 0 when the service answered, 3 when it is not running or the connection broke, 1 for other errors. The reason goes to stderr and, as `{"error":"…"}`, to stdout; the plugin shows it to the user and, for a refused call, to Claude. A command ends with exit code 1 when the process that started it ends. Of several `inbox` commands for one session the newest gets the message; switching the session off ends them all.
+
+| Command | Input | Output |
+|---|---|---|
+| `era plugin session` | `{sessionId, cwd, name?, enabled, online, working?}`; `working`: a turn is running, the phone shows "yazıyor…" | `{enabled, phonePaired}` |
+| `era plugin request` | `{sessionId, cwd, kind, title?, summary?, prompt?, detail?, newDetail?, toolName?, toolInput?, choices?, questions?, images?: [path], risk?, yesLabel?}` | `{requestId}` |
+| `era plugin wait` | `{requestId, timeoutMs}` (at most 540000) | `{status:"waiting"}` or `{status:"decided", outcome}` or `{status:"expired"|"cancelled"|"resolvedLocally"}` |
+| `era plugin cancel` | `{requestId}` or `{sessionId}`, plus `reason: "resolvedLocally"|"cancelled"`, `by?: "chat"` (a chat message from the phone was the answer) | `{}` |
+| `era plugin inbox` | `{sessionId, timeoutMs}` | `{messages:[{id, text, requestId?}]}`; empty after the timeout. `text` as in section 5. A message that is not acknowledged is offered again |
+| `era plugin message` | `{sessionId, cwd, text, isLast?, isNote?}` | `{messageId}`; Claude's own words for the chat. It asks nothing and never rings. `isLast`: the end of a turn. `isNote`: not Claude's words but a system message about the session, with a sound; an older service shows it as an ordinary message. Refused while the session is switched off |
+| `era plugin ack` | `{messageId, delivered: bool}`; repeating it changes nothing, and an unknown id is no error (words from a call leave no trace) | `{}` |
+
+`outcome` is `{verdict:"allow"|"deny"|"answer"|"instruct", choiceId?, choiceLabel?, answers?: {question: [text]}, text?, spoken: bool}`. `text` holds the user's own words when they spoke or typed, with the notes of `ApprovalNote`.
+
+`newDetail`: the part of the detail that the chat does not show yet, because the rest arrived as messages. The chat shows only this part; risk, action hash, call and call screen use the whole detail.
+
+Without a paired phone `era plugin request`, `era call` and `era message` fail with an error, and the plugin goes on as if calls were off. `era plugin request` also fails when the session is switched off while the request is being created. For a `permission` the service writes the title from the tool call itself ("Build adlı öğeyi silmek istiyor"); `summary` holds only what the action does not say, such as its purpose.
+
+Session names come from `claude agents --json` by session id, then from `name`, then from the folder name.
+The service keeps a session's open requests when `online` is false for less than 60 s, then cancels them.
+
+## 8. Plugin (`plugin/`)
+
+- `/callme on|off|durum|burada`, per session, kept across reload and resume. Nothing else happens in a session where it is off, except that `/callme` exists.
+- When on: the model has the `call_user` tool and knows the rule: call before an action that needs the user, before a decision only the user can make, and to show finished visual work; do not call for progress reports. Attach images by path. `yes` names the action on the yes button. The tool waits and returns the user's answer. An unanswered call means *no approval*.
+- `classic.PermissionRequest` covers permissions, AskUserQuestion and ExitPlanMode. The local dialog stays usable; a local answer sends `cancel` with `resolvedLocally`. Exception: in the terminal the dialog of a subagent opens only once its request on the phone is closed; `/callme burada` or any typed message does that.
+- A message typed during a call takes the answer's place in the terminal. The desktop app delivers it only after the call, so there the user stops Claude first and then types; the status line says so.
+- A finished turn whose last message asks something becomes a `stopped` request. The answer is delivered with `$.prompt.submit({text, asUser: true})`. Any local prompt cancels it, and so does a turn that Claude starts by itself; if that turn asks nothing new, the question comes back as a new request, at most three times in all. The third request stays open while Claude goes on, until it is answered or a local prompt, a chat message, a call or a new stopped request takes its place; its answer always names the question. The question and its count survive a reload of the plugin. A question whose call already expired in the same turn does not ring again. An API error or a usage limit (`classic.StopFailure`) becomes a system message in the chat (`era plugin message` with `isNote`), with the time it goes on when Claude Code names one for today. It asks nothing, and an open question stays open. From an older plugin it still arrives as a `stopped` request that asks nothing; that one is shown as text without buttons.
+- When the last lines hold no plain question, a small model (`$.model.complete`, haiku) is asked whether the work stands still until the user does something, which is also when the desktop app shows "needs your input". Its question becomes the prompt of the `stopped` request. No usable reply within 15 s means no request. Claude never wrote that question, so every answer to it names it. While Claude goes on by itself, the same question or one more of the model's rings three times at most.
+- A window that no other hook covers (the form or sign-in of an MCP server through `classic.Elicitation`, or `session.state` `waiting` on anything but `dialog open`) becomes a `call` request after 10 s. It only asks the user to look at the Mac: no answer fills or closes the window. It is taken back when the window closes.
+- Chat from the phone arrives through `inbox` and is submitted the same way. While a call or dialog waits, the message is the answer (`instruct`, never an approval) to the one its `requestId` names or, without one, to the only one that waits. With several waiting it approves nothing. Text written while Claude works says that it approves nothing asked later.
+- A message without `requestId` that starts with `[Telefonda söyledi]` answers nothing that waits: a call or a dialog goes on, and an open `stopped` question comes back after the turn. If that question came up during the call, the user has not heard it, and the message says so.
+- The notes in square brackets (section 5) are explained to Claude beside each message or answer that has them. What `[Telefonda okundu ve kullanıcı onayladı: “…”]` quotes is approved, and Claude is told not to ask for it again. What `[Onaylanmadı: “…” …]` quotes is not, and Claude is told not to do it.
+- A permission to `Read` a file `~/.era/inbox/<uuid>.jpg` is given at once while calls are on, without a request: the user has just sent that picture. Nothing else is allowed this way.
+- Claude's answers go where the user last wrote or decided. After a chat message, an answer in a call or a tap on the phone, everything Claude writes in the main conversation is sent to the chat with `era plugin message` while it is written (`turn.step`), one bubble per paragraph, until a prompt is typed on the Mac. Tables, code blocks and what stands under a heading or a colon stay whole; a list is cut between two items after 600 characters and a paragraph after a sentence beyond 800; after the first bubble, paragraphs shorter than 200 characters share one. A tool call sends what was written before it. When a turn ends with a question, its last paragraph comes with the question's request instead. Claude is told beside such a prompt (`classic.UserPromptSubmit`), or after the next tool call when the user decided something on the phone, that it is read there.
+- At the end of a session, except for a reload of the plugin, all its requests are cancelled before it reports offline.
+- While the service starts again, the plugin repeats a request for about 16 s, unless it was settled on the Mac meanwhile.
+- If the service is missing or not running, the plugin says so once and leaves Claude Code's normal behaviour untouched. It approves nothing by itself except reading those pictures.
+
+## 9. iPhone app (`ios/`)
+
+SwiftUI, iOS 17+, Turkish, bundle id and team as in `ios/project.yml`. Looks and texts: [DESIGN.md](DESIGN.md). Three tabs: chats (one per session), calls (kept on the phone only), settings; list and chat side by side in a wide window. A request is a message with buttons, a decision is the user's own bubble. CallKit with `localizedCallerName`, video call when there are images; a call to a session is an outgoing CallKit call, also from the Recents of iOS (`INStartCallIntent`). Audio runs only between CallKit's `didActivate` and `didDeactivate`. Speech uses AVSpeechSynthesizer rendered through the same AVAudioEngine as the microphone with voice processing, so echo is cancelled.

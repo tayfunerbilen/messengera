@@ -1,0 +1,8 @@
+{
+  "name": "era-messenger",
+  "owner": { "name": "Messengera" },
+  "description": "Messengera ile gelen Claude Code eklentisi.",
+  "plugins": [
+    { "name": "callme", "source": "./plugin", "description": "Claude sana ihtiyaç duyduğunda iPhone'unu arar." }
+  ]
+}
