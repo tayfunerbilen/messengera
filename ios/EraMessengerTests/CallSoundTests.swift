@@ -27,6 +27,8 @@ final class TestCall {
     var mic: [Int16] = []
     /// How much of the loudspeaker is left in the microphone.
     var leak: Float = 0
+    /// Blocks of 20 ms until it gets there.
+    var delay = 0
     var isMuted = false { didSet { if isMuted { sound.mute() } } }
     /// What the Mac says to a pause, and how many seconds later.
     var hint: (CallVoice) -> (isComplete: Bool, after: Double)? = { _ in nil }
@@ -34,8 +36,11 @@ final class TestCall {
     private var speed = 1.0
     private let q = DispatchQueue(label: "test")
 
-    init(speed: Double = 1) {
-        sound = CallSound(q, clock: { [unowned self] in now }, speed: { speed }, ownVoice: { [unowned self] in said.append($0); return Tone($0) })
+    private let detector: (any SpeechDetecting)?
+
+    init(speed: Double = 1, detector: (any SpeechDetecting)? = nil) {
+        self.detector = detector
+        sound = CallSound(q, clock: { [unowned self] in now }, speed: { speed }, ownVoice: { [unowned self] in said.append($0); return Tone($0) }, detector: detector)
         sound.onSpeed = { [unowned self] in self.speed = $0 }
         sound.onEvent = { [unowned self] e in
             switch e {
@@ -59,11 +64,14 @@ final class TestCall {
             block.withUnsafeMutableBufferPointer { sound.render($0) }
             out += block
             let i = Int((now * 16_000).rounded()) - 320
+            if delay > 0 { let from = out.count - block.count * (delay + 1); block = from < 0 ? block.map { _ in 0 } : Array(out[from..<from + block.count]) }
             let heard = (0..<320).map { k -> Int16 in
                 let own = Float(i + k < mic.count ? mic[i + k] : Int16.random(in: -30...30)) + block[k * block.count / 320] * leak * 32_768
                 return Int16(max(-32_768, min(32_767, own)))
             }
             if !isMuted { sound.hear(heard) }
+            // Not in the time of the call.
+            (detector as? SpeechDetector)?.q.sync {}
             sound.tick()
         }
     }
@@ -399,13 +407,72 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         return Int16(tone * 9000 * abs(sin(t * 0.004)))
     }
 
-    func talking(_ mic: [Int16], leak: Float = 0, live: CallTurn? = TestCall.turn) throws -> (TestCall, [Float]) {
-        let c = TestCall(), s = try TestCall.sound(TestCall.question), feed = SpeechFeed()
+    func talking(_ mic: [Int16], leak: Float = 0, live: CallTurn? = TestCall.turn, detector: (any SpeechDetecting)? = nil) throws -> (TestCall, [Float]) {
+        let c = TestCall(detector: detector), s = try TestCall.sound(TestCall.question), feed = SpeechFeed()
         s.pieces.enumerated().forEach { feed.add(CallSpeech(callId: "c", turn: 1, audio: $1, isLast: $0 == s.pieces.count - 1)) }
         c.mic = mic
         c.leak = leak
         c.sound.speak(id: 1, TestCall.question, from: feed, hears: true, turn: TestCall.turn, live: live)
         return (c, s.samples)
+    }
+
+    /// Knocks, keys, a chair and steps: loud, with ups and downs, and none of them a voice.
+    static let noises: [(name: String, sound: [Int16])] = {
+        func burst(_ seconds: Double, _ volume: Double, _ pitch: Double, _ decay: Double) -> [Int16] {
+            (0..<Int(seconds * 16_000)).map { i in
+                let t = Double(i) / 16_000
+                return Int16(max(-1, min(1, volume * exp(-t * decay) * (0.5 * sin(2 * .pi * pitch * t) + Double.random(in: -0.5...0.5)))) * 32_000)
+            }
+        }
+        func many(_ n: Int, _ gap: Double, _ one: () -> [Int16]) -> [Int16] { (0..<n).flatMap { _ in one() + TestCall.room(gap) } }
+        return [("knocks", many(4, 0.1) { burst(0.12, 0.9, 140, 25) }), ("keys", many(12, 0.05) { burst(0.05, 0.4, 2400, 90) }),
+                ("a door", burst(0.7, 1, 70, 6)), ("a chair", many(3, 0.02) { burst(0.35, 0.5, 310, 3) }), ("steps", many(5, 0.35) { burst(0.18, 0.5, 90, 18) })]
+    }()
+
+    @Test(arguments: [0, 1, 2, 3, 4]) func noiseDoesNotInterruptAtAll(_ i: Int) throws {
+        let (c, all) = try talking(TestCall.room(1) + Self.noises[i].sound, detector: SpeechDetector())
+        c.run(until: 7)
+        #expect(c.cutIn == nil && c.pieces.isEmpty && c.stats.first?.holds == 0 && c.finished != nil, "\(Self.noises[i].name)")
+        let (quiet, _) = try talking([])
+        quiet.run(until: 7)
+        func loudness(_ c: TestCall) -> Float { c.out.reduce(0) { $0 + $1 * $1 }.squareRoot() }
+        #expect(abs(loudness(c) - loudness(quiet)) < loudness(quiet) * 0.02 && abs(sounding(c.out).count - sounding(all).count) < 1200, "\(Self.noises[i].name): not even quieter")
+    }
+
+    @Test(arguments: ["male-01", "female-02"]) func aVoiceInterruptsAtOnce(voice: String) throws {
+        let words = try TestCall.sentence("Ses kesildi, tekrar söyler misin?", voice)
+        for before in [[], Self.noises[0].sound] {
+            let (c, _) = try talking(TestCall.room(1) + before + words, detector: SpeechDetector())
+            c.run(until: 6)
+            let start = 1 + Double(before.count) / 16_000, cut = try #require(c.cutIn)
+            #expect(cut - start > 0 && cut - start < 0.6, "\(cut - start)")
+            #expect(try #require(c.utterance).ms > words.count / 16, "nothing of it is lost")
+        }
+    }
+
+    @Test func theNoiseBeforeAVoiceIsNotPartOfTheAnswer() throws {
+        let words = try TestCall.sentence("Ses kesildi, tekrar söyler misin?"), keys = Self.noises[1].sound + Self.noises[1].sound
+        let (c, _) = try talking(TestCall.room(1) + keys + words, detector: SpeechDetector())
+        c.run(until: 8)
+        let u = try #require(c.utterance)
+        #expect(u.ms > words.count / 16 + 200 && u.ms < words.count / 16 + 1900, "\(u.ms) for \(words.count / 16)")
+    }
+
+    /// iOS may stop it, for example while the phone is locked.
+    @Test func withoutTheDetectorLoudnessDecides() throws {
+        final class Silent: SpeechDetecting {
+            var onResult: @Sendable (Bool, Int) -> Void = { _, _ in }
+            var answers = 0, given = 0
+            func add(_ samples: [Int16]) { given += samples.count; if answers > 0 { answers -= 1; onResult(false, given) } }
+        }
+        let words = try TestCall.sentence("Ses kesildi, tekrar söyler misin?")
+        for answers in [0, 20] {
+            let d = Silent()
+            d.answers = answers
+            let (c, _) = try talking(TestCall.room(2) + words, detector: d)
+            c.run(until: 5)
+            #expect(try #require(c.cutIn) < 2.6, "\(answers)")
+        }
     }
 
     @Test func aCoughOnlyLowersTheVoice() throws {
@@ -476,6 +543,17 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         }
     }
 
+    /// It is a voice, so here only the loudness helps.
+    @Test(arguments: [Float(0.02), 0.05, 0.1], [0, 2, 5]) func itsOwnVoiceDoesNotInterruptWithTheDetectorEither(leak: Float, delay: Int) throws {
+        // A tenth is far more than a phone leaves of itself. Together with a loud cough it would pass for a voice.
+        for mic in leak < 0.1 ? [[], TestCall.room(1) + cough] : [[]] {
+            let (c, _) = try talking(mic, leak: leak, detector: SpeechDetector())
+            c.delay = delay
+            c.run(until: 7)
+            #expect(c.cutIn == nil && c.finished != nil, "\(c.cutIn ?? 0)")
+        }
+    }
+
     @Test func aRealInterruptionIsHeardFromItsFirstSound() throws {
         let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?")
         let (c, _) = try talking(TestCall.room(1) + voice, leak: 0.02)
@@ -498,7 +576,7 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         // The second half begins at or before the place where the first one stopped.
         let whole = sounding(all), stopped = held - sounding(c.out).startIndex, again = whole.count - (sounding(c.out).endIndex - 5 * 24_000)
         #expect(again <= stopped + 600 && again > stopped - 16_000, "stopped at \(stopped), went on at \(again)")
-        #expect(c.stats == [CallStats(callId: "c", turn: 1, holds: 1, falseHolds: 1)] && c.finished != nil)
+        #expect(c.stats == [CallStats(callId: "c", turn: 1, holds: 1, falseHolds: 1, tellsVoices: false)] && c.finished != nil)
     }
 
     @Test func anAnswerThatBeginsWithTheLastWordIsNotCut() throws {

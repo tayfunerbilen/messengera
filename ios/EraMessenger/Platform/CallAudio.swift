@@ -91,7 +91,7 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
     static let playFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false)!
 
     @MainActor init() {
-        sound = CallSound(q)
+        sound = CallSound(q, detector: SpeechDetector())
         q.async {
             self.sound.onEvent = { [weak self] in self?.emit($0) }
             self.sound.onSound = { [weak self] in self?.chime?.stop() }

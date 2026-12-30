@@ -254,7 +254,7 @@ public actor RequestConversation: Conversation {
                 return step
             }
             // They have told everything and only did not say goodbye.
-            if isReport, !notes.isEmpty, !isConfirming { return commit(told("Tamam, hepsini aldım.")) }
+            if hasOnlyNotes, !isConfirming { return commit(told("Tamam, hepsini aldım.")) }
             return again(heard == .silence ? "Seni duyamadım." : "Söylediğini duyamadım.")
         case .text(let text):
             mayBeEcho = spoken.map { Self.isPart(text, of: $0) || Self.isOurAsk(text, in: $0) } ?? false
@@ -374,6 +374,7 @@ public actor RequestConversation: Conversation {
         let turn = InterpreterTurn(
             question: isReview ? "Cevapların doğru mu?" : question, options: isReview ? [] : choices, allowsMultiple: allowsMultiple,
             readBack: readBack, review: isReview ? request.questions.map { ReviewedAnswer(question: $0, answer: (answers[$0.id] ?? []).joined(separator: ", ")) } : [], lastSpoken: lastSpoken,
+            heardOnly: cutAt.flatMap { $0.count < lastSpoken.count ? $0 : nil },
             saidBefore: notes.flatMap(\.said), mayAskBack: turnsBack < Self.maxTurnsBack, userSaid: text, alsoHeard: also)
         turnsAsked += 1
         lastAsked = turn.id
@@ -535,9 +536,9 @@ public actor RequestConversation: Conversation {
 
     private func message(_ notes: [Note]) -> String {
         let text = notes.map(\.text).joined(separator: " ")
-        guard notes.contains(where: { $0.wish != nil }) else { return text }
-        let own = notes.flatMap(\.said).map(Text.asSentence).joined(separator: " ")
-        return compose(text, own)
+        // Where the user's own words are the note, they stand there already.
+        let own = notes.filter { $0.wish != nil }.map { ($0.wish ?? "", $0.said.map(Text.asSentence).joined(separator: " ")) }.filter { Text.words($0) != Text.words($1) }.map(\.1)
+        return own.isEmpty ? text : compose(text, own.joined(separator: " "))
     }
 
     /// Words must not become an approval by the back door. What was read out and confirmed is one; the rest is marked.
@@ -558,7 +559,7 @@ public actor RequestConversation: Conversation {
         let all = notes + unconfirmed
         guard !all.isEmpty else { return (nil, nil) }
         let words = marked(all)
-        return (takesWords ? Outcome(verdict: .instruct, text: isReport ? words : "\(words) \(ApprovalNote.undecided)", spoken: true) : nil, words)
+        return (takesWords ? Outcome(verdict: .instruct, text: hasOnlyNotes || isReport ? words : "\(words) \(ApprovalNote.undecided)", spoken: true) : nil, words)
     }
 
     /// Words that were being read back were said, even if nobody confirmed them.
@@ -697,7 +698,7 @@ public actor RequestConversation: Conversation {
     /// The model may tidy up the words, not turn them around. If it seems to have, the user's own words count.
     private func checked(_ proposed: String?, _ said: String) -> (wish: String, isDoubtful: Bool) {
         let wish = Text.asSentence(proposed ?? said)
-        if WordRisk.invented(in: wish, notIn: said) || Lexicon.hasProhibition(said) != Lexicon.hasProhibition(wish) {
+        if WordRisk.invented(in: wish, notIn: said) || Lexicon.reportsAboutTheUser(wish) && !Lexicon.reportsAboutTheUser(said) || Lexicon.hasProhibition(said) != Lexicon.hasProhibition(wish) {
             // Their own words cannot be wrong. Only dangerous ones have to be heard again.
             return (Text.asSentence(said), false)
         }
@@ -790,26 +791,38 @@ public actor RequestConversation: Conversation {
         failures = 0
         // Its own question changes nothing: a yes counts for what the request asks, and that is read back unless it was asked word for word.
         let answer = Text.sentences(Text.speakable(i.reply ?? "", limit: 700)).filter { !$0.contains("?") || !WordRisk.actions($0) }.joined(separator: " ")
-        let unknown = "Bunu şu an bilmiyorum, bakıp sana döneceğim."
+        let unknown = "Bunu şu an bilmiyorum, not aldım. Kapatınca bakıp sana yazarım."
         if let wish = i.instruction, takesWords {
-            if !answer.isEmpty, WordRisk.isRiskyInstruction(checked(wish, text).wish) {
+            // A question that is only passed on starts nothing, so nobody has to say yes to "Eski kayıtlar ne zaman silinecek?". Dangerous words in it are marked.
+            let isUnknown = Text.matches(Text.folded(answer), "\\bbilmiyorum\\b")
+            if !answer.isEmpty, !isUnknown, WordRisk.isRiskyInstruction(checked(wish, text).wish) {
                 // The work has to be read out first; the answer comes along.
                 var step = instruct(i, text)
                 step.text = "\(answer) \(step.text)"
                 lastSpoken = step.text
                 return step
             }
-            notes.append(Note(said: [text], wish: answer.isEmpty ? "Kullanıcının sorusu: \(Text.asSentence(wish))" : checked(wish, text).wish))
+            notes.append(Note(said: [text], wish: answer.isEmpty ? "Sorum: \(Text.asSentence(wish))" : checked(wish, text).wish))
             if answer.isEmpty, !isReport || i.isDone { return commit(told(unknown)) }
+            // They have said goodbye in the same breath.
+            if i.isDone, !isConfirming, !answer.hasSuffix("?"), Text.sentences(text).last.map(Lexicon.isGoodbye) == true { return commit(told(answer)) }
         } else if answer.isEmpty {
             let asked = Text.asSentence(i.instruction ?? text)
             let outcome = Outcome(verdict: .instruct, text: "Karar vermeden önce kullanıcının sorusu var, cevapla ve tekrar sor: \(noted(compose(asked, text), text))", spoken: true)
             return confirm(Pending(outcome: outcome, statement: "Bunun cevabı bende yok. Soruyu iletebilirim: \(asked)", ask: "İleteyim mi?", done: "Tamam, sorunu ilettim."))
+        } else if let wish = i.instruction {
+            // A condition next to a question about a permission must not get lost.
+            notes.append(Note(said: [text], wish: checked(wish, text).wish))
         }
         let said = answer.isEmpty ? unknown : answer
         if case .confirming(let p) = stage { return say("\(said) \(p.statement) \(p.ask)", .confirmation) }
         if said.hasSuffix("?") { return say(said, .reply) }
-        return say("\(said) \(isReport && !notes.isEmpty ? "Başka bir şey var mı?" : shortQuestion)", .reply)
+        return say("\(said) \(hasOnlyNotes ? "Başka bir şey var mı?" : shortQuestion)", .reply)
+    }
+
+    /// The user has told something, and no leave is waited for: asking the same once more would sound as if nobody had listened.
+    private var hasOnlyNotes: Bool {
+        !notes.isEmpty && (isReport || request.kind == .call && choices.isEmpty && RiskPolicy.isReport(prompt: request.prompt, detail: "\(request.detail ?? "")\n\(request.summary)"))
     }
 
     private func confirm(_ p: Pending) -> Step {

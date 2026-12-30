@@ -4,6 +4,8 @@ import SwiftUI
 struct ChatsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// In a wide window. The size class says it only outside of the columns.
+    let isBesideChat: Bool
     @State private var search = ""
     /// Of the last search that has ended. Stays while the next one runs, so that nothing flickers between two keys.
     @State private var found: Found?
@@ -11,6 +13,7 @@ struct ChatsView: View {
     /// Here and not in the row: with the keyboard open the row may be gone.
     @State private var renaming: ChatRow?
     @State private var chosen = ChatFilter.all
+    @State private var marker = UIView()
 
     private struct Found { var query: String, chats: Set<String>, messages: [SearchHit] }
     private struct Query: Equatable { var text: String, chats: Int }
@@ -49,6 +52,7 @@ struct ChatsView: View {
         .listStyle(.plain)
         // Beside a chat the list is transparent, and in the dark that is a murky grey.
         .background { Color(.systemBackground).ignoresSafeArea() }
+        .background { Marker(view: marker).accessibilityHidden(true) }
         .scrollDismissesKeyboard(.immediately)
         .overlay { empty(query) }
         .task(id: Query(text: query, chats: model.store.rows.count)) {
@@ -73,7 +77,7 @@ struct ChatsView: View {
     }
 
     private func chats(_ rows: [ChatRow]) -> some View {
-        ForEach(rows) { ChatListRow(row: $0, isFirst: $0.id == rows.first?.id, renaming: $renaming) }
+        ForEach(rows) { ChatListRow(row: $0, isFirst: $0.id == rows.first?.id, isBesideChat: isBesideChat, marker: marker, renaming: $renaming) }
     }
 
     private var hasChips: Bool { model.store.rows.count >= ChatFilter.fewest }
@@ -105,25 +109,36 @@ struct ChatsView: View {
 private struct ChatListRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: ChatRow
     let isFirst: Bool
+    /// There the list leaves its rows without a background, and one that moves over the others would let them through.
+    let isBesideChat: Bool
+    /// Leads to the list.
+    let marker: UIView
     @Binding var renaming: ChatRow?
     @State private var deleting: ChatRow?
     @State private var isMuting = false
+    /// How far to the side the row still is, after a swipe that moves it.
+    @State private var aside = 0.0
 
     var body: some View {
+        let isOpen = model.chat == row.id
         let textStart = (typeSize.isAccessibilitySize ? AvatarSize.call : AvatarSize.row) + Space.l
         ChatRowView(row: row)
+            // One piece: the preview, which the pin makes narrower, would go its own way.
+            .geometryGroup()
+            .offset(x: aside)
             .rowInsets(vertical: 10)
             .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
             .alignmentGuide(.listRowSeparatorLeading) { _ in textStart }
             // On an iPhone Duo it would go on to the bar at the side.
             .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
             // The system's own would be the accent colour, on which half of the row cannot be read.
-            .listRowBackground(model.chat == row.id ? Color(.tertiarySystemFill) : nil)
+            .listRowBackground(isBesideChat || isOpen ? Color(.systemBackground).overlay(Color(isOpen ? .tertiarySystemFill : .clear)) : nil)
             .swipeActions(edge: .leading) {
                 readButton(row.isUnread ? "Okundu" : "Okunmadı").tint(.brand)
-                pinButton(row.isPinned ? "Kaldır" : "Sabitle").tint(.swipeOrange)
+                pinButton(row.isPinned ? "Kaldır" : "Sabitle", action: pinSwiped).tint(.swipeOrange)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 // Not `role: .destructive`: the row would vanish before the user has confirmed.
@@ -135,7 +150,7 @@ private struct ChatListRow: View {
             }
             .contextMenu {
                 readButton(row.isUnread ? "Okundu işaretle" : "Okunmadı işaretle")
-                pinButton(row.isPinned ? "Sabitlemeyi kaldır" : "Sabitle")
+                pinButton(row.isPinned ? "Sabitlemeyi kaldır" : "Sabitle", action: pin)
                 MuteMenu(isMuted: row.isMuted) { model.mute(row.id, until: $0) }
                 callButton
                 renameButton
@@ -160,8 +175,24 @@ private struct ChatListRow: View {
         }
     }
 
-    private func pinButton(_ title: LocalizedStringKey) -> some View {
-        Button(title, systemImage: row.isPinned ? "pin.slash" : "pin") { model.setPinned(!row.isPinned, chat: row.id) }
+    private func pinButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(title, systemImage: row.isPinned ? "pin.slash" : "pin", action: action)
+    }
+
+    private func pin() { model.setPinned(!row.isPinned, chat: row.id) }
+
+    /// A swipe takes 0.8 s to close, and until then the list cannot move its row: the new place would stay empty.
+    /// So the swipe closes at once, and the row slides back while it moves.
+    private func pinSwiped() {
+        aside = reduceMotion ? 0 : marker.nearestList?.swipedAside ?? 0
+        UIView.setAnimationsEnabled(false)
+        DispatchQueue.main.async {
+            UIView.setAnimationsEnabled(true)
+            withAnimation(reduceMotion ? nil : .default) {
+                aside = 0
+                pin()
+            }
+        }
     }
 
     private var callButton: some View {

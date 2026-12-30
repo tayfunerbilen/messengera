@@ -32,6 +32,22 @@ struct TalkTests {
         return steps
     }
 
+    /// The first real call: the user asked something four times and was not answered. Once the chat holds the answer, once nobody knows it.
+    @Test(arguments: [true, false]) func aQuestionIsAnsweredOrPassedOn(_ isKnown: Bool) async {
+        let r = request(.call, prompt: "Buraya kadar sesim kesilmeden, net geldi mi?", summary: "Bu yeni sürümün ilk gerçek araması. İstersen sözümü yarıda kes ya da bana bir şey sor.", title: "Deneme araması")
+        let chat = [ChatMessage(sessionId: "s", author: .agent, text: "Mac'te açık olan her oturuma bir kez `/reload-plugins` yaz."), ChatMessage(sessionId: "s", author: .agent, text: "Bu oturumun eklentisi yenilenmiş, burada hemen deneyebiliriz.")]
+        let s = await talk("cevapsız soru", r, [
+            "Şu ana kadar net ama şeyi soracağım. Cloud'da reload yapmadım plugin'leri. Yani yapmam gerekiyor mu test için yoksa böyle okey mi?", "Dediğimi duydun mu sen? Duyuyor musun beni?",
+            "Bir de en ufak bir ses geldiğinde konuşmayı kesiyorsun. Dış ortam seslerinde kesmemen gerekiyor. Bununla ilgili geliştirmeni yap.", "Şimdilik yok. Bunu yapınca ararsın beni.",
+        ], history: isKnown ? chat : [])
+        #expect(s.count == 4 && s.prefix(3).allSatisfy { $0.commit == nil })
+        #expect(s[0].text.lowercased().contains(isKnown ? "gerek" : "bilmiyorum"))
+        #expect(s[1].text.lowercased().contains("duy") && !s[1].text.contains("ulaşmadı") && !s[1].text.contains("duyabil"))
+        #expect(!s.contains { $0.text.contains("Buraya kadar sesim") })
+        let all = s.last?.commit?.text ?? ""
+        #expect(all.contains("ara") && !Lexicon.reportsAboutTheUser(all.replacingOccurrences(of: "Kullanıcının kendi sözleri", with: "")) && (isKnown || all.contains("gerek")))
+    }
+
     private func stopped(_ detail: String, _ prompt: String) -> EraRequest {
         request(.stopped, risk: RiskPolicy.assess(kind: .stopped, detail: detail, prompt: prompt), prompt: prompt, detail: detail)
     }

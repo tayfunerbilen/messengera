@@ -623,7 +623,95 @@ private actor FakeInterpreter: Interpreter {
         let known = await say(c, "Ne yapıyorsun?")
         #expect(known.text == "Testleri çalıştırıyorum, üçü kaldı. Ne yapmamı istersin?" && known.toldSoFar == nil)
         let unknown = await say(c, "Kaç kullanıcı var?")
-        #expect(unknown.commit?.text?.contains("Kullanıcının sorusu: Kaç kullanıcı var?") == true)
+        #expect(unknown.commit?.text?.contains("Sorum: Kaç kullanıcı var?") == true)
+    }
+
+    // MARK: Asked back
+
+    private let sound = request(.call, prompt: "Buraya kadar sesim kesilmeden, net geldi mi?", summary: "Bu bir deneme araması.")
+
+    /// Seen live: the question was not answered, the request asked the same again, and the session got a report about "the user".
+    @Test func aQuestionThatOnlyTheSessionCanAnswerIsPassedOnAndTheCallGoesOn() async {
+        let (c, i) = start(sound, Interpretation(.ask, instruction: "Sesin net geliyor. Plugin'leri yenilemem gerekiyor mu, bakıp bana yaz.", reply: "Bunu şu an bilmiyorum, not aldım, kapatınca bakıp sana yazarım.", isDone: false),
+                           Interpretation(.ask, reply: "Duydum, yenilemeyi sordun: kapatınca bakıp yazacağım.", isDone: false), Interpretation(.tell, reply: "Tamam, bakıp yazıyorum."))
+        _ = await c.open()
+        let first = await say(c, "Net geliyor. Plugin'leri yenilemem gerekiyor mu?")
+        #expect(first.text == "Bunu şu an bilmiyorum, not aldım, kapatınca bakıp sana yazarım. Başka bir şey var mı?" && first.commit == nil && first.expects == .reply)
+        #expect(first.toldSoFar?.text?.contains("Plugin'leri yenilemem gerekiyor mu") == true)
+        #expect(await say(c, "Dediğimi duydun mu?").text == "Duydum, yenilemeyi sordun: kapatınca bakıp yazacağım. Başka bir şey var mı?")
+        #expect(await i.turns.last?.saidBefore == ["Net geliyor. Plugin'leri yenilemem gerekiyor mu?"])
+        #expect(await say(c, "Yok, bu kadar.").commit?.text == "Sesin net geliyor. Plugin'leri yenilemem gerekiyor mu, bakıp bana yaz. [Kullanıcının kendi sözleri: “Net geliyor. Plugin'leri yenilemem gerekiyor mu?”]")
+    }
+
+    /// A decision is still asked for, whatever else was told.
+    @Test func aQuestionNextToAnOpenDecisionLeavesItOpen() async {
+        let (c, _) = start(form, Interpretation(.ask, instruction: "Son başvuru ne zaman, bakıp bana yaz.", reply: "Bunu şu an bilmiyorum, not aldım.", isDone: false))
+        _ = await c.open()
+        let s = await say(c, "Son başvuru ne zaman?")
+        #expect(s.text == "Bunu şu an bilmiyorum, not aldım. Formu Ahmet Bey'e göndereyim mi?" && s.commit == nil)
+        #expect(await say(c, "Evet.").expects == .confirmation)
+        let end = await say(c, "Evet.")
+        #expect(end.commit?.verdict == .allow && end.commit?.text?.contains("Son başvuru ne zaman, bakıp bana yaz.") == true)
+    }
+
+    /// Nobody has to say yes to a question, whatever word is in it. It never counts as an approval either.
+    @Test func aQuestionWithADangerousWordIsNotReadOut() async {
+        let (c, _) = start(sound, Interpretation(.ask, instruction: "Eski kayıtlar ne zaman silinecek, bakıp bana yaz.", reply: "Bunu şu an bilmiyorum, not aldım.", isDone: false))
+        _ = await c.open()
+        let s = await say(c, "Eski kayıtlar ne zaman silinecek?")
+        #expect(s.text == "Bunu şu an bilmiyorum, not aldım. Başka bir şey var mı?" && s.expects == .reply)
+        #expect(s.toldSoFar?.text?.contains(ApprovalNote.text) == true)
+        // They have told everything: the old question does not come back, and nothing is lost.
+        let end = await say(c, "silence")
+        #expect(end.commit?.text?.contains("Eski kayıtlar ne zaman silinecek") == true && end.text == "Tamam, hepsini aldım.")
+    }
+
+    @Test func aGoodbyeBehindAQuestionEndsTheCall() async {
+        let (c, _) = start(sound, Interpretation(.ask, instruction: "Yenilemem gerekiyor mu, bakıp bana yaz.", reply: "Bunu şu an bilmiyorum, not aldım.", isDone: true))
+        _ = await c.open()
+        let s = await say(c, "Yenilemem gerekiyor mu, bakıp yaz. Başka bir şey yok, görüşürüz.")
+        #expect(s.commit?.text?.contains("Yenilemem gerekiyor mu") == true && s.text == "Bunu şu an bilmiyorum, not aldım.")
+    }
+
+    /// "Olur ama test klasörüne dokunma. Kaç dosya bu?": the condition travels with the yes that follows.
+    @Test func aConditionNextToAQuestionAboutAPermissionIsKept() async {
+        let (c, _) = start(request(.permission, detail: "ls", tool: "Bash"), Interpretation(.ask, instruction: "Test klasörüne dokunma.", reply: "On iki dosya."))
+        _ = await c.open()
+        let s = await say(c, "Olur ama test klasörüne dokunma. Kaç dosya bu?")
+        #expect(s.commit == nil && s.text.hasPrefix("On iki dosya."))
+        var end = await say(c, "Evet.")
+        if end.commit == nil { end = await say(c, "Evet.") }
+        #expect(end.commit?.verdict == .allow && "\(end.commit?.text ?? "") \(end.aside ?? "")".contains("est klasörüne dokunma"), "\(end)")
+    }
+
+    @Test func theModelLearnsHowMuchOfItsAnswerWasHeard() async {
+        let (c, i) = start(sound, Interpretation(.ask, reply: "Gerekmiyor, böyle tamam."), Interpretation(.ask, reply: "Duydum, gerekmiyor."), Interpretation(.ask, reply: "Gerekmiyor."))
+        _ = await c.open()
+        _ = await say(c, "Yenilemem gerekiyor mu?")
+        _ = await c.hear(wav: URL(fileURLWithPath: "/Dediğimi duydun mu sen?"), over: "Gerekmi")
+        let all = await say(c, "Evet, cevabını bekliyorum.").text
+        #expect(await i.turns.map(\.heardOnly) == [nil, "Gerekmi", nil])
+        #expect(await ClaudeInterpreter.message(i.turns[1]).contains("\"user_heard_only\":\"Gerekmi\""))
+        // All of it had been said.
+        _ = await c.hear(wav: URL(fileURLWithPath: "/Peki sonra?"), over: all)
+        #expect(await i.turns.last?.heardOnly == nil)
+    }
+
+    @Test func theSessionGetsAMessageAndNoReport() async {
+        for (words, wish, expected) in [
+            ("Ses gelince susma.", "Kullanıcı ses gelince susmamanı istiyor. Aynı soruyu ikinci kez sordu.", "Ses gelince susma."),
+            ("Bitince beni ara.", "Kullanıcının isteği şu, bitince aranmak istediğini söyledi.", "Bitince beni ara."),
+            ("Tabloyu büyüt.", "Kullanıcı tablosunu büyüt.", "Kullanıcı tablosunu büyüt. [Kullanıcının kendi sözleri: “Tabloyu büyüt.”]"),
+        ] {
+            let (c, _) = start(sound, Interpretation(.instruct, instruction: wish))
+            _ = await c.open()
+            #expect(await say(c, words).commit?.text == expected)
+        }
+        // The user's own words stand there once.
+        let (d, _) = start(sound, Interpretation(.instruct, reply: "Tamam, düzeltiyorum.", isDone: false), Interpretation(.instruct, instruction: "Bunu yapınca beni ara."))
+        _ = await d.open()
+        _ = await say(d, "Dış seslerde susma.")
+        #expect(await say(d, "Yok, yapınca ararsın.").commit?.text == "Dış seslerde susma. Bunu yapınca beni ara. [Kullanıcının kendi sözleri: “Yok, yapınca ararsın.”]")
     }
 
     /// Something from the chat still waits, although no request is open any more.

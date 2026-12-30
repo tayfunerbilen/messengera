@@ -265,7 +265,7 @@ extension Service {
             if let wait = s?.waitMs, let silence = s?.silenceMs, let mac { parts.append(ms("way and buffer", max(0, wait - silence - mac))) }
             parts += [ms("transcription", t.listenMs), ms("understanding", t.thinkMs), ms("answer after", t.sayMs), ms("first sound after", t.soundMs)]
         }
-        if let s { parts.append("gaps \(s.gaps) (\(s.gapMs) ms), holds \(s.holds), false \(s.falseHolds)") }
+        if let s { parts.append("gaps \(s.gaps) (\(s.gapMs) ms), holds \(s.holds), false \(s.falseHolds)\(s.tellsVoices == false ? ", voices by loudness" : "")") }
         if !parts.isEmpty { log.write("turn \(turn): " + parts.compactMap { $0 }.joined(separator: ", ")) }
     }
 }

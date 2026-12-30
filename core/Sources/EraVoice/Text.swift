@@ -200,6 +200,11 @@ enum Lexicon {
         Text.matches(Text.words(s).joined(separator: " "), "^(pardon |efendim |ne )*(efendim|ne dedin|duyamadim|duymadim|dinleyemedim|kacirdim|(tekrar|bir daha|yeniden) (soyle|soyler misin|et|eder misin|oku|okur musun))$")
     }
 
+    /// "Kullanıcı sesin net geldiğini söyledi": a report about the user where their own message belongs.
+    static func reportsAboutTheUser(_ s: String) -> Bool {
+        Text.sentences(s).contains { Text.matches(Text.folded($0), "\\bkullanici(nin)?\\b.*\\b(soyl[ue]\\w*|sord\\w*|soruy\\w*|sorusu\\w*|ist(edi|iyor)\\w*|belirt\\w*|bekliyor\\w*|diyor|dedi)\\b") }
+    }
+
     static func endsWithMore(_ s: String) -> Bool {
         Text.matches(Text.words(s).joined(separator: " "), "\\b(sey|konu|is|soru|istegim|diyecegim) daha (var|soyleyecegim|diyecegim|isteyecegim)$")
     }

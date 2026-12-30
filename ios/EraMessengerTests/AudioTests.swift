@@ -78,6 +78,41 @@ import Testing
         guard case .finished = e.stop() else { Issue.record("speech was dropped"); return }
         #expect(e.add(level: -25, duration: 0.02) == nil)
     }
+
+    // MARK: With a detector
+
+    /// Frames of 20 ms like syllables, or of a quiet room.
+    private func say(_ e: inout Endpointer, _ frames: Int, isVoice: Bool = true) -> [Endpointer.Result] {
+        (0..<frames).compactMap { e.add(level: isVoice ? -20 + [0.0, -3, -9, -2, -12][$0 / 2 % 5] : -60, duration: 0.02) }
+    }
+
+    /// Between the word of the detector and the next sound nobody may take the user for silent: a short answer over the last word was thrown away.
+    @Test func aDetectedVoiceStaysUndecidedUntilItCounts() {
+        var e = Endpointer(.overSpeechDetected)
+        #expect(say(&e, 50, isVoice: false).isEmpty && say(&e, 16).isEmpty && e.isUndecided)
+        e.detected(until: e.time)
+        #expect(e.isUndecided)
+        #expect(say(&e, 1) == [.speechStarted] && !e.isUndecided)
+    }
+
+    @Test func aWordThatIsDetectedAfterItsEndStillHasItsPause() {
+        var e = Endpointer(Endpointer.Config.overSpeechDetected.live)
+        _ = say(&e, 50, isVoice: false)
+        #expect(say(&e, 16).isEmpty && say(&e, 12, isVoice: false).isEmpty)
+        e.detected(until: e.time)
+        #expect(say(&e, 1, isVoice: false) == [.speechStarted] && !e.isPaused)
+        #expect(say(&e, 1, isVoice: false) == [.paused])
+    }
+
+    /// iOS stops the detector in the middle of a word.
+    @Test func withoutItsDetectorNoBeginningIsLost() {
+        var e = Endpointer(.overSpeechDetected)
+        _ = say(&e, 50, isVoice: false)
+        #expect(say(&e, 30).isEmpty)
+        e.goOnWithoutDetector()
+        #expect(say(&e, 1) == [.speechStarted])
+        #expect(e.start < 0.8, "\(e.start)")
+    }
 }
 
 @Suite struct RouteTests {

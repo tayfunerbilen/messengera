@@ -102,6 +102,21 @@ private extension UIView {
         #expect(ConnectionProblem(status: .refused, isMacOnline: false) == .refused)
     }
 
+    /// It once doubled its work with every level, and a tap on "Sabitle" waited for a second.
+    @Test func aDeepListIsFoundAtOnce() {
+        let list = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout()), marker = UIView(), root = UIView()
+        root.addSubview(marker)
+        var inner = root
+        for _ in 0..<20 {
+            let next = UIView()
+            inner.addSubview(next)
+            inner = next
+        }
+        inner.addSubview(list)
+        let time = ContinuousClock().measure { #expect(marker.nearestList === list) }
+        #expect(time < .milliseconds(200))
+    }
+
     @Test func aPastedCodeMayBeWrappedButMustBeComplete() throws {
         let code = PairingCode(relay: "https://relay.example", room: "r", code: "c", key: SecureChannel.newRootKey().base64url, macName: "Mac")
         let text = try code.url.absoluteString

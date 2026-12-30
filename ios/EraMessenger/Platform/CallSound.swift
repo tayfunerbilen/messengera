@@ -58,14 +58,23 @@ final class CallSound: @unchecked Sendable {
     /// When the user's last voice was heard, and how long it took to see that it was the last. Until the answer to it is heard.
     private var answered: (at: Double, silence: Double)?
     private var levelAt = -1.0
+    private let detector: (any SpeechDetecting)?
+    /// Samples the detector was given: in all, when the recorder began, and those it has judged.
+    private var given = 0, givenBefore = 0, judged = -1
     private var voiceAt = -1.0
 
     /// How long to wait for the sound of the Mac.
     static let patience = 4.0
 
     init(_ q: DispatchQueue, clock: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }, speed: @escaping () -> Double = { Voices.speed() },
-         ownVoice: @escaping (String) -> any SpeechSource = { SpeechRenderer(format: EngineCallAudio.playFormat, text: $0) }) {
-        self.q = q; self.clock = clock; self.speed = speed; self.ownVoice = ownVoice
+         ownVoice: @escaping (String) -> any SpeechSource = { SpeechRenderer(format: EngineCallAudio.playFormat, text: $0) },
+         detector: (any SpeechDetecting)? = nil) {
+        self.q = q; self.clock = clock; self.speed = speed; self.ownVoice = ownVoice; self.detector = detector
+        detector?.onResult = { [weak self] isVoice, end in
+            q.async { self?.judged(isVoice, until: end) }
+        }
+        // Its first answer takes longest.
+        give([Int16](repeating: 0, count: Wav.rate))
     }
 
     func render(_ out: UnsafeMutableBufferPointer<Float>) {
@@ -269,9 +278,29 @@ final class CallSound: @unchecked Sendable {
     }
 
     private func listenOverSpeech(_ live: CallTurn?) {
-        recorder = UtteranceRecorder(.overSpeech, take: take(live, interrupts: true))
+        recorder = UtteranceRecorder(isDetectorAwake ? .overSpeechDetected : .overSpeech, take: take(live, interrupts: true))
+        // One text without it tells more than ten with it.
+        if stats != nil, stats?.tellsVoices != false { stats?.tellsVoices = isDetectorAwake }
+        givenBefore = given
         isOverSpeech = true
         listensLive = live
+    }
+
+    /// Until it has said something, and when iOS stops it, loudness alone must do.
+    private var isDetectorAwake: Bool { judged >= 0 && given - judged < Wav.rate }
+
+    private func give(_ samples: [Int16]) {
+        guard let detector else { return }
+        given += samples.count
+        detector.add(samples)
+    }
+
+    private func judged(_ isVoice: Bool, until end: Int) {
+        judged = max(judged, end)
+        if isOverSpeech, !isOnHold, let r = recorder, !r.needsDetector, !r.isUndecided, isDetectorAwake { return listenOverSpeech(listensLive) }
+        // Half a second is judged at a time, and it may still be full of the user's last answer.
+        guard isVoice, isOverSpeech, !isOnHold, end - givenBefore >= Wav.rate * 3 / 10 else { return }
+        recorder?.detected(until: end - givenBefore)
     }
 
     private func take(_ turn: CallTurn?, interrupts: Bool?) -> LiveTake? {
@@ -322,6 +351,14 @@ final class CallSound: @unchecked Sendable {
             levelAt = now
             // -55 dB is a quiet room, -15 dB a close voice.
             onEvent(.level(Float(min(1, max(0, (UtteranceRecorder.level(samples[...]) + 55) / 40)))))
+        }
+        if isOverSpeech, !isOnHold {
+            give(samples)
+            if recorder?.needsDetector == true, !isDetectorAwake {
+                Log.call.error("the voice detector went silent")
+                recorder?.goOnWithoutDetector()
+                if stats != nil { stats?.tellsVoices = false }
+            }
         }
         recorder?.add(samples).forEach(heard)
     }

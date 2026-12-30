@@ -65,7 +65,7 @@ private struct ChatsTab: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all), preferredCompactColumn: column) {
-            ChatsView()
+            ChatsView(isBesideChat: width != .compact)
                 // Narrower ones cut the names.
                 .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
         } detail: {

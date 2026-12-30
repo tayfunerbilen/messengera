@@ -117,3 +117,36 @@ struct RecordingsTests {
         }
     }
 }
+
+/// Counts how often sounds from a folder of the Mac (16 kHz WAV, `n_….wav` noises, `v_….wav` voices) interrupt a text, with the detector and by loudness alone.
+/// `TEST_RUNNER_ERA_NOISES=/folder xcodebuild test …`
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["ERA_NOISES"] != nil))
+struct NoiseTests {
+    @Test(arguments: [(-20.0, Float(0)), (-35, 0), (-20, 0.004)]) func interruptions(level: Double, leak: Float) throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["ERA_NOISES"])), text = TestCall.question + " " + TestCall.answer
+        var all: [String: Int] = [:], cut: [String: [Double]] = [:], names: [String: [String]] = [:]
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".wav") {
+            let d = try Data(contentsOf: folder.appending(path: name))
+            guard let at = d.range(of: Data("data".utf8)) else { continue }
+            var s = d[(at.upperBound + 4)...].withUnsafeBytes { raw in (0..<raw.count / 2).map { Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) } }
+            guard s.count > 800, let top = stride(from: 0, to: s.count - 319, by: 320).map({ UtteranceRecorder.level(s[$0..<$0 + 320]) }).max(), top > -60 else { continue }
+            s = s.map { Int16(max(-32_767, min(32_767, Double($0) * pow(10, (level - top) / 20)))) }
+            let kind = String(name.prefix(1))
+            all[kind, default: 0] += 1
+            for (way, detector) in [("loudness", nil as SpeechDetector?), ("detector", SpeechDetector())] {
+                let c = TestCall(detector: detector)
+                c.mic = TestCall.room(1) + s
+                c.leak = leak
+                c.sound.speak(id: 1, text, from: nil, hears: true, turn: TestCall.turn, live: TestCall.turn)
+                c.run(until: min(6, 1.6 + Double(s.count) / 16_000))
+                if let t = c.cutIn { cut[way + " " + kind, default: []].append(t - 1) }
+                if way == "detector", (c.cutIn != nil) == (kind == "n") { names[kind, default: []].append(name) }
+            }
+        }
+        for way in ["loudness", "detector"] { for kind in ["n", "v"] {
+            let c = (cut[way + " " + kind] ?? []).sorted()
+            print("M: \(level) dB leak \(leak) \(way) \(kind == "n" ? "noises" : "voices"): \(c.count) of \(all[kind] ?? 0), median \(c.isEmpty ? .nan : c[c.count / 2])")
+        } }
+        print("M: wrong with the detector: \(names)")
+    }
+}

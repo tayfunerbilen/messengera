@@ -34,7 +34,8 @@ struct ChatInfoView: View {
                 KeptSection(thread: thread, onOpen: open)
                 SoundSection(thread: thread)
                 Section {
-                    PinRow(isPinned: model.store.state.settings(session).isPinned) { model.setPinned($0, chat: session) }
+                    // From the rows: `state` is not observed, and the switch would jump back.
+                    PinRow(isPinned: model.store.rows.first { $0.id == session }?.isPinned == true) { model.setPinned($0, chat: session) }
                     Button { deleting = model.store.rows.first { $0.id == session } } label: { InfoLabel(title: "Sohbeti sil", symbol: "trash") }
                         .foregroundStyle(Color.danger)
                         .deleteChatDialog($deleting) { row in
