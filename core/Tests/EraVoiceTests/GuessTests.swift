@@ -114,10 +114,9 @@ private final class Notes: @unchecked Sendable {
         func after(_ words: String, _ risk: Risk) async throws -> (Duration, [String]) {
             let c = RequestConversation(request: request(.call, risk: risk, prompt: "Eski tabloyu sileyim mi?"), transcriber: Typed(), interpreter: SlowInterpreter(Interpretation(.unclear))), notes = Notes()
             _ = await c.open()
-            #expect(await c.hear(wav: wav("Evet.")).expects == .confirmation)
             let from = ContinuousClock.now
             await c.guess(wav: wav(words), over: nil, early: notes.early)
-            while !notes.value.contains("complete") { try await Task.sleep(for: .milliseconds(5)) }
+            while !notes.value.contains("complete"), ContinuousClock.now - from < .seconds(5) { try await Task.sleep(for: .milliseconds(5)) }
             return (ContinuousClock.now - from, notes.value)
         }
         let yes = try await after("Evet.", .high), no = try await after("Hayır.", .high)
@@ -139,9 +138,9 @@ private final class Notes: @unchecked Sendable {
         let form = request(.call, prompt: "Formu Ahmet Bey'e göndereyim mi?"), c = RequestConversation(request: form, transcriber: Typed(), interpreter: SlowInterpreter(Interpretation(.unclear)))
         _ = await c.open()
         let replies = await c.likelyReplies()
-        #expect(replies.first == "Formu Ahmet Bey'e gönderiyorum. Onaylıyor musun?" && replies.count == 2)
+        #expect(replies.first == "Tamam, onayını aldım." && replies.count == 2)
         let step = await c.hear(wav: wav("Evet."))
-        #expect(step.expects == .confirmation && step.commit == nil && step.text == replies[0])
+        #expect(step.commit?.verdict == .allow && step.text == replies[0])
     }
 }
 

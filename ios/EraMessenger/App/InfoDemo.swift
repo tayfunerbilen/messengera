@@ -2,7 +2,7 @@
 import EraCore
 import SwiftUI
 
-/// The info of a chat by itself, as the chat and the call list open it: `-demo info`, `info-<edit|emoji|crop|pins|photos|calls|files|all-files>`.
+/// The info of a chat by itself, as the chat and the call list open it: `-demo info`, `info-<edit|emoji|crop|pins|photos|calls|files|all-files|git|git-changes>`.
 struct InfoDemo: View {
     static var isOn: Bool { Demo.screen?.hasPrefix("info") == true }
     @Environment(AppModel.self) private var model
@@ -17,6 +17,8 @@ struct InfoDemo: View {
         switch Demo.screen {
         case "info-pins": AllPinsView(thread: thread) { _ in }
         case "info-photos": ChatMediaView(thread: thread)
+        case "info-git-changes": GitChangesView(session: thread.id)
+        case "info-git-file": GitFileView(path: "src/pages/iade.ts", session: thread.id)
         case "info-all-files": ChatMediaView(thread: thread, page: .files)
         default: ChatInfoView(session: thread.id, showsMessage: Demo.screen == "info-calls")
         }

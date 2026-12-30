@@ -113,7 +113,7 @@ Without an APNs key everything works while the app is open.
 |---|---|---|
 | `low` | `tap` | one clear answer |
 | `medium` | `tap` | a clear answer to the question of a `stopped` request; otherwise what was understood is read back and needs a "yes" |
-| `high` | `biometric` | the service reads out once exactly what the yes starts and asks "Onaylıyor musun?"; a clear "yes" to that counts |
+| `high` | `biometric` | a clear "yes" to a question that was heard to its end and says itself what goes; otherwise the service reads out once exactly what the yes starts and asks "Onaylıyor musun?", and a clear "yes" to that counts |
 
 A spoken approval counts in full. Nobody is sent to the screen or asked for Face ID after it; Face ID belongs to taps on `high` cards only.
 
@@ -155,6 +155,7 @@ A `chat` is inserted or replaced by its id, and stands where its `createdAt` put
 - `stage?` (only with `queued`): `file` while its files are on their way to the Mac, `transcribing` while a recording is written down.
 - `failure?` (only with `failed`): `off` (calls are off in that session, or were switched off while the message waited), `expired` (nobody opened the session for 7 days), `file` (its picture or recording did not arrive within 90 s), `unclear` (nobody could understand the recording, or writing it down took more than 3 minutes), `tooLarge`, `refused` (Claude Code did not take it). An unknown word counts as missing.
 - A message for a session that is closed or silent waits up to 7 days. Then it fails with an alert.
+- **`gitQuery`** `{sessionId, path?}`, phone to Mac, ttl 15 s: how the project of a chat stands in git, asked when the chat opens and after steps. Without `path` the Mac answers with **`gitReport`** `{sessionId, git?}` (branch, uncommitted files with their lines, unpushed commits, the page of the repository without any login in it; no `git`: no git project). With `path` it answers with a `stepDetail` whose `toolUse` is `git:<sessionId>:<path>`, only for a file that git itself names as changed, and with secrets blacked out. The Mac only reads: it fetches nothing and takes no lock.
 - **`chatUrgent`** `{sessionId, messageId}`, phone to Mac, ttl 120 s: read this waiting message before the present step is over. It approves nothing, and it is ignored unless the message waits.
 
 **What a session does now** is the message `activity` `{sessionId, phase, text?, cause?, until?, since, at, rev}`, Mac to phone, ttl 60 s:

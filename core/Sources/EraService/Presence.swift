@@ -120,7 +120,7 @@ extension Service {
         life[i.sessionId, default: Life()].tellsActivity = true
         life[i.sessionId]?.heardAt = now
         defer { changed() }
-        let groups = s.info.isEnabled ? (i.groups ?? i.steps.map { [.init(id: "tur-\(i.stepsSince ?? 0)", since: i.stepsSince ?? i.since ?? now, steps: $0)] } ?? []).compactMap { group($0, of: i.sessionId) } : []
+        let groups = s.info.isEnabled ? (i.groups ?? i.steps.map { [.init(id: "tur-\(i.stepsSince ?? 0)", after: lastWords(of: i.sessionId, since: i.stepsSince ?? i.since), since: i.stepsSince ?? i.since ?? now, steps: $0)] } ?? []).compactMap { group($0, of: i.sessionId) } : []
         // Before the state that comes after them, so that nothing is missing in between.
         for g in groups where g.until != nil { keep(g) }
         groups.forEach(sendPreviews)
@@ -128,6 +128,12 @@ extension Service {
         setDoing(i.sessionId, Life.Doing(phase: i.phase, text: i.phase == .working ? ActivityText.clean(i.text, tool: i.tool) : nil, cause: i.phase == .waitingAtMac ? i.cause : nil,
                                          until: i.phase == .limited ? i.until : nil, since: min(i.since ?? now, now),
                                          group: i.phase.isBusy ? groups.last { $0.until == nil } : nil))
+    }
+
+    /// An older plugin has one list for a whole turn. What goes on now belongs below everything that Claude has written in it so far.
+    private func lastWords(of id: String, since: Millis?) -> String? {
+        guard let since, let m = state.messages.last(where: { $0.message.sessionId == id && $0.message.author == .agent })?.message, m.createdAt >= since else { return nil }
+        return m.id
     }
 
     private func group(_ g: ActivityInput.Group, of id: String) -> StepGroup? {

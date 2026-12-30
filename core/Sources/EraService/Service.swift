@@ -55,6 +55,8 @@ public actor Service {
     var refusedCall: String?
 
     var link: (any PhoneLink)?
+    /// Being read now, so that the same question is not answered twice at once.
+    var readingGit: Set<GitQuery> = []
     /// Pictures behind steps that the relay has, so that a second tap does not send them again. By tool use.
     var stepPictures: [String: (at: Millis, pictures: [Attachment])] = [:]
     var channel: SecureChannel?
@@ -345,8 +347,9 @@ public actor Service {
         case .startSettings(let s): change(s)
         case .openOnMac(let r): openOnMac(r.sessionId)
         case .stepQuery(let q): tellStep(q)
+        case .gitQuery(let q): tellGit(q)
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         }
@@ -484,6 +487,7 @@ public actor Service {
         let asks = i.kind != .stopped || [i.prompt, i.detail, i.summary].contains { $0.map(deps.needsAnswer) ?? false }
         r.ringAt = policy.firstRing(kind: i.kind, createdAt: at, asksSomething: asks).map { first in grace.map { at + $0 } ?? first }
         if i.kind == .stopped {
+            if r.ringAt != nil, isPutOff(i.sessionId) { r.ringAt = nil; r.isPutOff = true }
             // The session moved on, so its older "I stopped" is history.
             for old in state.requests where old.request.sessionId == i.sessionId && old.request.kind == .stopped && old.request.status.isOpen {
                 close(old.request.id, as: .cancelled)
@@ -719,6 +723,8 @@ public actor Service {
         state.requests[i].files = []
         let r = state.requests[i]
         log.write("request \(id) \(status.rawValue)\(outcome.map { " " + $0.verdict.rawValue } ?? "")")
+        // They have turned up again. What was said in a call decides for itself.
+        if !spoken, status == .decided || status == .resolvedLocally, let s = state.sessions.firstIndex(where: { $0.info.id == r.request.sessionId }) { state.sessions[s].putOffUntil = nil }
         changed()
         if r.isPublished { post(.request(r.request)) }
         // A stopped session gets an answer here as well. Settled any other way, it waits for nothing.
@@ -892,7 +898,7 @@ public actor Service {
     public struct SessionReply: Codable, Sendable, Equatable { public var enabled: Bool; public var phonePaired: Bool }
 
     /// `endReason`: `closed`, or `reload` when only the plugin starts again.
-    public func updateSession(id: String, cwd: String, name: String?, enabled: Bool?, online: Bool, working: Bool = false, endReason: String? = nil, pid: Int32? = nil) async throws -> SessionReply {
+    public func updateSession(id: String, cwd: String, name: String?, enabled: Bool?, online: Bool, working: Bool = false, endReason: String? = nil, pid: Int32? = nil, isHere: Bool = false) async throws -> SessionReply {
         guard !id.isEmpty else { throw EraFailure("sessionId boş olamaz.") }
         if !online, isSucceeded(id, pid: pid) {
             changed()
@@ -905,6 +911,8 @@ public actor Service {
             seen(id, pid: pid)
             let isLeaving = !online && endReason != "reload"
             updateSession(id) {
+                // They write on the Mac, or have just asked for calls.
+                if isHere || isOn && !$0.info.isEnabled { $0.putOffUntil = nil }
                 $0.info.isEnabled = isOn
                 $0.setAway(nil, at: now)
                 if let given, !given.isEmpty, !hasName.contains(id) { $0.setOwnName(given) }
@@ -977,10 +985,12 @@ public actor Service {
         state.messages.append(stored)
         if canDeliver { state.inbox.append(InboxItem(messageId: m.id, sessionId: m.sessionId, receivedAt: now)) }
         // The user is here and talking: calls are welcome again, but not in the middle of typing.
-        updateSession(m.sessionId) { $0.mutedUntil = nil; $0.info.lastActivityAt = now }
+        updateSession(m.sessionId) { $0.mutedUntil = nil; $0.putOffUntil = nil; $0.info.lastActivityAt = now }
         for i in state.requests.indices where state.requests[i].request.sessionId == m.sessionId {
             if let at = state.requests[i].ringAt { state.requests[i].ringAt = max(at, now + policy.pauseAfterChat) }
         }
+        // "İzleyip haber vereceğim", written.
+        if canDeliver, m.attachments.isEmpty, let kind = PutOff.written(m.text) { putOff(m.sessionId, kind) }
         post(.chat(m))
         if let answered {
             close(answered, as: .decided, outcome: Outcome(verdict: .instruct, text: forSession(stored, receivedAt: now), spoken: false))
@@ -1551,7 +1561,12 @@ public actor Service {
     // MARK: Time
 
     /// The request's own schedule and the session's mute together; nil means chat only.
-    private func ringTime(_ r: StoredRequest) -> Millis? { r.ringAt.map { max($0, session(r.request.sessionId)?.quietUntil ?? 0) } }
+    private func ringTime(_ r: StoredRequest) -> Millis? {
+        if r.request.kind == .stopped, isPutOff(r.request.sessionId) { return nil }
+        return r.ringAt.map { max($0, session(r.request.sessionId)?.quietUntil ?? 0) }
+    }
+
+    func isPutOff(_ session: String) -> Bool { (self.session(session)?.putOffUntil ?? 0) > now }
 
     /// The session was closed; its requests are kept for a minute in case it comes back.
     func isGone(_ r: StoredRequest) -> Bool { r.isFromPlugin && session(r.request.sessionId).map { $0.offlineSince != nil && !isListening($0) } ?? false }

@@ -91,12 +91,14 @@ struct ChatStatus: Equatable, Sendable {
         }
     }
 
-    /// In the chat list. Nil: the last message says enough. A question speaks for itself there.
+    /// The same where the avatar beside it shows whether Claude is there and works. Nil: that says enough.
+    var word: String? { isWorking || kind == .idle || kind == .stopped ? nil : header }
+
+    /// In the chat list. Nil: the last message and the avatar say enough. A question speaks for itself there.
     var listWord: String? {
         switch kind {
-        case .background: "çalışıyor"
-        case .silent, .writing, .working, .waitingForModel, .compacting, .waitingAtMac, .limited: header
-        case .refused, .noNetwork, .connecting, .macOffline, .off, .closed, .away, .waitingForYou, .stopped, .idle: nil
+        case .silent, .writing, .waitingAtMac, .limited: header
+        case .refused, .noNetwork, .connecting, .macOffline, .off, .closed, .away, .waitingForYou, .stopped, .idle, .working, .waitingForModel, .compacting, .background: nil
         }
     }
 
@@ -132,6 +134,14 @@ struct ChatStatus: Equatable, Sendable {
         default: true
         }
     }
+    /// The avatar turns its ring. While words are written the dots say it.
+    var isWorking: Bool {
+        switch kind {
+        case .working, .waitingForModel, .compacting, .background: true
+        default: false
+        }
+    }
+    var presence: Avatar.Presence { isWorking ? .working : isOnline ? .online : .offline }
     /// Nothing goes on before the user does something. VoiceOver tells it at once.
     var needsUser: Bool {
         switch kind {

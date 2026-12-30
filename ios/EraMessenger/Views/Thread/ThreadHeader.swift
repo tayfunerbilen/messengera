@@ -81,10 +81,19 @@ private struct ThreadTitle: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.m) {
-                Avatar(id: thread.id, name: thread.name, size: AvatarSize.header)
+                Avatar(id: thread.id, name: thread.name, size: AvatarSize.header, presence: thread.status.presence)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: thread.name).font(.header).foregroundStyle(Color(.label))
-                    Text(verbatim: thread.status.header).font(.headerStatus).foregroundStyle(Color.meta).contentTransition(.opacity)
+                    // Without a connection it may be long out of date.
+                    let word = thread.status.word, git = thread.status.isOnline ? thread.git : nil
+                    if word != nil || git != nil {
+                        HStack(spacing: Space.s) {
+                            if let word { Text(verbatim: git == nil ? word : word + " ·").contentTransition(.opacity).layoutPriority(1) }
+                            if let git { GitGlance(git: git) }
+                        }
+                        .font(.headerStatus).foregroundStyle(Color.meta)
+                        .transition(.opacity)
+                    }
                 }
                 .lineLimit(1)
             }
@@ -95,11 +104,12 @@ private struct ThreadTitle: View {
         }
         .buttonStyle(.plain)
         .animation(.fade, value: thread.status.header)
+        .animation(.fade, value: thread.git)
         // The bar does not grow.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: thread.name))
-        .accessibilityValue(Text(verbatim: thread.status.header))
+        .accessibilityValue(Text(verbatim: [thread.status.header, thread.git?.spoken].compactMap(\.self).joined(separator: ", ")))
         .accessibilityAddTraits(.isButton)
         .accessibilityShowsLargeContentViewer { Text(verbatim: thread.name) }
     }

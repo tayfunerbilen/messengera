@@ -54,6 +54,8 @@ public actor RequestConversation: Conversation {
         var whole: [Pending] = []
         /// The user was asked about these once more, because they cannot be left out.
         var steps: [String]?
+        /// The phone has said all of the statement; what it says after that may be shorter.
+        var isHeard = false
     }
     /// Something the user told that will be passed on, whatever is decided.
     private struct Note {
@@ -92,6 +94,13 @@ public actor RequestConversation: Conversation {
         var mayBeEcho = false
         /// What the phone can have said at most when the user spoke into it.
         var cutAt: String?
+        /// The first words of the call, and whether the phone got to say what they are about.
+        var opening = ""
+        var isMatterHeard = false
+        /// What the user said about coming back, until they ask for something.
+        var putsOff: PutOff?
+        /// What the second recogniser made of the last words, when it differs.
+        var also: String?
         /// The question of `request.questions` that is being asked.
         var current = 0
         var answers: [String: [String]] = [:]
@@ -159,7 +168,8 @@ public actor RequestConversation: Conversation {
         // Both warm up while the phone reads the opening.
         Task { await interpreter.warmUp() }
         Task { await transcriber.prepare() }
-        return say(composer.opening(greets: greets), .reply, image: request.attachments.first { $0.kind == .image }?.number)
+        memory.opening = composer.opening(greets: greets)
+        return say(memory.opening, .reply, image: request.attachments.first { $0.kind == .image }?.number)
     }
 
     public func hear(wav: URL) async -> Step { await hear(wav: wav, over: nil, early: Early()) }
@@ -222,7 +232,8 @@ public actor RequestConversation: Conversation {
 
     public func likelyReplies() async -> [String] {
         let said = choices.isEmpty ? ["Evet.", "Hayır."] : choices.prefix(3).map(\.label)
-        return said.compactMap { words in trial { if case .step(let s) = plain(words, also: nil) { s } else { nil } }?.text }
+        // Most answers come after the question.
+        return said.compactMap { words in trial { memory.isMatterHeard = true; return if case .step(let s) = plain(words, also: nil) { s } else { nil } }?.text }
     }
 
     /// Intent and reply are known, the rest is not. Only what then can be said without a read-back is worth making.
@@ -244,6 +255,7 @@ public actor RequestConversation: Conversation {
             return step
         }
         let listenMs = Self.ms(since: started)
+        noteHeard(over: spoken)
         switch heard {
         case .silence, .unclear:
             if spoken != nil { return resumed }
@@ -266,7 +278,9 @@ public actor RequestConversation: Conversation {
                 if ChoiceMatcher.exact(text, choices: choices) == nil { return resumed }
             }
             let also = await second.flatMap { Text.words($0).isEmpty || Text.words($0) == Text.words(text) ? nil : $0 }
+            memory.also = also
             var step = await answer(to: text, also: also, early)
+            step.putsOff = step.commit?.verdict == .allow || step.commit?.verdict == .answer ? nil : memory.putsOff
             step.heard = text
             step.listenMs = listenMs
             // They may have meant all of it, or are about to say more: the call does not end on that.
@@ -274,6 +288,20 @@ public actor RequestConversation: Conversation {
             step.trace = [trace, step.commit.map { "commits \($0.verdict.rawValue)" } ?? (step.endsCall ? "ends" : step.expects.rawValue)].joined(separator: ", ")
             if let n = ChoiceMatcher.imageNumber(text), request.attachments.contains(where: { $0.number == n && $0.kind == .image }) { step.showImage = n }
             return step
+        }
+    }
+
+    /// Keeps what the phone has said to its end.
+    private func noteHeard(over spoken: String?) {
+        if lastSpoken == memory.opening {
+            // The words "İzin veriyor musun?" tell nothing; what it is about stands before them.
+            let end = request.kind == .permission || request.kind == .plan ? question.count + 1 : 0
+            // Compared by its words: the phone may have said something else before it. A question that was too long to be spoken whole was not heard.
+            if composer.asksAll, spoken?.contains(String(lastSpoken.dropLast(end))) ?? true { memory.isMatterHeard = true }
+        }
+        if case .confirming(var p) = stage, !p.isHeard, lastSpoken.contains(p.statement), spoken?.contains(p.statement) ?? true {
+            p.isHeard = true
+            stage = .confirming(p)
         }
     }
 
@@ -289,9 +317,11 @@ public actor RequestConversation: Conversation {
         return (0...(all.count - words.count)).contains { Array(all[$0..<$0 + words.count]) == words }
     }
 
-    /// Whisper makes "Onaylıyorum" of our own "Onaylıyor musun?" when the sound breaks off in the middle.
+    /// Whisper makes "Onaylıyorum" of our own "Onaylıyor musun?" when the sound breaks off in the middle. The same goes for "İzin veriyor musun?".
     static func isOurAsk(_ text: String, in spoken: String) -> Bool {
         let words = Text.words(text)
+        let said = words.joined(separator: " "), ours = Text.words(spoken).joined(separator: " ")
+        for ask in ["izin veriyor", "kabul ediyor"] where ours.contains(ask) && Text.matches(said, "^\(ask)(um|uz)?( mu(sun(uz)?)?)?$") { return true }
         return words.contains { $0.hasPrefix("onayliyor") } && words.allSatisfy { Text.matches($0, "^(onayliyor(um|uz)?|mu(sun(uz)?)?)$") } && Text.words(spoken).contains("onayliyor")
     }
 
@@ -354,7 +384,7 @@ public actor RequestConversation: Conversation {
 
     private func answer(to text: String, also: String?, _ early: Early) async -> Step {
         let isYes: Bool
-        let isGrave = if case .confirming(let p) = stage { needsAllHeard(p) } else { false }
+        let isGrave = if case .confirming(let p) = stage { needsAllHeard(p) } else { request.risk == .high }
         switch plain(text, also: also) {
         case .step(let s):
             let isComplete = Completeness.of(text, choices: choices)
@@ -405,6 +435,13 @@ public actor RequestConversation: Conversation {
 
     private func decide(_ i: Interpretation, _ text: String) -> Step {
         switch i.intent {
+        case .tell, .deny: if Lexicon.promises(text) { memory.putsOff = .promise }
+        case .later: memory.putsOff = memory.putsOff == .promise || Lexicon.promises(text) || Lexicon.willLook(text) ? .promise : .notNow
+        // Claude has something to do, and they wait for it.
+        case .instruct, .approve, .choose: memory.putsOff = nil
+        case .ask, .unclear: break
+        }
+        switch i.intent {
         case .unclear:
             // Asking a second time helps nobody; the session has the whole story and can make sense of it.
             if isChat, failures >= 1, !isConfirming { return passOn(text, "Tamam, söylediklerini aynen iletiyorum.") }
@@ -418,7 +455,7 @@ public actor RequestConversation: Conversation {
                 step.endsCall = true
                 return step
             }
-            var step = say(request.kind == .talk ? "Tamam." : "Tamam, sonra bakarsın. Cevabını sohbetten de yazabilirsin.", .nothing)
+            var step = say(request.kind == .talk ? "Tamam." : sentence(i.reply, text) ?? "Tamam, sonra bakarsın. Cevabını sohbetten de yazabilirsin.", .nothing)
             step.endsCall = true
             return step
         case .ask: return reply(to: i, text)
@@ -483,6 +520,14 @@ public actor RequestConversation: Conversation {
 
     /// A report, an opinion, an answer with content.
     private func tell(_ i: Interpretation, _ text: String) -> Step {
+        // They look at it while the line stays open: no word of that is an answer, and the same question again would only push them.
+        if !i.isDone, turnsBack < Self.maxTurnsBack, Lexicon.asksToWait(text) {
+            failures = 0
+            turnsBack += 1
+            // A read-back that was cut off is not waiting for a yes any more: it comes again after it.
+            if case .confirming(let p) = stage, !p.isHeard { stage = .reply }
+            return say("Tamam, bekliyorum.", isConfirming ? .confirmation : .reply)
+        }
         if isQuestionnaire { return instruct(i, text) }
         if case .confirming(let p) = stage {
             // "Yanlış anladın, sorun yok" takes back what was read out.
@@ -606,7 +651,7 @@ public actor RequestConversation: Conversation {
         return WordRisk.invented(in: action, notIn: known, mayRename: true) ? nil : Text.asSentence(Text.speakable(action, limit: 400))
     }
 
-    /// Below high risk a clear yes is enough. Anything that cannot be taken back is read out once, and the yes to that counts.
+    /// Below high risk a clear yes to what was heard is enough. Anything that cannot be taken back is read out once, and the yes to that counts.
     private func approve(_ text: String, action: String? = nil, extra: Note? = nil, isCertain: Bool) -> Step {
         let own = composer.approval(), names = action.map(WordRisk.actions) ?? false
         let isRisky = request.risk == .high || isChat && (names || WordRisk.actions(own))
@@ -629,9 +674,18 @@ public actor RequestConversation: Conversation {
             pending.whole = [whole]
         }
         pending = withExtra(pending)
-        if !isRisky, extra?.isRisky != true, isCertain, request.risk == .low || request.kind == .stopped { return commit(pending) }
-        return confirm(pending)
+        guard extra?.isRisky != true, isCertain, isUndisputed else { return confirm(pending) }
+        // The question was heard to its end and says itself what goes. Whoever says yes to that has decided, also about a deletion.
+        if memory.isMatterHeard, !isRisky || request.choices.isEmpty && pending.left.isEmpty && statement == own && !composer.namesNothing {
+            var step = commit(pending, isConfirmed: isRisky)
+            step.answersHeard = true
+            return step
+        }
+        return !isRisky && (request.risk == .low || request.kind == .stopped) ? commit(pending) : confirm(pending)
     }
+
+    /// The other recogniser heard no "do not".
+    private var isUndisputed: Bool { !(memory.also.map(Lexicon.hasNegation) ?? false) }
 
     /// What a yes to the read-back names, when it leaves something dangerous out.
     private func divided(_ p: Pending, _ text: String) -> (yes: [String], rest: [String])? {
@@ -656,7 +710,9 @@ public actor RequestConversation: Conversation {
     /// The yes to a read-back. One that names only a part of it counts for that part. What cannot be divided, such as a permission, is asked once more for the rest.
     private func confirmed(_ p: Pending, _ text: String) -> Step {
         // An early "evet" was not for what the phone had yet to say. It goes on, and asks at the end.
-        if let cutAt, !cutAt.contains(p.statement), needsAllHeard(p) { return resumed }
+        // When the read-back only turns the question around that they have heard to its end, there is nothing new to wait for.
+        let isKnown = memory.isMatterHeard && p.fresh.isEmpty && p.left.isEmpty && p.steps == nil && p.outcome.verdict == .allow && p.statement == composer.approval() && !composer.namesNothing
+        if !p.isHeard, !isKnown, needsAllHeard(p) { return cutAt != nil && lastSpoken.contains(p.statement) ? resumed : confirm(p) }
         guard let part = divided(p, text) else {
             var p = p
             if !p.isWords, let first = p.outcome.text, ReadBack.divide(composer.steps(p.statement), by: first) != nil { p.outcome.text = "\(first) \(Text.asSentence(text))" }
@@ -748,8 +804,9 @@ public actor RequestConversation: Conversation {
             pending.fresh = [extra]
             pending.statement += " Ayrıca şunu iletiyorum: \(extra.text)"
         }
-        let isRisky = request.risk == .high && !isRefusal || extra?.isRisky == true
-        return !isRisky && !isDoubtful && (request.risk == .low || isRefusal) ? commit(pending) : confirm(pending)
+        // "Hayır, yedek almadan gönder" is heard once more, however it was picked.
+        let isRisky = !isRefusal && (request.risk == .high || request.risk == .medium && (Lexicon.hasNegation(c.label) || WordRisk.actions(c.label))) || extra?.isRisky == true
+        return !isRisky && !isDoubtful && (request.risk == .low || isRefusal || memory.isMatterHeard) ? commit(pending) : confirm(pending)
     }
 
     /// Stores the answer to the current question and moves on.
@@ -827,6 +884,9 @@ public actor RequestConversation: Conversation {
 
     private func confirm(_ p: Pending) -> Step {
         failures = 0
+        // The statement may be a new one.
+        var p = p
+        p.isHeard = false
         stage = .confirming(p)
         return say("\(p.statement) \(p.ask)", .confirmation)
     }
@@ -876,7 +936,8 @@ public actor RequestConversation: Conversation {
     private func again(_ reason: String) -> Step {
         failures += 1
         if failures >= 3 { return giveUp(reason) }
-        if case .confirming(let p) = stage { return say("\(reason) \(p.statement) \(p.ask)", .confirmation) }
+        // What they have heard to its end need not be read again.
+        if case .confirming(let p) = stage { return say(p.isHeard ? "\(reason) \(p.ask)" : "\(reason) \(p.statement) \(p.ask)", .confirmation) }
         return say("\(reason) \(shortQuestion)", .reply)
     }
 

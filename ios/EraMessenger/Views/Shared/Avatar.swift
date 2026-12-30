@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The round picture of a chat: the photo, else the emoji, else the initials.
 struct Avatar: View {
-    enum Presence { case online, offline }
+    enum Presence: Sendable { case online, working, offline }
 
     let id: String
     let name: String
@@ -11,23 +11,35 @@ struct Avatar: View {
     var size: CGFloat = AvatarSize.row
     /// Nil: no dot. While the Mac cannot be reached nothing counts as online.
     var presence: Presence?
+    /// An orange question mark at the top: something waits for the user.
+    var isAsking = false
     @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         let look = look ?? model?.store.avatars[id]
         AvatarFace(name: name, photo: look?.photo.flatMap { model?.avatars.image($0) }, emoji: look?.emoji, color: AvatarColor.of(id, look: look), size: size)
             // A hole and no ring, so that the row behind it may have any colour.
-            .clipShape(AvatarOutline(dot: presence == nil ? nil : size * Self.dot))
+            .clipShape(AvatarOutline(dot: presence == nil ? nil : dot, mark: isAsking ? mark : nil))
             .overlay {
                 if let presence {
-                    PresenceDot(isOnline: presence == .online && model?.link.problem == nil, size: size * Self.dot)
+                    PresenceDot(presence: model?.link.problem == nil ? presence : .offline, size: dot)
                         .position(AvatarOutline.dotCenter(in: size))
+                }
+            }
+            .overlay {
+                if isAsking {
+                    Image(systemName: "questionmark").font(.system(size: mark * 0.62, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        .frame(width: mark, height: mark)
+                        .background(Color.asked, in: .circle)
+                        .position(AvatarOutline.markCenter(in: size))
                 }
             }
             .accessibilityHidden(true)
     }
 
-    private static let dot: CGFloat = 0.27
+    /// On a small avatar large enough to see the ring turn.
+    private var mark: CGFloat { max(size * 0.36, 16) }
+    private var dot: CGFloat { max(size * 0.27, 12) }
 }
 
 private struct AvatarFace: View {
@@ -54,9 +66,10 @@ private struct AvatarFace: View {
     }
 }
 
-/// A circle, with room for the dot at the bottom right.
+/// A circle, with room for the dot at the bottom right and the question mark at the top right.
 private struct AvatarOutline: Shape {
     let dot: CGFloat?
+    var mark: CGFloat?
     static let gap: CGFloat = 2.5
 
     /// On the circle, at 45 degrees.
@@ -65,25 +78,55 @@ private struct AvatarOutline: Shape {
         return CGPoint(x: at, y: at)
     }
 
+    static func markCenter(in size: CGFloat) -> CGPoint {
+        let c = dotCenter(in: size)
+        return CGPoint(x: c.x, y: size - c.y)
+    }
+
     func path(in r: CGRect) -> Path {
-        let circle = Path(ellipseIn: r)
-        guard let dot else { return circle }
-        let center = Self.dotCenter(in: r.width), radius = dot / 2 + Self.gap
-        return circle.subtracting(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)))
+        var out = Path(ellipseIn: r)
+        for (size, center) in [(dot, Self.dotCenter(in: r.width)), (mark, Self.markCenter(in: r.width))] {
+            guard let size else { continue }
+            let radius = size / 2 + Self.gap
+            out = out.subtracting(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)))
+        }
+        return out
     }
 }
 
 private struct PresenceDot: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differs
-    let isOnline: Bool
+    let presence: Avatar.Presence
     let size: CGFloat
 
     var body: some View {
+        let isOnline = presence == .online
         ZStack {
+            if presence == .working { WorkingRing(size: size).transition(.opacity) }
             Circle().fill(Color.presence).opacity(isOnline ? 1 : 0)
-            Circle().strokeBorder(Color.presenceOff, lineWidth: differs ? 2.5 : size / 2).opacity(isOnline ? 0 : 1)
+            Circle().strokeBorder(Color.presenceOff, lineWidth: differs ? 2.5 : size / 2).opacity(presence == .offline ? 1 : 0)
         }
         .frame(width: size, height: size)
-        .animation(.fade, value: isOnline)
+        .animation(.fade, value: presence)
+    }
+}
+
+/// Claude works there. With Reduce Motion it breathes in place of turning.
+private struct WorkingRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let size: CGFloat
+    @State private var isMoving = false
+
+    var body: some View {
+        let width = max(2, size * 0.18)
+        ZStack {
+            Circle().strokeBorder(Color.presence.opacity(0.25), lineWidth: width)
+            Circle().inset(by: width / 2).trim(from: 0, to: 0.32).stroke(Color.presence, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .rotationEffect(.degrees(isMoving && !reduceMotion ? 360 : 0))
+                .opacity(isMoving && reduceMotion ? 0.35 : 1)
+                .animation(.linear(duration: 0.9).repeatForever(autoreverses: reduceMotion), value: isMoving)
+        }
+        .frame(width: size, height: size)
+        .onAppear { isMoving = true }
     }
 }

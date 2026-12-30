@@ -13,6 +13,10 @@ describe('a turn that ends with a question', () => {
     ['Tasarım hazır. Onaylarsan yayına alırım.', 'Onaylarsan yayına alırım.'],
     ['Bitti. `main` dalına göndermem için onayını bekliyorum.', 'main dalına göndermem için onayını bekliyorum.'],
     ['Let me know which one you want.', 'Let me know which one you want.'],
+    ['Girişi yapınca haber ver.', 'Girişi yapınca haber ver.'],
+    ['Hazır olunca haber verirsen başlarım.', 'Hazır olunca haber verirsen başlarım.'],
+    ['Kısa bir açıklama gerekiyor, bana yaz.', 'Kısa bir açıklama gerekiyor, bana yaz.'],
+    ['Giriş kodunu girince bana haber vermen yeterli.', 'Giriş kodunu girince bana haber vermen yeterli.'],
   ]
   for (const [answer, question] of asks) test(`asks: ${question}`, () => expect(openQuestion(answer)).toBe(question))
 
@@ -20,6 +24,16 @@ describe('a turn that ends with a question', () => {
     'Testler geçti, iş bitti.',
     'Neden yavaştı? Çünkü her satırda sorgu vardı.\n\nDüzelttim.\n\nTestler geçti.\nSüre yarıya indi.\nDeğişiklik kaydedildi.\nBaşka sorun yok.',
     'Hepsi tamam. Başka bir isteğin var mı?',
+    'Üretim sürüyor, bitince haber vereceğim.',
+    'Bitince haber veririm.',
+    'Bu satır birazdan kendiliğinden kaybolmalı. Kaybolmazsa sohbetten çıkıp yeniden gir, yine duruyorsa bana yaz.',
+    'İkisine kullanırken bakman yeterli, ters bir şey olursa bana yaz.',
+    'İkinci kez sorarsa ya da yine ararsa bana yaz, o aramanın kaydına bakarım.',
+    'Bir sorun varsa haber ver.',
+    '"Şifreyi girince bana yaz" gibi gerçekten seni bekleyen durumları da kaçırmadı.',
+    'Eklenti “onayını bekliyorum” sözünü görünce bunu soru sanmıştı.',
+    'En son sana "İlk video hazır" diye haber vermeye çalışıyordu.',
+    'It is live. Let me know if anything breaks.',
     'Done. Anything else?',
     'Eklenen kod:\n```ts\nconst a = b ? c : d\n// ok?\n```',
     'Adres: https://example.com/?a=1',
@@ -47,6 +61,10 @@ describe('a turn that waits without a question', () => {
   })
   for (const reply of ['{"waitsForUser": false, "question": "Devam edeyim mi?"}', '{"waitsForUser": true, "question": ""}', '{"waitsForUser": "true", "question": "a?"}', 'ok', ''])
     test(`stays silent: ${reply}`, () => expect(waitsVerdict(reply)).toBeUndefined())
+  test('knows what the user said', () => {
+    expect(waitsPrompt('Haberini bekliyorum.', 'İzleyip haber vereceğim.')).toContain('İzleyip haber vereceğim.')
+    expect(waitsPrompt('Bitti.')).not.toContain('<user>')
+  })
   test('sends only the end of a long message', () => expect(waitsPrompt(`${'a'.repeat(9_000)}SON`).length).toBeLessThan(8_000))
 })
 

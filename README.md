@@ -105,7 +105,7 @@ claude plugin install callme@era-messenger
 |---|---|---|---|
 | Düşük | tasarım yorumu, seçenek seçme | tek net cevap | düğme |
 | Orta | form gönderme, commit | net cevap ya da geri okumaya "evet" | düğme |
-| Yüksek | silme, ödeme, canlıya alma, force push, müşteriye mesaj | ne olacağı bir kez okunur ("Eski tabloyu siliyorum. Onaylıyor musun?"), "evet" yeter | düğme ve Face ID |
+| Yüksek | silme, ödeme, canlıya alma, force push, müşteriye mesaj | soruyu sonuna kadar duyduysan ve ne olacağını soru söylüyorsa tek "evet" yeter; yoksa ne olacağı bir kez okunur ("Eski tabloyu siliyorum. Onaylıyor musun?") | düğme ve Face ID |
 
 "Hayır" her düzeyde hemen geçerlidir. İki riskli iş okunur ve sen yalnızca birini onaylarsan ("silmeyi onaylıyorum") yalnızca o yapılır; bölünemeyen bir izinde kalanı ayrıca sorulur. Bildirimden yalnızca düşük ve orta riskli, metni eksiksiz görünen sorulara cevap verilebilir.
 

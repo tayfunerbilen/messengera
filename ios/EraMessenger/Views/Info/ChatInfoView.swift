@@ -31,6 +31,7 @@ struct ChatInfoView: View {
                     }
                     .infoHeader()
                 }
+                if let git = thread.git { GitSection(git: git, session: session) }
                 KeptSection(thread: thread, onOpen: open)
                 SoundSection(thread: thread)
                 if thread.isInBackground { MacSection(session: session, permissions: thread.permissions) }
@@ -48,6 +49,7 @@ struct ChatInfoView: View {
         }
         .listSectionSpacing(Space.xxl)
         .onCanvas()
+        .followsGit(of: thread)
         .navigationTitle("Bilgi")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(edit != nil)

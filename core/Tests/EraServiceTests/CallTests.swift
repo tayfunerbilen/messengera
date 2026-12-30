@@ -224,9 +224,9 @@ import Testing
         #expect(await c.status(stopped.id) == .open)
     }
 
-    @Test func mediumRiskNeedsAReadBack() async throws {
+    @Test func onlyHighRiskNeedsAReadBack() async throws {
         let yes = Outcome(verdict: .allow, spoken: true)
-        let b = try await Bench(risk: .medium)
+        let b = try await Bench(risk: .high)
         let r = try await b.request()
         let ring = try await b.answeredCall(FakeConversation(steps: [Step(text: "Gönderiyorum, onaylıyor musun?", expects: .confirmation, heard: "gönder"),
                                                                      Step(text: "Tamam.", expects: .nothing, heard: "evet", commit: yes)]))
@@ -237,11 +237,53 @@ import Testing
         _ = try await b.say(3)
         #expect(await b.status(r.id) == .decided)
 
-        let c = try await Bench(risk: .medium)
+        let c = try await Bench(risk: .high)
         let other = try await c.request()
         await c.speak(try await c.answeredCall(FakeConversation(steps: [Step(text: "Tamam.", expects: .nothing, commit: yes)])), turn: 1)
         #expect(try await c.say(2).expects == .screenApproval)
         #expect(await c.status(other.id) == .open)
+
+        let d = try await Bench(risk: .medium)
+        let plain = try await d.request()
+        await d.speak(try await d.answeredCall(FakeConversation(steps: [Step(text: "Tamam.", expects: .nothing, heard: "evet", commit: yes)])), turn: 1)
+        _ = try await d.say(2)
+        #expect(await d.status(plain.id) == .decided)
+    }
+
+    /// "Bakıp haber vereceğim": the next end of a turn does not ring, a real call does, and a word of the user ends it.
+    @Test func whoComesBackByThemselvesIsNotCalled() async throws {
+        let b = try await Bench()
+        _ = try await b.request(.stopped)
+        var later = Step(text: "Tamam, izleyince haber verirsin.", expects: .nothing, heard: "izleyip haber vereceğim")
+        later.endsCall = true; later.putsOff = .promise
+        let ring = try await b.answeredCall(FakeConversation(steps: [later]), after: 16)
+        await b.speak(ring, turn: 1)
+        _ = try await b.say(2)
+        await b.pass(60)
+        let rings = await b.link.rings.count
+        _ = try await b.request(.stopped)
+        for _ in 0..<5 { await b.pass(60) }
+        #expect(await b.link.rings.count == rings)
+        #expect(await b.service.state.sessions.first?.putOffUntil != nil)
+        let real = try await b.request(.call)
+        for _ in 0..<3 { await b.pass(10) }
+        #expect(await b.link.rings.last?.requestId == real.id)
+    }
+
+    /// The same promise in the chat. Writing on the Mac ends it.
+    @Test func aWrittenPromiseCountsUntilTheyWriteOnTheMac() async throws {
+        let b = try await Bench()
+        try await b.online()
+        b.link.phone(.chat(ChatMessage(sessionId: "s1", author: .user, text: "Tamam, izleyip haber vereceğim.", createdAt: b.clock.now)))
+        _ = try await eventually { await b.service.state.sessions.first?.putOffUntil }
+        _ = try await b.request(.stopped)
+        for _ in 0..<5 { await b.pass(60) }
+        #expect(await b.link.rings.isEmpty)
+        _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: nil, enabled: true, online: true, isHere: true)
+        #expect(await b.service.state.sessions.first?.putOffUntil == nil)
+        _ = try await b.request(.stopped)
+        for _ in 0..<5 { await b.pass(60) }
+        #expect(await !b.link.rings.isEmpty)
     }
 
     @Test func hangingUpIsNoDecision() async throws {
@@ -294,7 +336,7 @@ import Testing
     @Test func hangingUpNeverApprovesWhatWasNotReadOut() async throws {
         for (risk, last) in [(Risk.high, Step(text: "Tamam.", expects: .nothing, heard: "evet", commit: Outcome(verdict: .allow, spoken: true))),
                              (.high, Step(text: "Siliyorum. Onaylıyor musun?", expects: .confirmation, heard: "evet")),
-                             (.medium, Step(text: "Tamam.", expects: .nothing, heard: "evet", commit: Outcome(verdict: .allow, spoken: true)))] {
+                             (.high, Step(text: "Tamam.", expects: .nothing, heard: "evet", commit: Outcome(verdict: .allow, spoken: true)))] {
             let b = try await Bench(risk: risk)
             let (r, _) = try await leave(b, last)
             #expect(await b.status(r.id) == .open)
@@ -615,7 +657,7 @@ import Testing
     @Test func onlyAWholeNoCountsAsARefusal() async throws {
         #expect(Service.isRefusal("Hayır") && Service.isRefusal("Vazgeç"))
         for label in ["Hayır, yedek almadan gönder", "Vazgeçme, hemen gönder", "İptal edilenleri sil", "", "Gönder"] { #expect(!Service.isRefusal(label)) }
-        let b = try await Bench(risk: .medium)
+        let b = try await Bench(risk: .high)
         let r = try await b.request()
         let commit = Outcome(verdict: .answer, choiceId: "2", choiceLabel: "Hayır, yedek almadan gönder", spoken: true)
         await b.speak(try await b.answeredCall(FakeConversation(steps: [Step(text: "Tamam.", expects: .nothing, commit: commit)])), turn: 1)

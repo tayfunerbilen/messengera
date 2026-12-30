@@ -294,6 +294,7 @@ final class AppModel {
             // Only for looking at; a few are enough.
             if stepDetails.count > 20 { stepDetails = [:] }
             stepDetails[d.toolUse] = d
+        case .gitReport(let g): store.setGit(g.git, of: g.sessionId)
         case .startOptions, .startState, .startSettings:
             starts.receive(m)
             if let new = starts.started {
@@ -553,8 +554,10 @@ final class AppModel {
     private(set) var stepDetails: [String: StepDetail] = [:]
     #if DEBUG
     func showDemoStep() { for d in [Demo.stepDetail, Demo.stepPicture] { stepDetails[d.toolUse] = d } }
+    func showDemoGit(_ chat: String, _ path: String) { stepDetails[GitQuery(sessionId: chat, path: path).detailId] = Demo.stepDetail }
     func showDemoPreview(_ data: Data, _ toolUse: String) { previews.keep(data, as: toolUse) }
     #endif
+    func askGit(_ q: GitQuery) { link.send(.gitQuery(q), ttl: 15) }
     func askStep(_ toolUse: String, in session: String) { link.send(.stepQuery(StepQuery(sessionId: session, toolUse: toolUse)), ttl: 15) }
 
     /// The Claude app on the Mac takes the chat over.

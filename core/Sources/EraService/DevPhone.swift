@@ -249,6 +249,10 @@ actor DevPhone {
             guard let s = c.sessionId, let t = c.messageId else { throw EraFailure("sessionId and messageId (the tool use) are required") }
             try await send(.stepQuery(StepQuery(sessionId: s, toolUse: t)))
             return [:]
+        case "git":
+            guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
+            try await send(.gitQuery(GitQuery(sessionId: s, path: c.name)))
+            return [:]
         case "openOnMac":
             guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
             try await send(.openOnMac(SessionRef(sessionId: s)))

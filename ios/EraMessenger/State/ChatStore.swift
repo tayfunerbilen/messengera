@@ -14,6 +14,7 @@ struct ChatRow: Identifiable, Equatable, Sendable {
     var isMarkedUnread: Bool
     /// Claude can be reached there now.
     var isOnline: Bool
+    var isWorking = false
     /// As under the name in the chat, for VoiceOver.
     var status = ""
     /// What goes on there, in a second line. Nil: nothing, or the preview says it.
@@ -25,6 +26,7 @@ struct ChatRow: Identifiable, Equatable, Sendable {
     /// Folder of the project.
     var project = ""
 
+    var presence: Avatar.Presence { isWorking ? .working : isOnline ? .online : .offline }
     var isUnread: Bool { unread > 0 || isMarkedUnread }
 
     /// A pinned chat is another row than before. The list takes the old one away and puts the new one in: moving a row that a swipe still holds aside goes wrong.
@@ -219,6 +221,8 @@ final class ThreadModel: Identifiable {
     fileprivate(set) var pinned: [PinnedMessage] = []
     /// Folder of the project.
     fileprivate(set) var project = ""
+    /// How it stands in git. Nil: it is no git project, or the Mac has not said it yet.
+    fileprivate(set) var git: GitState?
     /// Set when the chat was opened with new messages in it.
     fileprivate(set) var unread: (first: String, count: Int)?
     /// What is written next answers this message. Kept with the draft.
@@ -366,6 +370,12 @@ final class ChatStore {
         refresh(t, .now)
     }
 
+    /// As the Mac has just read it. Not kept: the next time it is asked again.
+    func setGit(_ git: GitState?, of session: String) {
+        let t = thread(session)
+        if git != t.git { t.git = git }
+    }
+
     func draft(_ session: String) -> String { state.drafts[session]?.text ?? "" }
 
     /// Called for every key, so the screens follow only when the chat is left.
@@ -470,7 +480,7 @@ final class ChatStore {
             word = nil
         }
         return ChatRow(id: id, name: name(id), preview: preview, at: at == 0 ? s?.lastActivityAt ?? 0 : at, unread: state.unread(id),
-                       isMarkedUnread: unreadChats.contains(id), isOnline: status.isOnline, status: status.header, word: word,
+                       isMarkedUnread: unreadChats.contains(id), isOnline: status.isOnline, isWorking: status.isWorking, status: status.header, word: word,
                        canCall: (question != nil || state.canCall(id)) && status.kind != .refused, isPinned: state.settings(id).isPinned, isMuted: state.isMuted(id), project: s?.project ?? "")
     }
 

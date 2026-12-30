@@ -31,7 +31,7 @@ private struct CallableChats: View {
             List(found) { row in
                 Button { onPick(row.id) } label: {
                     HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: Space.l) {
-                        Avatar(id: row.id, name: row.name, size: AvatarSize.call, presence: row.isOnline ? .online : .offline)
+                        Avatar(id: row.id, name: row.name, size: AvatarSize.call, presence: row.presence)
                         VStack(alignment: .leading, spacing: Space.xs) {
                             Text(verbatim: row.name).font(.rowTitle).foregroundStyle(Color(.label))
                             if !row.project.isEmpty { Text(verbatim: row.project).font(.rowText).foregroundStyle(Color.meta) }

@@ -86,6 +86,18 @@ private struct StepPicture: View {
     }
 }
 
+/// The changed places of one file.
+struct StepParts: View {
+    let parts: [StepDetail.Part]
+    let file: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xl) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in StepPart(part: part, file: file) }
+        }
+    }
+}
+
 private struct StepPart: View {
     let part: StepDetail.Part
     /// Its ending.

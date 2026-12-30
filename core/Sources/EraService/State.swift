@@ -70,6 +70,8 @@ struct StoredRequest: Codable, Sendable {
     var answeredAt: Millis?
     /// Its notification made no sound, because it was going to ring.
     var isAlertQuiet: Bool?
+    /// It would have rung, had the user not said that they come back by themselves.
+    var isPutOff: Bool?
     /// Next ring; nil means chat only.
     var ringAt: Millis?
     var closedAt: Millis?
@@ -84,6 +86,8 @@ struct StoredSession: Codable, Sendable {
     var hasPlugin: Bool
     var offlineSince: Millis?
     var mutedUntil: Millis?
+    /// The user said they will come back by themselves. Until they do, or for some hours, a question at the end of a turn stays in the chat; a real call still rings.
+    var putOffUntil: Millis?
     /// Why it is not online; `info.absence` is what the phone gets.
     var away: SessionAbsence?
     /// Claude Code itself, for the case that it ends while this service is not running.

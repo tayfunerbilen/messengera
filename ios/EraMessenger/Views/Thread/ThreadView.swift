@@ -12,6 +12,7 @@ struct ThreadView: View {
             .background { BackFromEdgeOnly() }
             .modifier(Writing(thread: thread))
             .threadHeader(thread) { isInfoShown = true }
+            .followsGit(of: thread)
             .modifier(ShownStep(thread: thread))
             .modifier(InfoPresentation(session: thread.id, isPresented: $isInfoShown))
             // A pinned message was chosen there, a notification was tapped, or "Mesaj" in a call.

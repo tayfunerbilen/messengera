@@ -25,6 +25,10 @@ public struct Step: Sendable, Hashable {
     public var aside: String?
     /// The user does not want to talk now: no other matter is brought up either.
     public var endsCall = false
+    /// Nobody asks them again for now. Kept through the call until they say something that needs Claude.
+    public var putsOff: PutOff?
+    /// The yes answers a question that was heard to its end and says itself what it starts, so there was nothing to read back.
+    public var answersHeard = false
     /// Decided, but something may still come: "Evet, bir şey daha var", or a yes that was for a part only.
     public var goesOn = false
     /// How the utterance was understood, for the log: "tell", "approve, high risk". Never holds words of the user or the request.
@@ -35,6 +39,15 @@ public struct Step: Sendable, Hashable {
     public init(text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, commit: Outcome? = nil, problem: String? = nil) {
         self.text = text; self.expects = expects; self.heard = heard; self.showImage = showImage; self.commit = commit; self.problem = problem
     }
+}
+
+public enum PutOff: Sendable, Hashable {
+    /// "Bakıp haber vereceğim": the next word is theirs.
+    case promise
+    /// "Şu an müsait değilim."
+    case notNow
+    /// The same in a written message, when it holds nothing else.
+    public static func written(_ text: String) -> PutOff? { Lexicon.isOnlyPromise(text) ? .promise : nil }
 }
 
 /// Short names for the ways a helper can fail.

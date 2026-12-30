@@ -42,6 +42,8 @@ struct Call {
     var told: Outcome?
     /// The same for a request that stays open.
     var aside: String?
+    /// The user said that they come back by themselves, and nothing since that needs Claude.
+    var putsOff: PutOff?
     /// Requests already talked about in this call.
     var discussed: Set<String> = []
 
@@ -113,7 +115,7 @@ extension Service {
         c.wantsTalk = r.requestId == nil && s.hasPlugin && s.info.isEnabled
         call = c
         state.currentCallId = r.callId
-        if let i = state.sessions.firstIndex(where: { $0.info.id == s.info.id }) { state.sessions[i].mutedUntil = nil }
+        if let i = state.sessions.firstIndex(where: { $0.info.id == s.info.id }) { state.sessions[i].mutedUntil = nil; state.sessions[i].putOffUntil = nil }
         // Something that waits comes first; it is short, and the user can speak over it.
         let first = request?.id ?? nextToDiscuss(c)
         log.write("call \(r.callId) comes from the phone for \(first ?? "a talk")")
@@ -230,7 +232,9 @@ extension Service {
         if !step.resumes, !step.keepsTold, step.commit == nil { c.told = step.toldSoFar; c.aside = step.asideSoFar }
         let r = subject(c)
         if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: r?.id) }
-        if let r, let outcome = step.commit, refusal(outcome, r, c) == nil { return carryOut(outcome, r, aside: step.aside) }
+        c.putsOff = Self.putsOff(after: step, c.putsOff)
+        defer { if let kind = c.putsOff { putOff(c.sessionId, kind) } }
+        if let r, let outcome = step.commit, refusal(outcome, r, c, step) == nil { return carryOut(outcome, r, aside: step.aside, putsOff: c.putsOff) }
         if r == nil {
             // Settled in the meantime. A yes or no to it comes too late, everything else they said still counts.
             if let words = (step.commit?.verdict == .instruct ? step.commit?.text : step.aside) ?? c.aside { passAside(words, session: c.sessionId) }
@@ -245,6 +249,7 @@ extension Service {
         guard c.phase == .active, c.ending == nil else { return false }
         if c.talk != nil {
             guard let words = c.told?.text else { return false }
+            if c.putsOff == nil { isBack(c.sessionId) }
             passAside(words, session: c.sessionId, isTalk: true)
             return true
         }
@@ -253,6 +258,7 @@ extension Service {
             keep(c.aside, for: c.requestId)
             return false
         }
+        if c.putsOff == nil { isBack(c.sessionId) }
         return close(c.requestId, as: .decided, outcome: told, spoken: true)
     }
 
@@ -265,12 +271,34 @@ extension Service {
     /// What the call is about: an open request, or nothing but the user's own words.
     func subject(_ c: Call) -> EraRequest? { c.talk ?? openRequest(c.requestId)?.request }
 
-    private func carryOut(_ outcome: Outcome, _ r: EraRequest, aside: String?) {
+    private func carryOut(_ outcome: Outcome, _ r: EraRequest, aside: String?, putsOff: PutOff?) {
         var outcome = outcome
         outcome.spoken = true
+        if putsOff == nil { isBack(r.sessionId) }
         guard r.kind != .talk else { return passAside(outcome.text ?? "", session: r.sessionId, isTalk: true) }
         keep(aside, for: r.id)
         close(r.id, as: .decided, outcome: outcome, spoken: true)
+    }
+
+    /// "Bakıp haber vereceğim": what waits for them at the end of a turn stays in the chat. Not for ever, should they forget it.
+    func putOff(_ session: String, _ kind: PutOff) {
+        guard let s = state.sessions.firstIndex(where: { $0.info.id == session }) else { return }
+        state.sessions[s].putOffUntil = now + (kind == .promise ? 6 * 3_600_000 : policy.declineMute)
+        for i in state.requests.indices where state.requests[i].request.sessionId == session && state.requests[i].request.kind == .stopped && state.requests[i].request.status.isOpen && state.requests[i].ringAt != nil {
+            state.requests[i].ringAt = nil
+            state.requests[i].isPutOff = true
+        }
+        log.write("the user comes back by themselves (\(kind))")
+    }
+
+    /// They have given Claude something to do, or decided.
+    private func isBack(_ session: String) {
+        if let s = state.sessions.firstIndex(where: { $0.info.id == session }) { state.sessions[s].putOffUntil = nil }
+    }
+
+    private static func putsOff(after step: Step, _ before: PutOff?) -> PutOff? {
+        if let now = step.putsOff { return now }
+        return step.commit.map { $0.verdict != .deny } ?? false || step.toldSoFar != nil || step.asideSoFar != nil ? nil : before
     }
 
     private func declined(session: String, request: String) {
@@ -408,9 +436,11 @@ extension Service {
         guard let r = subject(c) else { return moveOn(saying: before + " Bu soru kapandı.", reason: .finished) }
         if let h = step.heard, !h.isEmpty, !isHeardKnown { spokenMessage(h, session: r.sessionId, request: r.kind == .talk ? nil : r.id) }
 
+        let putsOff = Self.putsOff(after: step, c.putsOff)
+        call?.putsOff = putsOff
         if let outcome = step.commit {
             if step.goesOn, r.kind != .talk, let s = session(r.sessionId), s.hasPlugin, s.info.isEnabled { call?.wantsTalk = true }
-            if let refusal = refusal(outcome, r, c) {
+            if let refusal = refusal(outcome, r, c, step) {
                 log.write("spoken decision for \(r.id) refused")
                 // A stopped session has no buttons.
                 if r.kind == .stopped { return moveOn(saying: "\(refusal) Sohbete yazabilirsin.", heard: step.heard, reason: .finished, isLast: true) }
@@ -420,9 +450,9 @@ extension Service {
             // Their own words leave after the next request has come up, so that they wait while the call is about it.
             if r.kind == .talk {
                 moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
-                return carryOut(outcome, r, aside: nil)
+                return carryOut(outcome, r, aside: nil, putsOff: putsOff)
             }
-            carryOut(outcome, r, aside: step.aside)
+            carryOut(outcome, r, aside: step.aside, putsOff: putsOff)
             call?.aside = nil
             return moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
         }
@@ -442,13 +472,13 @@ extension Service {
     }
 
     /// The last check before a spoken decision counts, independent of how the conversation understood it.
-    private func refusal(_ o: Outcome, _ r: EraRequest, _ c: Call) -> String? {
+    private func refusal(_ o: Outcome, _ r: EraRequest, _ c: Call, _ step: Step) -> String? {
         guard r.kind != .talk else { return nil }
         guard r.actionHash == c.actionHash, r.computeActionHash() == c.actionHash else { return "Soru bu arada değişti." }
         guard o.verdict == .allow || o.verdict == .answer else { return nil }
-        // Choosing "Vazgeç" starts nothing, so it needs no read-back. Everything else above low risk was read out, and this is the yes to it.
-        // A stopped session does nothing dangerous below high risk, and it reads the user's own words.
-        let isRead = c.lastSay?.expects == .confirmation || r.risk == .low || r.risk == .medium && r.kind == .stopped || Self.isRefusal(o.choiceLabel)
+        // Choosing "Vazgeç" starts nothing, so it needs no read-back. What cannot be taken back was read out, and this is the yes to it,
+        // or the question itself said it and was heard to its end. Below that a clear yes to the question is enough.
+        let isRead = c.lastSay?.expects == .confirmation || r.risk < .high || step.answersHeard || Self.isRefusal(o.choiceLabel)
         return isRead ? nil : "Neyi onayladığından emin olamadım."
     }
 
@@ -527,7 +557,7 @@ extension Service {
                   (session(r.sessionId)?.mutedUntil ?? 0) <= now else { return false }
             // Stopped sessions that ask nothing never had a ring; the rest may be past their retries and still count.
             // The grace for an answer on the Mac does not apply: the user is on the phone right now.
-            return !(r.kind == .stopped && s.ringAt == nil && s.attempts == 0)
+            return !(r.kind == .stopped && s.ringAt == nil && s.attempts == 0 && s.isPutOff != true)
         }
         return waiting.map { RingPolicy.Candidate(id: $0.request.id, risk: $0.request.risk, createdAt: $0.request.createdAt, ringAt: 0) }
             .min(by: RingPolicy.isBefore)?.id
@@ -586,6 +616,7 @@ extension Service {
         writeTimesSoon(c.id)
         // It was talked about; from here on it waits in the chat.
         if c.phase == .active, reason != .failed { stopRinging(c.requestId) }
+        if let kind = c.putsOff { putOff(c.sessionId, kind) }
         state.currentCallId = nil
         lastCallEndedAt = now
         log.write("call \(id) ended: \(reason.rawValue)")

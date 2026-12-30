@@ -7,6 +7,7 @@ public enum RiskPolicy {
     public static func assess(kind: RequestKind, toolName: String? = nil, toolInput: String? = nil, detail: String? = nil,
                               prompt: String? = nil, summary: String? = nil, requested: Risk? = nil) -> Risk {
         let own: Risk
+        let (prompt, summary, detail) = kind == .permission ? (prompt, summary, detail) : (prompt.map(WordRisk.withoutUsersPart), summary.map(WordRisk.withoutUsersPart), detail.map(WordRisk.withoutUsersPart))
         switch kind {
         case .permission: own = tool(toolName ?? "", input: toolInput, detail: detail, text: "\(prompt ?? "") \(summary ?? "")")
         case .plan: own = WordRisk.actions("\(prompt ?? "")\n\(summary ?? "")\n\(detail ?? toolInput ?? "")") ? .high : .medium
@@ -311,6 +312,11 @@ enum WordRisk {
             return isOnlyStaging(s) ? s.replacingOccurrences(of: "deploy", with: "") : s
         }.joined(separator: " ")
         return patterns.contains { Text.matches(t, $0) }
+    }
+
+    /// "İstersen sonra silersin", written by the agent: the user may do it, nobody is about to. "Silebilirsin" and "silip doldururum" stay.
+    static func withoutUsersPart(_ text: String) -> String {
+        Text.replace(text, "(?i)\\b(istersen|dilersen)( (?!ve\\b|ile\\b|\\w+[iıuü](p|m)\\b)\\w+){0,3} (?!\\w*[ea]bilirsin)\\w+[eaıiuü]rs[iıuü]n([iıuü]z)?\\b", "")
     }
 
     /// A short "Göndereyim mi?" after a sentence about an e-mail or a post.

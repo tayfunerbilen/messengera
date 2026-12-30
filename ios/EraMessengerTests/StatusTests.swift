@@ -46,20 +46,20 @@ private let limitEnd = Millis(Calendar.current.date(bySettingHour: 23, minute: 5
         Row(name: "silent", status: status(session(online: false, .silent)), header: "yanıt vermiyor", list: "yanıt vermiyor", line: "Mac'inde bu sohbet yanıt vermiyor. Mac'ine bakman gerekebilir."),
         Row(name: "older Mac, away", status: status(session(online: false)), header: "çevrimdışı", waits: "Mac'te bu sohbet açılınca okuyacak."),
         Row(name: "writing", status: status(session(), activity(.writing)), header: "yazıyor…", list: "yazıyor…", waits: next, hurries: true),
-        Row(name: "working", status: status(session(), activity(.working, "Şu an: Testler", for: 59_000)), header: "çalışıyor", list: "çalışıyor", line: "Şu an: Testler", waits: next, hurries: true),
-        Row(name: "working for minutes", status: status(session(), activity(.working, "Şu an: Testler", for: 4 * minute)), header: "çalışıyor", list: "çalışıyor", line: "Şu an: Testler · 4 dk", waits: next, hurries: true),
-        Row(name: "working for an hour", status: status(session(), activity(.working, "Düşünüyor", for: 65 * minute)), header: "çalışıyor", list: "çalışıyor", line: "Düşünüyor · 1 sa 5 dk", waits: next, hurries: true),
-        Row(name: "working, nobody knows at what", status: status(session(), activity(.working)), header: "çalışıyor", list: "çalışıyor"),
-        Row(name: "model", status: status(session(), activity(.waitingForModel)), header: "çalışıyor", list: "çalışıyor", line: "Claude'un cevabı bekleniyor", waits: next, hurries: true),
-        Row(name: "model, late", status: status(session(), activity(.waitingForModel, for: 3 * minute)), header: "çalışıyor", list: "çalışıyor", line: "Claude'dan cevap gelmiyor · 3 dk", waits: next, hurries: true),
-        Row(name: "compacting", status: status(session(), activity(.compacting)), header: "çalışıyor", list: "çalışıyor", line: "Uzun sohbeti özetliyor", waits: "Özet bitince okuyacak."),
+        Row(name: "working", status: status(session(), activity(.working, "Şu an: Testler", for: 59_000)), header: "çalışıyor", line: "Şu an: Testler", waits: next, hurries: true),
+        Row(name: "working for minutes", status: status(session(), activity(.working, "Şu an: Testler", for: 4 * minute)), header: "çalışıyor", line: "Şu an: Testler · 4 dk", waits: next, hurries: true),
+        Row(name: "working for an hour", status: status(session(), activity(.working, "Düşünüyor", for: 65 * minute)), header: "çalışıyor", line: "Düşünüyor · 1 sa 5 dk", waits: next, hurries: true),
+        Row(name: "working, nobody knows at what", status: status(session(), activity(.working)), header: "çalışıyor"),
+        Row(name: "model", status: status(session(), activity(.waitingForModel)), header: "çalışıyor", line: "Claude'un cevabı bekleniyor", waits: next, hurries: true),
+        Row(name: "model, late", status: status(session(), activity(.waitingForModel, for: 3 * minute)), header: "çalışıyor", line: "Claude'dan cevap gelmiyor · 3 dk", waits: next, hurries: true),
+        Row(name: "compacting", status: status(session(), activity(.compacting)), header: "çalışıyor", line: "Uzun sohbeti özetliyor", waits: "Özet bitince okuyacak."),
         Row(name: "waiting for the user", status: status(session(), activity(.waitingForYou)), header: "cevabını bekliyor"),
         Row(name: "permission window", status: status(session(), activity(.waitingAtMac, nil, .permission)), header: "Mac'te izin bekliyor", list: "Mac'te izin bekliyor", line: "Mac'inde bir izin penceresi açık. Onaylanana kadar bekliyor.", waits: "Mac'teki pencere kapanınca okuyacak."),
         Row(name: "other window", status: status(session(), activity(.waitingAtMac, nil, .window)), header: "Mac'te seni bekliyor", list: "Mac'te seni bekliyor", line: "Mac'inde bir pencere cevabını bekliyor.", waits: "Mac'teki pencere kapanınca okuyacak."),
         Row(name: "limit", status: status(session(), activity(.limited, until: limitEnd)), header: "sınır doldu", list: "sınır doldu", line: "Kullanım sınırı 23.59'da açılacak.", waits: "Mesajını o zaman okuyacak."),
         Row(name: "limit without a time", status: status(session(), activity(.limited)), header: "sınır doldu", list: "sınır doldu", line: "Kullanım sınırı doldu."),
         Row(name: "stopped", status: status(session(), activity(.stopped)), header: "çevrimiçi", waits: "Claude'u Mac'te durdurdun. Mac'te bir şey yazınca okuyacak."),
-        Row(name: "background", status: status(session(), activity(.background)), header: "arka planda çalışıyor", list: "çalışıyor", waits: "Claude'a iletiliyor."),
+        Row(name: "background", status: status(session(), activity(.background)), header: "arka planda çalışıyor", waits: "Claude'a iletiliyor."),
         Row(name: "idle", status: status(), header: "çevrimiçi", waits: "Claude'a iletiliyor."),
     ]
 
@@ -146,7 +146,7 @@ private let limitEnd = Millis(Calendar.current.date(bySettingHour: 23, minute: 5
         var s = ActivityStore()
         s.apply(.session(session(working: true)), now: now)
         let old = ChatStatus(problem: nil, session: session(), live: s.current("s", now: now + 900 * minute))
-        #expect(old.header == "çalışıyor" && old.listWord == "çalışıyor" && old.line(now: now) == nil && old.kind != .writing)
+        #expect(old.header == "çalışıyor" && old.listWord == nil && old.isWorking && old.word == nil && old.line(now: now) == nil && old.kind != .writing)
         s.apply(.session(session(working: false)), now: now)
         #expect(s.current("s", now: now) == nil)
         // A newer one says it for older phones too.
@@ -307,7 +307,7 @@ private let limitEnd = Millis(Calendar.current.date(bySettingHour: 23, minute: 5
         store.receive(.chat(ChatMessage(id: "2", sessionId: "s", author: .agent, text: "Tamam", createdAt: start + 1)))
         #expect(row?.preview == ChatPreview(kind: .typing, text: "yazıyor…") && row?.word == nil)
         tell(store, .working, "Düşünüyor", rev: 2)
-        #expect(row?.preview == ChatPreview(kind: .message, text: "Tamam") && row?.word == "çalışıyor" && row?.status == "çalışıyor")
+        #expect(row?.preview == ChatPreview(kind: .message, text: "Tamam") && row?.word == nil && row?.isWorking == true && row?.status == "çalışıyor")
         store.receive(.request(EraRequest(id: "r", sessionId: "s", sessionName: "Kargo", kind: .call, risk: .low, title: "", summary: "", prompt: "Sileyim mi?", expiresAt: start + 600_000)))
         tell(store, .waitingForYou, rev: 3)
         #expect(row?.preview.kind == .question && row?.word == nil)

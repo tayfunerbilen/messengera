@@ -189,6 +189,48 @@ enum Lexicon {
             && !hasProhibition(s)
     }
 
+    /// "İzleyip haber vereceğim", "Bakıp dönerim": the next word is theirs. Not "Ali'ye ben haber veririm" and not "kahve yapıp dönerim".
+    static func promises(_ s: String) -> Bool {
+        guard !s.contains("?") else { return false }
+        return Text.sentences(s).contains { sentence in
+            let words = Text.words(sentence), ending = "(ecegim|acagim|yecegim|yacagim|irim|erim|arim|rim|eyim|ayim|yeyim|yayim)"
+            return words.indices.contains { i in
+                let isNews = i > 0 && Text.matches(words[i - 1], "^(haber|cevap|donus|bilgi)$") && Text.matches(words[i], "^(ver|yap)\(ending)$")
+                guard isNews || Text.matches(words[i], "^(don|yaz|soyle|ilet|bildir)\(ending)$") else { return false }
+                let before = words[..<(isNews ? i - 1 : i)].filter { $0 != "ben" }
+                let toYou = before.contains { ["sana", "size"].contains($0) }
+                let looks = before.contains { Text.matches($0, "^(izley|bak|deney|test|kontrol|incele(y)?|oku(y)?|dusun|gor|dinley|goz)([iu]p|[iu]nc[ea])?$") }
+                // Somebody else gets the news.
+                if !toYou, let last = before.last, Text.matches(last, "[ea]$"), !Text.matches(last, "^(sonra|daha|hemen|simdi|ayrica|yarina|aksama|haftaya|\\w+[iu]nc[ea])$") { return false }
+                return toYou || looks || isNews && before.allSatisfy { Text.matches($0, "^(tamam\\w*|peki|olur|evet|sonra|daha|simdi|birazdan|hemen|yarin|aksam|bugun|ok|o|zaman)$") }
+            }
+        }
+    }
+
+    /// "Sonra bakarım", "Şimdi deneyeceğim": together with a wish to end the call the same promise.
+    static func willLook(_ s: String) -> Bool {
+        !s.contains("?") && Text.words(s).contains { Text.matches($0, "^(izle|bak|dene|incele|oku|dinle|dusun)(y?[ea]cagim|y?[ea]cegim|r[iu]m|[ae]r[iu]m|y?[ea]y[iu]m)$") }
+    }
+
+    /// Written in the chat: nothing in it is work for Claude.
+    static func isOnlyPromise(_ s: String) -> Bool {
+        let rest = Text.replace(s.trimmingCharacters(in: .whitespacesAndNewlines), "(?i)^(tamamdır|tamam|peki|olur|evet|ok)\\b[,.!]?\\s*", "")
+        return Text.words(rest).count <= 6 && !rest.contains(",") && Text.sentences(rest).count == 1 && promises(rest)
+    }
+
+    /// "Bir saniye, okuyorum": they stay on the line and want quiet.
+    static func asksToWait(_ s: String) -> Bool {
+        let words = Text.words(s)
+        return !s.contains("?") && words.count <= 7 && Text.matches(words.joined(separator: " "), "\\b((bir|iki|bi|1|2) (saniye|sn|dakika|dk)|bekle|dur|okuyorum|bakiyorum|dusunuyorum|inceliyorum|izliyorum)\\b")
+    }
+
+    /// Whisper's near miss of the one word that matters here: "Olaylıyorum". One wrong letter at its beginning, none missing or added, so that no "-ma-" can hide in it.
+    static func isAlmostYes(_ word: String) -> Bool {
+        let yes = Array("onayliyorum"), said = Array(word)
+        guard said.count == yes.count, said != yes, said.suffix(7) == yes.suffix(7) else { return false }
+        return zip(said, yes).filter { $0 != $1 }.count == 1
+    }
+
     /// "Evet", "Var", "Evet, bir şey daha var": more is coming.
     static func announcesMore(_ s: String) -> Bool {
         let words = Text.words(s)
@@ -219,7 +261,7 @@ enum Lexicon {
     static func confirms(_ s: String, _ readBack: String) -> Bool {
         let known = Text.words(readBack)
         // "Olsun" alone is a yes, "mavi olsun" is a wish.
-        return hasAffirmation(s) || Text.words(s).first == "olsun" || Text.words(s).contains { word in
+        return hasAffirmation(s) || Text.words(s).contains(where: isAlmostYes) || Text.words(s).first == "olsun" || Text.words(s).contains { word in
             if Text.matches(word, "^(eminim|hallet|halledebilirsin|gitsin)$") { return true }
             // başla → başlıyorum, et → ediyorum
             let verb = Text.replace(word, "y?[ae]bilirsin(iz)?$", "")

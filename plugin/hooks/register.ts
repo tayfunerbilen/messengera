@@ -98,6 +98,8 @@ let unanswered: Unanswered | undefined
 /** What Claude writes in this turn, cut into bubbles, and the ones that wait for the phone. */
 let writing = new Bubbles()
 let written: string[] = []
+/** What the user wrote or said last, wherever they did. */
+let lastSaid = ''
 /** The end of the last answer, held back because it asks something: its question brings it along a moment later. */
 let held = ''
 /** Nothing of this turn's text passed by as it was written. */
@@ -216,7 +218,7 @@ function sayUnreachable($: EngineInterface, failure: Failure) {
   $.ui.log(`${SETUP[failure]} Servis dönene kadar telefonun çalmayacak, Claude Code her zamanki gibi çalışır.`)
 }
 
-async function announce($: EngineInterface, state: { enabled: boolean; online: boolean; endReason?: 'closed' }, sessionId?: string) {
+async function announce($: EngineInterface, state: { enabled: boolean; online: boolean; endReason?: 'closed'; isHere?: boolean }, sessionId?: string) {
   const working = service.isOld ? { working: isTurnRunning } : {}
   const account = state.online ? await $.env.get('CLAUDE_CODE_USER_EMAIL') : undefined
   const reply = await era($, 'session', { sessionId: sessionId ?? (await $.session.id()), cwd: await $.session.cwd(), ...working, ...state, ...(account && { account }) })
@@ -461,7 +463,8 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
 
   // Switched off or in another conversation by now: it was not meant for that one.
   if (signal.aborted) return false
-  if (message.requestId === undefined && (await takeCommand($, message))) return true
+  // The phone ties whatever is written to a question that is open. A command answers none, and leaves it open.
+  if (await takeCommand($, message)) return true
   await nowOnPhone($)
   // The last copy of an older question may still be open while Claude works.
   const isStoppedOpen = Boolean(open)
@@ -478,6 +481,7 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
       ? call.endHere(wroteInstead(message.text), 'chat')
       : !isSaid && calls.map(c => c.endHere(wroteUnclear(message.text), 'chat')).includes(true)
   if (isTaken) {
+    if (!dialog?.agentId) lastSaid = message.text
     await prompts.addToTool({ ...prompt, agentId: dialog?.agentId })
     return true
   }
@@ -519,6 +523,8 @@ async function takeCommand($: EngineInterface, { id, text }: InboxMessage) {
 const RELOAD_MS = 6_000
 
 async function runCommand(at: NonNullable<typeof session>, id: string, name: string, args: string) {
+  // Asked of the service it would not wait by itself, and Claude may be on the phone right now.
+  if (name === RELOAD && isTurnRunning) return void at.after(1_000, () => void runCommand(at, id, name, args))
   const turns = turnCount
   if (name === RELOAD && (await at.reload().catch(() => false))) {
     // The new copy of this plugin tells that it is there, see `endCommand`.
@@ -724,11 +730,11 @@ function heardFromClaude() {
 
 // ---- Turns that end with a question or an error
 
-/** Asks a small model whether a turn without a plain question waits for the user all the same. */
+/** Asks a model whether a turn without a plain question waits for the user all the same. */
 async function guessQuestion($: EngineInterface, answer: string) {
   if (!answer.trim()) return undefined
   try {
-    const reply = await $.model.complete({ model: 'haiku', prompt: waitsPrompt(answer), schema: WAITS_SCHEMA, maxTokens: 300, timeoutMs: 15_000 })
+    const reply = await $.model.complete({ model: 'sonnet', prompt: waitsPrompt(answer, lastSaid), schema: WAITS_SCHEMA, maxTokens: 300, timeoutMs: 15_000 })
     return reply.isAnswered ? waitsVerdict(reply.text) : undefined
   } catch {
     return undefined
@@ -1099,7 +1105,10 @@ export const register: Register = on => {
       if (typeof ended !== 'string') {
         if (isMain && ended.status === 'expired') wasUnanswered = true
         if (ended.status === 'lost') void cancelRequest($, requestId, 'cancelled')
-        if (ended.status === 'decided') await nowOnPhone($)
+        if (ended.status === 'decided') {
+          if (isMain) lastSaid = ended.outcome.text ?? ''
+          await nowOnPhone($)
+        }
         return { result: callResult(ended) }
       }
       takeBack(requestId, ended)
@@ -1294,6 +1303,8 @@ export const register: Register = on => {
     if (isTurnRunning && isPhoneHere) isLeaving = true
     else await setOnPhone($, false)
     await dropStopped($)
+    // "Bakıp haber vereceğim" is over: the phone may ring again for what comes at the end of a turn.
+    if (await isOn($)) void announce($, { enabled: true, online: true, isHere: true }).catch(() => undefined)
     if (await turnOnByItself($, e.text).catch(() => false)) return next({ ...e, context: [...(e.context ?? []), RULE] })
     return next(e)
   })
@@ -1303,6 +1314,7 @@ export const register: Register = on => {
     // Taken back while Claude Code held it: it belongs to the conversation before this one, or calls were switched off since.
     if (!prompt && prompts.isStray(e.prompt)) return { block: NOT_HERE, suppressOriginalPrompt: true }
     const beneath = await next(e)
+    if (beneath.block === undefined) lastSaid = e.prompt
     if (!prompt || beneath.block !== undefined) return beneath
     prompts.enter(prompt)
     wasStopped = false

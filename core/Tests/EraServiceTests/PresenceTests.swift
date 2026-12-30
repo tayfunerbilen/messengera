@@ -100,6 +100,23 @@ import Testing
         _ = try await eventually { await isWorking().last == false ? true : nil }
     }
 
+    /// Its steps are one list for the whole turn. The row stood where the turn began, above everything that Claude wrote since.
+    @Test func theStepsOfAnOlderPluginFollowTheLastWords() async throws {
+        let b = try await bench()
+        let steps = JSONValue.array([.object(["id": .int(1), "kind": .string("read"), "text": .string("Dosya okudu"), "isDone": .bool(true)])]), began = b.clock.now
+        func work() async throws -> StepGroup? {
+            try await act(b, "working", ["text": .string("Düşünüyor"), "steps": steps, "stepsSince": .int(began)])
+            return try await last(b, .working).group
+        }
+        #expect(try await work()?.after == nil)
+        for text in ["Bakıyorum.", "Buldum."] {
+            b.clock.advance(1)
+            let id = try await b.service.message(sessionId: "s1", cwd: "/tmp/proje", text: text, fromPlugin: true)
+            _ = try await work()
+            _ = try await eventually { try await last(b, .working).group.flatMap { $0.after == id && $0.since == began ? true : nil } }
+        }
+    }
+
     @Test func anOlderPluginOnlySaysThatATurnRuns() async throws {
         let b = try await Bench()
         try await b.online(working: true)

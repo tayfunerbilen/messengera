@@ -37,13 +37,15 @@ private actor FakeInterpreter: Interpreter {
         return (RequestConversation(request: r, transcriber: FakeTranscriber(), interpreter: i), i)
     }
     private func say(_ c: RequestConversation, _ text: String) async -> Step { await c.hear(wav: URL(fileURLWithPath: "/" + text)) }
+    /// Into the first word of the opening: nothing of the matter was heard yet, so it is read back.
+    private func sayEarly(_ c: RequestConversation, _ text: String) async -> Step { await c.hear(wav: URL(fileURLWithPath: "/" + text), over: "Merhaba.") }
 
     private let form = request(.call, prompt: "Formu Ahmet Bey'e göndereyim mi?", summary: "Form hazır.")
 
-    @Test func mediumNeedsReadBackAndYes() async {
+    @Test func aYesBeforeTheQuestionWasHeardIsReadBack() async {
         let (c, i) = start(form)
         #expect(await c.open().expects == .reply)
-        let readBack = await say(c, "Evet, onaylıyorum, gönder.")
+        let readBack = await sayEarly(c, "Evet, onaylıyorum, gönder.")
         #expect(readBack.commit == nil)
         #expect(readBack.expects == .confirmation)
         #expect(readBack.text == "Formu Ahmet Bey'e gönderiyorum. Onaylıyor musun?")
@@ -57,13 +59,131 @@ private actor FakeInterpreter: Interpreter {
         #expect(late.commit == nil && late.expects == .nothing)
     }
 
+    /// One clear yes to the question is enough where nothing gets lost by it. Asking "Onaylıyor musun?" after "İzin veriyorum" sounds deaf.
+    @Test func belowHighRiskOneYesIsEnough() async {
+        for (r, words) in [(request(.permission, detail: "npm install three", tool: "Bash"), "İzin veriyorum."), (form, "Evet, onaylıyorum."), (request(.plan, summary: "Ekran eklenecek."), "Onaylıyorum.")] {
+            let (c, i) = start(r)
+            let opening = await c.open()
+            #expect(await say(c, words).commit?.verdict == .allow, "\(words)")
+            #expect(await i.turns.isEmpty)
+            // Also in the middle of the last words, when they tell nothing new.
+            // Alone, "İzin veriyorum" into our own "İzin veriyor musun?" is an echo.
+            #expect(RequestConversation.isOurAsk("İzin veriyorum.", in: "Paket kurmak istiyorum. İzin veriyor mu"))
+            guard r.kind == .permission else { continue }
+            let (d, _) = start(r)
+            _ = await d.open()
+            #expect(await d.hear(wav: URL(fileURLWithPath: "/Evet, " + words), over: String(opening.text.dropLast(6))).commit?.verdict == .allow, "\(words)")
+        }
+        // The model says yes, and so do the words: Whisper made "Evet, bu let" of it.
+        let (c, _) = start(form, Interpretation(.approve))
+        _ = await c.open()
+        #expect(await say(c, "Evet, bu let.").commit?.verdict == .allow)
+        // Heard only in part, or doubted by the other recogniser, it is still read back.
+        let (d, _) = start(form, Interpretation(.approve))
+        let all = await d.open().text
+        #expect(await d.hear(wav: URL(fileURLWithPath: "/Evet."), over: String(all.prefix(20))).expects == .confirmation)
+    }
+
+    /// 18:41 on the first evening: four times yes for one thing.
+    @Test func aYesIsNotAskedForAgainAndAgain() async {
+        let risky = request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?")
+        // The question says what goes and was heard to its end: nothing is asked a second time.
+        for words in ["Evet.", "Onaylıyorum.", "Evet, onaylıyorum."] {
+            let (c, _) = start(risky)
+            _ = await c.open()
+            let end = await say(c, words)
+            #expect(end.commit?.text == "\(words) [Telefonda okundu ve kullanıcı onayladı: “Eski tabloyu siliyorum.”]" && end.answersHeard && end.expects == .nothing)
+        }
+        // Before the question was heard, a yes is for nothing yet. The same goes for one into the read-back.
+        let (c, _) = start(risky, Interpretation(.tell, isDone: false))
+        _ = await c.open()
+        #expect(await sayEarly(c, "Evet.").text == "Eski tabloyu siliyorum. Onaylıyor musun?")
+        #expect(await c.hear(wav: URL(fileURLWithPath: "/Evet, onaylıyorum."), over: "Eski").resumes)
+        #expect(await say(c, "Bir saniye.").text == "Tamam, bekliyorum.")
+        // It says more than the question did: that has to be heard first.
+        let more = request(.stopped, risk: .high, prompt: "Devam edeyim mi?", summary: "Sırada eski müşteri tablosunu silmek var.", detail: "Sırada eski müşteri tablosunu silmek var.")
+        let (d, _) = start(more, Interpretation(.approve), Interpretation(.approve))
+        _ = await d.open()
+        let readBack = await say(d, "Evet.")
+        #expect(readBack.expects == .confirmation && readBack.text.contains("tablosunu silmek"))
+        #expect(await d.hear(wav: URL(fileURLWithPath: "/Evet."), over: "Şunun için").resumes)
+        // Heard to its end, but the answer was mumbled: only the question comes again, and an early yes to it counts.
+        let (e, _) = start(more, Interpretation(.approve), Interpretation(.unclear))
+        _ = await e.open()
+        _ = await say(e, "Evet.")
+        #expect(await say(e, "Hııı.").text == "Bunu tam anlayamadım. Onaylıyor musun?")
+        #expect(await e.hear(wav: URL(fileURLWithPath: "/Evet, tamam."), over: "Bunu").commit?.verdict == .allow)
+    }
+
+    /// Nothing counts as heard that was not: words in front of the question, a cut read-back, a question too long to be spoken whole.
+    @Test func whatWasNotHeardIsNotApproved() async {
+        let risky = request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?")
+        // "Bir saniye" into the read-back, then a yes: it is read out again.
+        let (c, _) = start(risky, Interpretation(.tell, isDone: false), Interpretation(.approve))
+        _ = await c.open()
+        _ = await sayEarly(c, "Evet.")
+        _ = await c.hear(wav: URL(fileURLWithPath: "/Bir saniye."), over: "Eski")
+        let again = await say(c, "Evet.")
+        #expect(again.commit == nil && again.text == "Eski tabloyu siliyorum. Onaylıyor musun?", "\(again.text)")
+        #expect(await say(c, "Evet.").commit?.verdict == .allow)
+        // The phone was still at the end of the matter before.
+        let (d, _) = start(risky)
+        _ = await d.open()
+        let lead = "Tamam, onayını aldım. Bir konu daha var. Bu da uzun bir cümle olarak sorudan önce söyleniyor."
+        #expect(await d.hear(wav: URL(fileURLWithPath: "/Evet."), over: lead).commit == nil)
+        // Of a very long question the phone reads only the beginning.
+        let long = request(.stopped, risk: .high, prompt: String(repeating: "Bu tabloda eski kayıtlar duruyor ve artık kullanılmıyor. ", count: 9) + "Eski tabloyu sileyim mi?")
+        let (e, _) = start(long)
+        _ = await e.open()
+        let whole = await say(e, "Evet.")
+        #expect(whole.commit?.verdict != .allow && whole.commit?.text?.contains("kullanıcı onayladı") != true, "\(whole)")
+    }
+
+    /// Only news for the user counts as a promise, not news for others and not work for Claude.
+    @Test func whatIsAPromise() {
+        for s in ["İzleyip haber vereceğim.", "Tamam, bakıp dönerim.", "Sana yazarım.", "İzleyince söyleyeceğim.", "Bakıp cevap vereceğim.", "Haber veririm."] { #expect(Lexicon.promises(s), "\(s)") }
+        for s in ["Ali'ye ben haber veririm.", "Kahve yapıp dönerim.", "Haber verir misin?", "Rengi mavi yap."] { #expect(!Lexicon.promises(s), "\(s)") }
+        #expect(PutOff.written("Tamam, izleyip haber vereceğim.") == .promise)
+        #expect(PutOff.written("Rengi mavi yap, ben de izleyip haber vereceğim.") == nil)
+    }
+
+    @Test func oneWrongLetterIsStillAYes() async {
+        let (c, _) = start(request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?"), Interpretation(.approve))
+        _ = await c.open()
+        _ = await sayEarly(c, "Evet.")
+        #expect(await say(c, "Olaylıyorum.").commit?.verdict == .allow)
+        for no in ["onaylamiyorum", "onaylmiyorum", "onaylyiorum", "anlamiyorum", "onayliyorum", "olayliyoruz", "ayarliyorum", "bagliyorum"] { #expect(!Lexicon.isAlmostYes(no), "\(no)") }
+    }
+
+    /// "Bakıp haber vereceğim": nothing goes to the session, and nobody asks when.
+    @Test func whoComesBackByThemselvesIsLeftAlone() async {
+        let film = request(.stopped, prompt: "Videoyu izleyip ne düşündüğünü söyler misin?", summary: "Video hazır.")
+        let (c, _) = start(film, Interpretation(.later, reply: "Tamam, izleyince haber verirsin."))
+        _ = await c.open()
+        let s = await say(c, "Tamam, izleyip haber vereceğim.")
+        #expect(s.commit == nil && s.endsCall && s.putsOff == .promise && s.text == "Tamam, izleyince haber verirsin.")
+        // The model takes it for a report: it is passed on, but still nobody calls.
+        let (d, _) = start(film, Interpretation(.tell, reply: "Tamam, bekliyorum."))
+        _ = await d.open()
+        let told = await say(d, "Tamam, izleyip haber vereceğim.")
+        #expect(told.commit?.verdict == .instruct && told.putsOff == .promise)
+        for (words, isPromise) in [("Ben sana haber vereceğim, kapatıyorum şimdi.", true), ("Şimdi test edip sana haber vereceğim.", true), ("Bakıp dönerim.", true), ("Sana yazarım.", true),
+                                   ("Bitince haber ver.", false), ("Çok beğendim.", false), ("Haber verecek misin?", false)] { #expect(Lexicon.promises(words) == isPromise, "\(words)") }
+        // They stay on the line: silence, not the question once more. The yes that follows needs no second one.
+        let (e, _) = start(form, Interpretation(.tell, reply: "Tamam.", isDone: false), Interpretation(.approve))
+        _ = await e.open()
+        let wait = await say(e, "Bir saniye okuyorum.")
+        #expect(wait.text == "Tamam, bekliyorum." && wait.expects == .reply && wait.putsOff == nil)
+        #expect(await say(e, "Evet, onaylıyorum.").commit?.verdict == .allow)
+    }
+
     @Test func lowCommitsAtOnce() async {
         let (c, _) = start(request(.call, risk: .low, prompt: "Yeni logoyu beğendin mi?"))
         _ = await c.open()
         #expect(await say(c, "Evet.").commit?.verdict == .allow)
     }
 
-    /// What cannot be taken back is read out once, and the yes to that counts. Nobody is sent to the screen.
+    /// What cannot be taken back is read out once when the question was not heard to its end, and the yes to that counts. Nobody is sent to the screen.
     @Test func highIsReadOutOnceAndTheYesCounts() async {
         let cases: [(EraRequest, String)] = [
             (request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?"), "Eski tabloyu siliyorum."),
@@ -75,7 +195,7 @@ private actor FakeInterpreter: Interpreter {
             for (first, second) in [("Evet.", "Evet."), ("Onaylıyorum.", "Onaylıyorum."), ("Evet, onaylıyorum.", "Evet, sil.")] where !(r.kind == .plan && second == "Evet, sil.") {
                 let (c, i) = start(r)
                 _ = await c.open()
-                let readBack = await say(c, first)
+                let readBack = await sayEarly(c, first)
                 #expect(readBack.commit == nil && readBack.expects == .confirmation && readBack.text == "\(statement) Onaylıyor musun?")
                 let end = await say(c, second)
                 #expect(end.commit?.verdict == .allow && end.expects == .nothing && !end.text.contains("ekran"))
@@ -130,8 +250,10 @@ private actor FakeInterpreter: Interpreter {
             _ = await c.open()
             let first = await say(c, words)
             #expect(first.commit == nil)
-            if first.expects != .confirmation { #expect(await say(c, "Evet.").expects == .confirmation) }
-            let second = await say(c, words)
+            let (d, _) = start(r, Interpretation(.approve), Interpretation(.approve))
+            _ = await d.open()
+            #expect(await sayEarly(d, "Evet.").expects == .confirmation)
+            let second = await say(d, words)
             #expect(second.commit == nil && second.expects == .confirmation)
         }
     }
@@ -179,7 +301,7 @@ private actor FakeInterpreter: Interpreter {
         for r in [request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?"), request(.permission, risk: .high, detail: "rm tablo", tool: "Bash")] {
             let (c, _) = start(r, Interpretation(.approve))
             _ = await c.open()
-            _ = await say(c, "Evet.")
+            _ = await sayEarly(c, "Evet.")
             #expect(await say(c, words).commit?.verdict == .allow, "\(words)")
         }
     }
@@ -189,7 +311,7 @@ private actor FakeInterpreter: Interpreter {
     func noYesToTheReadBack(_ words: String) async {
         let (c, _) = start(request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?"), Interpretation(.approve))
         _ = await c.open()
-        _ = await say(c, "Evet.")
+        _ = await sayEarly(c, "Evet.")
         let s = await say(c, words)
         #expect(s.commit == nil && s.expects == .confirmation, "\(words)")
     }
@@ -198,7 +320,7 @@ private actor FakeInterpreter: Interpreter {
     @Test func onlyThatOneIsNoYesToTwoSteps() async {
         let (c, _) = start(request(.call, risk: .high, prompt: "Eski tabloyu sileyim mi? Yeni sürümü yayınlayayım mı?"), Interpretation(.approve), Interpretation(.approve))
         _ = await c.open()
-        _ = await say(c, "Onaylıyorum ikisini.")
+        _ = await sayEarly(c, "Onaylıyorum ikisini.")
         let end = await say(c, "Evet sadece onu sil.")
         #expect(end.commit == Outcome(verdict: .instruct, text: "Onaylıyorum ikisini. [Telefonda okundu ve kullanıcı onayladı: “Eski tabloyu siliyorum.”] [Onaylanmadı: “Yeni sürümü yayınlıyorum.” Bunu yapma; gerekiyorsa ayrıca sor.]", spoken: true))
     }
@@ -211,7 +333,7 @@ private actor FakeInterpreter: Interpreter {
             // No model is needed for it.
             let (c, i) = start(request(kind, risk: .high, prompt: two))
             _ = await c.open()
-            #expect(await say(c, "Evet.").text.hasPrefix("Eski tabloyu silip yeni sürümü yayınlıyorum."))
+            #expect(await sayEarly(c, "Evet.").text.hasPrefix("Eski tabloyu silip yeni sürümü yayınlıyorum."))
             let end = await say(c, words)
             #expect(end.commit?.verdict == .instruct && end.text == "Tamam, yalnızca şunu onayladın: Eski tabloyu siliyorum. Gerisini yapmıyorum.", "\(words)")
             #expect(end.commit?.text?.contains("onayladı: “Eski tabloyu siliyorum.”]") == true && end.commit?.text?.contains("[Onaylanmadı: “Yeni sürümü yayınlıyorum.”") == true)
@@ -223,7 +345,7 @@ private actor FakeInterpreter: Interpreter {
     func aYesThatNamesNothingOrAllIsForAll(_ words: String) async {
         let (c, _) = start(request(.stopped, risk: .high, prompt: two), Interpretation(.approve))
         _ = await c.open()
-        _ = await say(c, "Evet.")
+        _ = await sayEarly(c, "Evet.")
         let end = await say(c, words)
         #expect(end.commit?.verdict == .allow && end.commit?.text?.contains("Onaylanmadı") == false, "\(words)")
     }
@@ -405,7 +527,7 @@ private actor FakeInterpreter: Interpreter {
         for r in [form, request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?")] {
             let (c, _) = start(r)
             _ = await c.open()
-            let readBack = await say(c, "Evet.")
+            let readBack = await sayEarly(c, "Evet.")
             for echo in ["Onaylıyorum.", "Onaylıyor.", "Onaylıyor musunuz?"] {
                 let s = await c.hear(wav: URL(fileURLWithPath: "/" + echo), over: readBack.text)
                 #expect(s.resumes && s.commit == nil, "\(echo)")
@@ -514,7 +636,7 @@ private actor FakeInterpreter: Interpreter {
     func anImpatientYesIsAYes(_ words: String) async {
         let (c, _) = start(request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?"), Interpretation(.approve))
         _ = await c.open()
-        _ = await say(c, "Evet.")
+        _ = await sayEarly(c, "Evet.")
         #expect(await say(c, words).commit?.verdict == .allow)
         #expect(!Lexicon.hasNegation(words))
         for no in ["Sakın sorma, silme.", "Merak etme, silmem.", "Durma işlemini yapma.", "Başka tablo yok, silme."] { #expect(Lexicon.hasNegation(no), "\(no)") }
@@ -559,7 +681,7 @@ private actor FakeInterpreter: Interpreter {
     @Test func whatWasMissedIsSaidOnce() async {
         let (c, i) = start(request(.stopped, risk: .high, prompt: "Eski tabloyu sileyim mi?"))
         _ = await c.open()
-        let readBack = await say(c, "Evet.")
+        let readBack = await sayEarly(c, "Evet.")
         for words in ["Ne dedin?", "Pardon, duyamadım.", "Bir daha söyler misin?"] { #expect(await say(c, words).text == readBack.text) }
         #expect(await i.turns.isEmpty)
     }
@@ -570,7 +692,7 @@ private actor FakeInterpreter: Interpreter {
         _ = await c.open()
         #expect(await say(c, "Bu ne işe yarıyor?").text.hasSuffix("İleteyim mi?"))
         #expect(await say(c, "Hayır.").text == "Tamam, onu iletmiyorum. İzin veriyor musun?")
-        #expect(await say(c, "Evet.").text.hasSuffix("izin veriyorsun. Onaylıyor musun?"))
+        #expect(await say(c, "Evet.").commit?.verdict == .allow)
     }
 
     /// "Üç" chose the third option, "4 sütun".
@@ -649,7 +771,6 @@ private actor FakeInterpreter: Interpreter {
         _ = await c.open()
         let s = await say(c, "Son başvuru ne zaman?")
         #expect(s.text == "Bunu şu an bilmiyorum, not aldım. Formu Ahmet Bey'e göndereyim mi?" && s.commit == nil)
-        #expect(await say(c, "Evet.").expects == .confirmation)
         let end = await say(c, "Evet.")
         #expect(end.commit?.verdict == .allow && end.commit?.text?.contains("Son başvuru ne zaman, bakıp bana yaz.") == true)
     }
@@ -804,7 +925,7 @@ private actor FakeInterpreter: Interpreter {
         for r in [form, request(.permission, detail: "npm install three", tool: "Bash"), request(.permission, risk: .high, detail: "rm x", tool: "Bash")] {
             let (c, _) = start(r)
             _ = await c.open()
-            #expect(await say(c, "Evet.").expects == .confirmation)
+            #expect(await sayEarly(c, "Evet.").expects == .confirmation)
             let s = await say(c, "Hayır.")
             #expect(s.commit?.verdict == .deny && s.text == "Tamam, yapmıyorum.")
         }
@@ -815,7 +936,7 @@ private actor FakeInterpreter: Interpreter {
         for (r, words) in [(request(.stopped, risk: .high, prompt: "Bu tabloları kaldıralım mı?", detail: "3 tablo var."), "Evet."), (form, "Doğru.")] {
             let (c, _) = start(r)
             _ = await c.open()
-            let readBack = await say(c, "Evet.")
+            let readBack = await sayEarly(c, "Evet.")
             #expect(readBack.expects == .confirmation)
             #expect(await c.hear(wav: URL(fileURLWithPath: "/" + words), over: readBack.text).commit?.verdict == .allow, "\(readBack.text)")
         }
@@ -864,7 +985,7 @@ private actor FakeInterpreter: Interpreter {
     @Test func correctionAtTheReadBackReplacesThePlan() async {
         let (c, i) = start(form, Interpretation(.approve), Interpretation(.instruct, instruction: "Formu Mehmet Bey'e gönder."))
         _ = await c.open()
-        _ = await say(c, "Evet.")
+        _ = await sayEarly(c, "Evet.")
         // The model's word is not enough to confirm.
         let vague = await say(c, "Hadi bakalım.")
         #expect(vague.commit == nil && vague.expects == .confirmation)
@@ -957,7 +1078,7 @@ private actor FakeInterpreter: Interpreter {
         let (d, _) = start(form, nil)
         _ = await d.open()
         let yes = await say(d, "Evet.")
-        #expect(yes.expects == .confirmation && yes.problem == nil)
+        #expect(yes.commit?.verdict == .allow && yes.problem == nil)
     }
 
     @Test func choices() async {
@@ -1079,8 +1200,7 @@ private actor FakeInterpreter: Interpreter {
         #expect(await say(c, "Önce testleri yaz.").commit?.verdict == .instruct)
         let (d, _) = start(request(.plan, summary: "Ekran eklenecek."))
         _ = await d.open()
-        #expect(await say(d, "Onaylıyorum.").text.hasPrefix("Planı onaylıyorsun"))
-        #expect(await say(d, "Evet.").commit?.verdict == .allow)
+        #expect(await say(d, "Onaylıyorum.").commit?.verdict == .allow)
     }
 
     @Test func stoppedAlwaysCarriesText() async {

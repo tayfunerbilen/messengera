@@ -86,6 +86,15 @@ enum Demo {
             if screen == "info" { m.store.update { if var i = $0.sessions[site] { i.isInBackground = true; $0.apply(.session(i)) } } }
             if screen.hasSuffix("files") { fillFiles(m, site) }
             if screen == "info-calls" { m.mute(site, until: .distantFuture) }
+        case "git", "git-long", "git-clean", "git-idle", "git-list", "info-git", "info-git-changes", "info-git-file":
+            let long = screen == "git-long"
+            let git = GitState(branch: long ? "ozellik/ana-sayfa-yeni-tasarim" : "main", files: 4, added: 42, removed: 7, unpushed: 2, page: "https://github.com/demir/ana-sayfa", changes: [
+                GitChange(path: "src/pages/AnaSayfa.tsx", kind: .changed, added: 21, removed: 5), GitChange(path: "src/components/Afis.tsx", kind: .new, added: 18),
+                GitChange(path: "src/styles/renkler.css", kind: .changed, added: 3, removed: 1), GitChange(path: "README.md", kind: .changed, removed: 1)])
+            m.store.setGit(screen == "git-clean" ? GitState(branch: "main", unpushed: 0) : git, of: site)
+            if screen == "info-git-file" { m.showDemoGit(site, "src/pages/iade.ts") }
+            if ["git", "git-list", "git-long"].contains(screen) { act(site, "working", in: m) }
+            if screen == "git-list" { act(invoice, "steps", in: m) } else { m.chat = site }
         case "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
         case "typing", "typing-list":
             m.store.update { $0.apply(.session(SessionInfo(id: done, name: "Yedekleme betiği", project: "yedek", isEnabled: true, isOnline: true))) }

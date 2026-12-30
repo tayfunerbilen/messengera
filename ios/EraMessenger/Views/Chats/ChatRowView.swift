@@ -11,7 +11,7 @@ struct ChatRowView: View {
         let isLarge = typeSize.isAccessibilitySize
         let head = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.m))
         HStack(alignment: .top, spacing: Space.l) {
-            Avatar(id: row.id, name: row.name, size: isLarge ? AvatarSize.call : AvatarSize.row, presence: row.isOnline ? .online : .offline)
+            Avatar(id: row.id, name: row.name, size: isLarge ? AvatarSize.call : AvatarSize.row, presence: row.presence, isAsking: row.preview.kind == .question)
                 .padding(.top, isLarge ? 0 : 3)
             VStack(alignment: .leading, spacing: Space.xs) {
                 head {
@@ -86,13 +86,13 @@ private struct PreviewLine: View {
 
     @ViewBuilder private var icon: some View {
         switch preview.kind {
-        case .question: Image(systemName: "questionmark.circle").foregroundStyle(Color.accentColor)
         case .own(let tick): if let tick { Ticks(tick: tick) }
         case .failed: Ticks(tick: .failed)
         case .voice: Image(systemName: "mic")
         case .missedCall: Image(systemName: "phone.arrow.down.left").foregroundStyle(Color.danger)
         case .call: Image(systemName: "phone")
-        case .message, .files, .typing, .draft: EmptyView()
+        // The avatar has the sign of a question.
+        case .question, .message, .files, .typing, .draft: EmptyView()
         }
         if let symbol = preview.symbol { Image(systemName: symbol) }
     }

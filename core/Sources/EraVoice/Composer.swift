@@ -73,6 +73,9 @@ struct Composer: Sendable {
         return join([prompt, options(request.choices, multiple: false)])
     }
 
+    /// The whole prompt is spoken in the opening. Of a longer one the phone reads only the beginning.
+    var asksAll: Bool { Text.speakable(request.prompt, limit: 400) == Text.speakable(request.prompt, limit: .max) }
+
     /// Question number `i` of an AskUserQuestion.
     func question(_ i: Int) -> String {
         let q = request.questions[i]
