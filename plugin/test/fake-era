@@ -4,9 +4,12 @@
 script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds before a request is made,
               "late": seconds until its reply after that, "answers": [{"match": {...}, "after": seconds,
               "status": "decided", "outcome": {...}}]}   the first unused match answers a request
-             "refused": {"name.ext": reason}, "convert": seconds until files are prepared
+             "refused": {"name.ext": reason}, "convert": seconds until files are prepared,
+             "old": a service that knows neither `activity` nor ids of the plugin,
+             "fails": {command: how many times the service is away for it},
+             "breaks": {command: how many times it does the work, but its reply gets lost}
 answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
-inbox/<messageId>.json   {"text", "requestId"?}          a chat message from the phone
+inbox/<messageId>.json   {"text", "requestId"?, "urgent"?}   a chat message from the phone
 log.jsonl                every command with its input, written when it starts
 """
 import json, os, sys, time, uuid
@@ -78,13 +81,30 @@ def fail(message, code=1):
     sys.exit(code)
 
 
+def is_turn(what, command):
+    """Whether the script wants this again: {command: times}."""
+    used = read(path(what + ".json"), {})
+    if used.get(command, 0) >= script().get(what, {}).get(command, 0):
+        return False
+    write(path(what + ".json"), {**used, command: used.get(command, 0) + 1})
+    return True
+
+
 def main():
     command = sys.argv[2] if sys.argv[1:2] == ["plugin"] else None
     data = json.load(sys.stdin)
     log(command, data)
     if script().get("down"):
         fail("Messengera servisi çalışmıyor.", 3)
+    if is_turn("fails", command):
+        fail("Messengera servisi çalışmıyor.", 3)
+    if command == "activity" and script().get("old"):
+        fail("Bilinmeyen komut: plugin.activity")
+    if command == "activity":
+        return {}
     if command == "session":
+        if data.get("endReason") and not script().get("old"):
+            close("cancelled", lambda r: r["input"]["sessionId"] == data["sessionId"])
         return {"enabled": data["enabled"], "phonePaired": script().get("paired", True)}
     if command == "request":
         if script().get("refuse") or not script().get("paired", True):
@@ -93,8 +113,9 @@ def main():
         if data["kind"] == "stopped":
             # Like the service: the session moved on, so its older question is history.
             close("cancelled", lambda r: r["input"]["kind"] == "stopped" and r["input"]["sessionId"] == data["sessionId"])
-        rid = str(uuid.uuid4())
-        write(path("request", rid + ".json"), {"at": time.time(), "status": "open", "input": data, "answer": answer_for(data)})
+        rid = str(uuid.uuid4()) if script().get("old") else data["requestId"]
+        if read(path("request", rid + ".json")) is None:
+            write(path("request", rid + ".json"), {"at": time.time(), "status": "open", "input": data, "answer": answer_for(data)})
         time.sleep(script().get("late", 0))
         return {"requestId": rid}
     if command in ("wait", "inbox"):
@@ -108,7 +129,9 @@ def main():
             else:
                 names = sorted(n for n in os.listdir(path("inbox")) if n.endswith(".json"))
                 if names:
-                    return {"messages": [{"id": n[:-5], **read(path("inbox", n))} for n in names]}
+                    messages = [{"id": n[:-5], **(read(path("inbox", n)) or {})} for n in names]
+                    urgent = [m["id"] for m in messages if m.pop("urgent", False)]
+                    return {"messages": [m for m in messages if "text" in m], **({"urgent": urgent} if urgent else {})}
             if os.getppid() == 1 or script().get("down"):
                 sys.exit(3)
             time.sleep(0.1)
@@ -117,7 +140,7 @@ def main():
         close(data["reason"], lambda r: data.get("sessionId", r["input"]["sessionId"]) == r["input"]["sessionId"], data.get("requestId"))
         return {}
     if command == "message":
-        return {"messageId": str(uuid.uuid4())}
+        return {"messageId": str(uuid.uuid4()) if script().get("old") else data["messageId"]}
     if command == "files":
         if not script().get("paired", True):
             fail("Eşleşmiş telefon yok. Önce: era pair")
@@ -138,10 +161,13 @@ def main():
         log("files-result", {"files": data["files"], "refused": refused})
         return {"messageIds": [str(uuid.uuid4()) for _ in range(0, taken, 10)], "refused": refused}
     if command == "ack":
-        if data["delivered"] and os.path.exists(path("inbox", data["messageId"] + ".json")):
+        if (data["delivered"] or data.get("reason")) and os.path.exists(path("inbox", data["messageId"] + ".json")):
             os.remove(path("inbox", data["messageId"] + ".json"))
         return {}
     fail("unknown command")
 
 
-print(json.dumps(main(), ensure_ascii=False))
+reply = main()
+if is_turn("breaks", sys.argv[2]):
+    sys.exit(1)
+print(json.dumps(reply, ensure_ascii=False))

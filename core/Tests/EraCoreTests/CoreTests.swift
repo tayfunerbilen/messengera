@@ -152,6 +152,32 @@ import Testing
         #expect(pieces.envelope < 4_000)
     }
 
+    // MARK: Words of a newer version
+
+    @Test func unknownWordsAreHarmless() throws {
+        func session(_ s: String) throws -> SessionInfo { try EraJSON.decode(SessionInfo.self, from: Data(#"{"id":"s","name":"n","project":"p","isEnabled":true,"isOnline":false,"lastActivityAt":1\#(s)}"#.utf8)) }
+        let old = try session("")
+        #expect(old.activity == nil && old.absence == nil && old.isWorking == nil)
+        #expect(try session(#","absence":{"reason":"closed","since":5}"#).absence == SessionAbsence(reason: .closed, since: 5))
+        #expect(try session(#","absence":{"reason":"onHoliday","since":5}"#).absence == nil)
+        let a = try #require(try session(#","activity":{"sessionId":"s","phase":"dreaming","cause":"weather","since":1,"at":2,"rev":3}"#).activity)
+        #expect(a.phase == .working && a.cause == nil && a.rev == 3)
+
+        func chat(_ s: String) throws -> ChatMessage { try EraJSON.decode(ChatMessage.self, from: Data(#"{"id":"m","sessionId":"s","author":"user","text":"t","attachments":[],"delivery":"failed","isSpoken":false,"createdAt":1\#(s)}"#.utf8)) }
+        #expect(try chat("").failure == nil)
+        let m = try chat(#","failure":"tooLarge","stage":"file""#)
+        #expect(m.failure == .tooLarge && m.stage == .file)
+        let new = try chat(#","failure":"moonPhase","stage":"dancing""#)
+        #expect(new.failure == nil && new.stage == nil && new.text == "t")
+    }
+
+    @Test func activityAndUrgencyTravel() throws {
+        let all: [Message] = [.activity(SessionActivity(sessionId: "s", phase: .waitingAtMac, text: "x", cause: .permission, until: 9, since: 1, at: 2, rev: 3)),
+                              .chatUrgent(ChatUrgent(sessionId: "s", messageId: "m"))]
+        for m in all { #expect(try EraJSON.decode(Message.self, from: EraJSON.encode(m)) == m) }
+        #expect(SessionActivity.Phase.allCases.count == 10)
+    }
+
     // MARK: Relay client without a relay
 
     func client(_ file: URL, log: @escaping @Sendable (String) -> Void = { _ in }) throws -> RelayClient {

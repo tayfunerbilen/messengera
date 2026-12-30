@@ -39,7 +39,7 @@ actor DevPhone {
     private struct Command: Decodable {
         var cmd: String
         var id: JSONValue?
-        var url, reason, wav, text, requestId, verdict, choiceId, sessionId, attachmentId, actionHash, decisionId, callId, quote, quoteText, image, name: String?
+        var url, reason, wav, text, requestId, verdict, choiceId, sessionId, attachmentId, actionHash, decisionId, callId, messageId, quote, quoteText, image, name: String?
         var pinned, over, live: Bool?
         var answers: [String: [String]]?
         var biometric: Bool?
@@ -144,10 +144,12 @@ actor DevPhone {
         switch e {
         case .connected:
             emit("connected")
-            try? await client?.send(.hello(saved.hello))
+            _ = try? await client?.send(.hello(saved.hello))
         case .disconnected: emit("disconnected")
         case .unauthorized: emit("unauthorized")
         case .peer(let online): emit("peer", ["online": .bool(online)])
+        case .stored(let id): emit("stored", ["envelopeId": .string(id)])
+        case .refused(let id, let reason): emit("refused", ["envelopeId": .string(id), "reason": .string(reason)])
         case .message(let m):
             switch m {
             case .snapshot(let s): requests = Dictionary(s.requests.map { ($0.id, $0) }) { $1 }
@@ -262,6 +264,9 @@ actor DevPhone {
             return ["file": .string(file.path), "size": .int(Int64(data.count))]
         case "hello": try await send(.hello(saved.hello))
         case "sync": try await send(.syncRequest)
+        case "urgent":
+            guard let s = c.sessionId, let m = c.messageId else { throw EraFailure("sessionId and messageId are required") }
+            try await send(.chatUrgent(ChatUrgent(sessionId: s, messageId: m)))
         case "connect": await connect()
         case "disconnect": await disconnect(); emit("disconnected")
         case "sleep": try await Task.sleep(for: .seconds(c.seconds ?? 1))

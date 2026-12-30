@@ -12,6 +12,7 @@ struct MessageMenu: View {
     var files: [Attachment] = []
 
     private var text: String { words ?? message.text }
+    private var shown: [Attachment] { words == nil ? message.attachments : files }
     private var photos: [Attachment] { message.voice == nil && words == nil ? message.attachments.filter { $0.kind == .image } : [] }
 
     var body: some View {
@@ -24,7 +25,7 @@ struct MessageMenu: View {
             Button("Yanıtla", systemImage: "arrowshape.turn.up.left") { model.reply(to: message) }
             copy
             share
-            if message.author != .user { SaveButtons(files: words == nil ? message.attachments : files) }
+            if message.author != .user { SaveButtons(files: shown) }
             Divider()
             if model.store.thread(message.sessionId).pinned.contains(where: { $0.id == message.id }) {
                 Button("Sabitlemeyi kaldır", systemImage: "pin.slash") { model.setPinned(false, message: message.id, in: message.sessionId) }
@@ -43,8 +44,8 @@ struct MessageMenu: View {
     }
 
     @ViewBuilder private var share: some View {
-        if words == nil, !message.attachments.isEmpty {
-            ShareFilesButton(files: message.attachments)
+        if !shown.isEmpty {
+            ShareFilesButton(files: shown)
         } else if !text.isEmpty {
             ShareLink(item: text) { Label("Paylaş", systemImage: "square.and.arrow.up") }
         }

@@ -238,13 +238,6 @@ export function windowDraft(form?: { server: string; message: string }): Draft {
   }
 }
 
-/** A turn that a usage limit or an API error ended. It asks nothing: a line in the chat says so. */
-export function failedNote(kind: string, details = ''): string {
-  if (kind !== 'rate_limit') return 'Claude bir hatadan dolayı durdu.'
-  const until = resetTime(details)
-  return until ? `Kullanım sınırına ulaşıldı. ${until} devam eder.` : 'Kullanım sınırına ulaşıldı.'
-}
-
 export const sentence = (words: string) => `${words.replace(/[.\s]*$/, '')}.`
 
 /** The line about files that do not reach the phone. Some reasons name the file themselves. */
@@ -252,20 +245,6 @@ export function refusedNote(refused: readonly RefusedFile[]): string | undefined
   if (refused.length === 0) return undefined
   const reasons = refused.map(({ file, reason }) => sentence(reason.includes(file) ? reason : `${file}: ${reason}`))
   return `${refused.length === 1 ? 'Bir' : refused.length} dosya gönderilemedi. ${reasons.join(' ')}`
-}
-
-/** "resets 3pm" → "15.00'te". Undefined for another day: the hour alone would be wrong. */
-function resetTime(details: string): string | undefined {
-  const [, hour, minute = '00', half] = /\bresets?(?: at)? (\d{1,2})(?::(\d{2}))? ?([ap]m)?\b/i.exec(details) ?? []
-  if (hour === undefined || (half === undefined && !details.includes(`${hour}:${minute}`))) return undefined
-  const h = half ? (Number(hour) % 12) + (half.toLowerCase() === 'pm' ? 12 : 0) : Number(hour)
-  const m = Number(minute)
-  if (h > 23 || m > 59) return undefined
-  // The ending follows the number that is said last.
-  const last = m || h
-  const ones = ['da', 'de', 'de', 'te', 'te', 'te', 'da', 'de', 'de', 'da']
-  const tens = ['da', 'da', 'de', 'da', 'ta', 'de']
-  return `${String(h).padStart(2, '0')}.${minute}'${last % 10 ? ones[last % 10] : tens[last / 10]}`
 }
 
 /**

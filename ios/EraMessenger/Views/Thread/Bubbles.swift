@@ -208,7 +208,7 @@ private struct MessageContent: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 if !photos.isEmpty { PhotoGrid(photos: photos, session: message.sessionId).padding(Space.s) }
-                QuoteStack {
+                QuoteStack(isWide: !photos.isEmpty) {
                     if let quote = message.quote {
                         Button { model.store.thread(message.sessionId).target = quote.messageId } label: {
                             QuoteView(quote: quote, agentName: name, place: .bubble(isOwn: isMine))

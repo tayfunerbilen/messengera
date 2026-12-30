@@ -81,9 +81,9 @@ private struct VideoLength: View {
 }
 
 extension View {
-    /// White on a shade of its own.
+    /// White on a shade of its own. Two of them stand side by side on a tall video, so they do not grow without end.
     func overPhoto() -> some View {
-        foregroundStyle(.white).padding(.horizontal, Space.m).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule)
+        dynamicTypeSize(...DynamicTypeSize.accessibility1).foregroundStyle(.white).padding(.horizontal, Space.m).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule)
     }
 
     /// `ImageViewer` grows out of this view and goes back to it.

@@ -64,7 +64,7 @@ import Testing
         p.seek("a", to: 7, of: 8)
         #expect(p.position("a") == 8)
         var rates: [Float] = []
-        for _ in 0..<3 { p.nextRate(); rates.append(p.rate) }
+        for _ in 0..<3 { p.nextRate("a", isFile: false); rates.append(p.rate("b", isFile: false)) }
         #expect(rates == [1.5, 2, 1])
         #expect(VoicePlayer.rateKey != Voices.rateKey, "calls have a speed of their own")
     }

@@ -1,5 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
+import type { Activity } from './activity'
+
 export type Verdict = 'allow' | 'deny' | 'answer' | 'instruct'
 
 /** The user's decision, as `era plugin wait` prints it. */
@@ -35,29 +37,39 @@ export type Draft = {
   yesLabel?: string
 }
 
-export type InboxMessage = { id: string; text: string; requestId?: string }
+/** `at`: when it was written, if the service says so. */
+export type InboxMessage = { id: string; text: string; requestId?: string; at?: number }
 
 /** A file the service did not take. `file` is its name, `reason` a Turkish sentence. */
 export type RefusedFile = { file: string; reason: string }
 
-type Commands = {
-  session: [{ sessionId: string; cwd: string; enabled: boolean; online: boolean; working: boolean }, { enabled: boolean; phonePaired: boolean }]
-  request: [Draft & { sessionId: string; cwd: string }, { requestId: string }]
+export type Commands = {
+  /** `working` is only for a service that does not know `activity`. `endReason` comes with `online: false`: the service takes all requests of the session back. */
+  session: [
+    { sessionId: string; cwd: string; enabled: boolean; online: boolean; working?: boolean; endReason?: 'closed' | 'reload' },
+    { enabled: boolean; phonePaired: boolean },
+  ]
+  activity: [Activity & { sessionId: string; cwd: string }, object]
+  /** The same `requestId` again changes nothing and gets the same reply. An older service makes an id of its own. */
+  request: [Draft & { sessionId: string; cwd: string; requestId?: string }, { requestId: string }]
   wait: [
     { requestId: string; timeoutMs: number },
     { status: 'waiting' | 'expired' | 'cancelled' | 'resolvedLocally' } | { status: 'decided'; outcome: Outcome },
   ]
   /** `by: 'chat'`: a message from the phone's chat was taken as the answer. */
   cancel: [({ requestId: string } | { sessionId: string }) & { reason: 'resolvedLocally' | 'cancelled'; by?: 'chat' }, object]
-  inbox: [{ sessionId: string; timeoutMs: number }, { messages: InboxMessage[] }]
+  /** `urgent`: waiting messages that Claude shall read now, whatever it does. */
+  inbox: [{ sessionId: string; timeoutMs: number }, { messages: InboxMessage[]; urgent?: string[] }]
   /**
    * Claude's own words for the chat on the phone. They ask nothing and never ring. `isLast`: the end of a turn.
    * `isNote`: not Claude's words but something about the session, shown between the messages. An older service shows it as a message.
+   * `messageId` works like `requestId`.
    */
-  message: [{ sessionId: string; cwd: string; text: string; isLast?: boolean; isNote?: boolean }, { messageId: string }]
+  message: [{ sessionId: string; cwd: string; text: string; isLast?: boolean; isNote?: boolean; messageId?: string }, { messageId: string }]
   /** Files for the chat on the phone. Answered once they are prepared, which takes a minute or more for a video. `isHere`: the user reads there now. */
   files: [{ sessionId: string; cwd: string; files: string[]; text?: string; isHere: boolean }, { messageIds: string[]; refused: RefusedFile[] }]
-  ack: [{ messageId: string; delivered: boolean }, object]
+  /** `delivered: true`: Claude has read it. */
+  ack: [{ messageId: string; delivered: boolean; reason?: 'refused' }, object]
 }
 
 /** `missing`: no era binary. `down`: the service is not running. `unpaired`: it runs, but there is no phone. */
@@ -70,6 +82,13 @@ export type Reply<T> = { value: T; failure?: undefined; reason?: undefined } | {
 export const WAIT_MS = 540_000
 
 const SERVICE_IS_DOWN = 3
+
+/** `isOld`: it does not know `activity`. Then it does not know a repeated message by its id either. */
+export const service = { isOld: false }
+
+export const newId = () =>
+  globalThis.crypto?.randomUUID?.() ??
+  'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16))
 
 let binary: string | undefined
 
@@ -111,6 +130,19 @@ function refusal(stdout: string): string | undefined {
   }
 }
 
+/** Nothing in a hook waits for these, and a slow service must not keep a finished turn open. */
+const IN_BACKGROUND = ['activity', 'message', 'ack']
+const TIMEOUT_MS = 20_000
+
+/** `runLong` for a command that should be short. */
+async function runAside($: EngineInterface, argv: string[], input: string) {
+  const late = new AbortController()
+  const timer = $.clock.after(TIMEOUT_MS, () => late.abort())
+  const ran = await runLong($, argv, input, late.signal).finally(() => timer.cancel())
+  if (late.signal.aborted) throw new Error('timed out')
+  return ran
+}
+
 /**
  * Runs `era plugin <command>`. Never throws: a failure must leave Claude Code's own behaviour in place.
  * `signal` ends a command that waits.
@@ -125,10 +157,13 @@ export async function era<C extends keyof Commands>(
   if (path === undefined) return { failure: 'missing' }
   const argv = [path, 'plugin', command]
   try {
-    const ran =
-      'timeoutMs' in input || command === 'files'
-        ? await runLong($, argv, JSON.stringify(input), signal)
-        : await $.process.run(argv, { stdin: JSON.stringify(input), timeoutMs: 20_000 })
+    // The service prepares the files of a call before it answers.
+    const isLong = 'timeoutMs' in input || command === 'files' || ('images' in input && input.images !== undefined && input.images.length > 0)
+    const ran = isLong
+      ? await runLong($, argv, JSON.stringify(input), signal)
+      : IN_BACKGROUND.includes(command)
+        ? await runAside($, argv, JSON.stringify(input))
+        : await $.process.run(argv, { stdin: JSON.stringify(input), timeoutMs: TIMEOUT_MS })
     if (ran.exitCode === 0) return { value: JSON.parse(ran.stdout) }
     if (signal?.aborted) return { failure: 'error' }
     $.ui.log(`era plugin ${command}: exit ${ran.exitCode} ${ran.stderr.slice(0, 200)}`, { to: 'debug' })
@@ -159,17 +194,20 @@ export async function rest($: EngineInterface, tries: number) {
 export async function cancelRequest($: EngineInterface, requestId: string, reason: 'resolvedLocally' | 'cancelled', by?: 'chat') {
   let errors = 0
   for (let tries = 0; errors < 15; tries++) {
-    const { failure } = await era($, 'cancel', { requestId, reason, by })
-    if (failure === undefined || failure === 'missing') return
+    const { failure, reason: refusal } = await era($, 'cancel', { requestId, reason, by })
+    if (failure === undefined || failure === 'missing' || refusal !== undefined) return
     if (failure !== 'down') errors += 1
     await rest($, tries)
   }
 }
 
-/** Bridges a restart of the service, for about a minute. */
-async function insist<C extends keyof Commands>($: EngineInterface, command: C, input: Commands[C][0], most = 30) {
+/** Nobody knows whether the service got it: it is down, the connection broke, or it was too slow. */
+export const isOpen = ({ failure, reason }: Reply<unknown>) => failure === 'down' || (failure !== undefined && failure !== 'unpaired' && reason === undefined && !service.isOld)
+
+/** Repeats a command that the service knows again by its id until it is taken or refused; bridges a restart for about an hour. */
+export async function insist<C extends 'message' | 'ack'>($: EngineInterface, command: C, input: Commands[C][0]) {
   let reply = await era($, command, input)
-  for (let tries = 1; reply.failure === 'down' && tries < most; tries++) {
+  for (let tries = 1; isOpen(reply) && tries < 270; tries++) {
     await rest($, tries)
     reply = await era($, command, input)
   }
@@ -178,12 +216,17 @@ async function insist<C extends keyof Commands>($: EngineInterface, command: C, 
 
 /** Puts Claude's answer into the chat on the phone. */
 export async function sendMessage($: EngineInterface, message: Commands['message'][0]) {
-  await insist($, 'message', message)
+  await insist($, 'message', { messageId: newId(), ...message })
 }
 
-/** Puts files into the chat on the phone. */
-export async function sendFiles($: EngineInterface, files: Commands['files'][0], most?: number) {
-  return insist($, 'files', files, most)
+/** Puts files into the chat on the phone. Bridges a restart of the service, for about a minute. */
+export async function sendFiles($: EngineInterface, files: Commands['files'][0], most = 30) {
+  let reply = await era($, 'files', files)
+  for (let tries = 1; reply.failure === 'down' && tries < most; tries++) {
+    await rest($, tries)
+    reply = await era($, 'files', files)
+  }
+  return reply
 }
 
 /**

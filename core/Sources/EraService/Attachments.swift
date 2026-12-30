@@ -67,12 +67,14 @@ public enum Attachments {
     /// Everything else gets the type that the system knows for its extension.
     static let documents: [String: String] = [
         "pdf": "application/pdf", "txt": "text/plain", "log": "text/plain", "md": "text/markdown", "csv": "text/csv",
-        "json": "application/json", "html": "text/html", "svg": "image/svg+xml", "ts": "text/plain",
+        "json": "application/json", "html": "text/html", "svg": "image/svg+xml", "ts": "text/plain", "mts": "text/plain",
         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ]
-    private static let videos: Set = ["mp4", "m4v", "mov", "qt", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "m2v", "3gp", "3g2", "ogv", "mts", "m2ts"]
+    private static let videos: Set = ["mp4", "m4v", "mov", "qt", "webm", "mkv", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "m2v", "3gp", "3g2", "ogv", "m2ts"]
+    /// Recordings of a television or a camera, but also TypeScript.
+    private static let streamsOrText: Set = ["ts", "mts"]
     private static let sounds: Set = ["mp3", "m4a", "m4b", "aac", "wav", "wave", "aif", "aiff", "aifc", "caf", "flac", "ogg", "oga", "opus", "wma", "amr", "ac3", "mka", "au"]
     private static let pictures: Set<String> = Set((CGImageSourceCopyTypeIdentifiers() as? [String] ?? []).compactMap { UTType($0) }.filter { $0.conforms(to: .image) }
         .flatMap { $0.tags[.filenameExtension] ?? [] })
@@ -92,29 +94,30 @@ public enum Attachments {
         static let tooLarge = Refusal("Dosya çok büyük; en fazla 14 MB gönderilebilir.")
     }
 
-    enum Sort { case picture, video, sound, other }
+    enum Sort: String, Codable, Sendable { case picture, video, sound, other }
     struct Checked { var url: URL; var sort: Sort; var isHidden: Bool }
 
     /// All or nothing: one bad file is an error.
-    public static func prepare(paths: [String], cwd: String?, home: EraHome) async throws -> [LocalFile] {
-        guard paths.count <= maxCount else { throw EraFailure("En fazla \(maxCount) dosya eklenebilir.") }
-        let (files, refused) = try await take(paths: paths, cwd: cwd, home: home, isStrict: true)
+    static func prepare(_ files: [HandedFile], home: EraHome) async throws -> [LocalFile] {
+        guard files.count <= maxCount else { throw EraFailure("En fazla \(maxCount) dosya eklenebilir.") }
+        let (made, refused) = try await take(files, home: home, isStrict: true)
         guard refused.isEmpty else { throw failure(refused) }
-        return files
+        return made
     }
 
     static func failure(_ refused: [RefusedFile]) -> EraFailure { EraFailure(refused.map { "\($0.file): \($0.reason)" }.joined(separator: " ")) }
 
-    /// Checks every path first, then writes prepared copies. `isStrict`: the first bad file ends it, and nothing is made.
-    static func take(paths: [String], cwd: String?, home: EraHome, isStrict: Bool = false, ffmpeg: String? = Tools.ffmpeg()) async throws -> (files: [LocalFile], refused: [RefusedFile]) {
+    /// Writes prepared copies and uses up what was handed over. `isStrict`: the first bad file ends it, and nothing is made.
+    static func take(_ handed: [HandedFile], home: EraHome, isStrict: Bool = false, ffmpeg: String? = Tools.ffmpeg()) async throws -> (files: [LocalFile], refused: [RefusedFile]) {
+        defer { HandedFile.remove(handed, home: home) }
         var refused: [(Int, RefusedFile)] = [], good: [(Int, Checked)] = [], made: [LocalFile] = []
         func refuse(_ i: Int, _ e: any Error) throws {
             if e is CancellationError { throw e }
-            refused.append((i, RefusedFile(file: (paths[i] as NSString).lastPathComponent, reason: (e as? Refusal)?.reason ?? "Dosya hazırlanamadı.")))
+            refused.append((i, RefusedFile(file: handed[i].name, reason: (e as? Refusal)?.reason ?? "Dosya hazırlanamadı.")))
         }
         do {
-            for (i, path) in paths.enumerated() {
-                do { good.append((i, try check(path, cwd: cwd, home: home))) } catch { try refuse(i, error) }
+            for (i, file) in handed.enumerated() {
+                do { good.append((i, try file.checked(home))) } catch { try refuse(i, error) }
             }
             if !isStrict || refused.isEmpty {
                 for (i, file) in good {
@@ -145,6 +148,7 @@ public enum Attachments {
         for f in files.flatMap(\.localNames) { try? FileManager.default.removeItem(at: home.files.appendingPathComponent(f)) }
     }
 
+    /// In the program that the session started: the service itself never looks at the user's folders.
     static func check(_ path: String, cwd: String?, home: EraHome, user: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> Checked {
         let expanded = (path as NSString).expandingTildeInPath
         let base = cwd.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -161,7 +165,7 @@ public enum Attachments {
         guard !name.hasPrefix("."), !name.contains("credential"), !name.contains("secret"), !secretNames.contains(name), !secretTypes.contains(ext),
               !closed.contains(where: { url.path.hasPrefix($0 + "/") }) else { throw Refusal.secret }
 
-        let sort: Sort = videos.contains(ext) ? .video : sounds.contains(ext) ? .sound : documents[ext] == nil && (pictures.contains(ext) || Pictures.isPicture(url)) ? .picture : .other
+        let sort: Sort = videos.contains(ext) || streamsOrText.contains(ext) && isTransportStream(url) ? .video : sounds.contains(ext) ? .sound : documents[ext] == nil && (pictures.contains(ext) || Pictures.isPicture(url)) ? .picture : .other
         switch sort {
         case .picture: guard info.st_size <= maxPicture else { throw Refusal("Fotoğraf çok büyük; en fazla 60 MB olabilir.") }
         case .video, .sound: guard info.st_size <= maxMedia else { throw Refusal("Dosya çok büyük; en fazla 4 GB olabilir.") }
@@ -173,6 +177,17 @@ public enum Attachments {
         let isHidden = url.path.hasPrefix(user + "/") && trusted.map { url.path.dropFirst($0.count).contains("/.") } ?? false
         if isHidden, sort == .other { throw Refusal.secret }
         return Checked(url: url, sort: sort, isHidden: isHidden)
+    }
+
+    /// Its packets of 188 bytes, in a camera with 4 more in front, all begin with the same byte.
+    private static func isTransportStream(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        let b = [UInt8]((try? h.read(upToCount: 5 * 192)) ?? Data())
+        return [(0, 188), (4, 192)].contains { first, step in
+            let starts = stride(from: first, to: b.count, by: step)
+            return b.count >= 3 * step && starts.allSatisfy { b[$0] == 0x47 }
+        }
     }
 
     private static func load(_ file: Checked, home: EraHome, ffmpeg: String?) async throws -> Prepared {

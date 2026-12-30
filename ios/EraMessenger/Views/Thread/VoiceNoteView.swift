@@ -74,7 +74,7 @@ struct SoundTrack: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            PlayButton(id: id, failure: failure, load: load)
+            PlayButton(id: id, title: title, failure: failure, load: load)
             VStack(alignment: .leading, spacing: 1) {
                 if let title { Text(verbatim: title).font(.fileName).foregroundStyle(Color(.label)).lineLimit(1).truncationMode(.middle) }
                 PlayedWaveform(id: id, levels: levels, seconds: seconds, isOwn: isOwn).frame(height: title == nil ? 36 : 30)
@@ -87,7 +87,7 @@ struct SoundTrack: View {
                         } else {
                             PlayedTime(id: id, seconds: seconds).font(.footer).foregroundStyle(Color.meta)
                             // Below a transcript the row belongs to the speed alone, otherwise the time of the message stands at its end.
-                            if isUnderWay { SpeedButton() }
+                            if isUnderWay { SpeedButton(id: id, isFile: title != nil) }
                         }
                         if let date { Text(verbatim: "· " + date).font(.footer).foregroundStyle(Color.meta) }
                     }
@@ -99,12 +99,12 @@ struct SoundTrack: View {
         .accessibilityLabel(Text(verbatim: "\(title.map { "Ses kaydı, \($0)" } ?? "Sesli mesaj"), \(Attachment.spoken(seconds))"))
         .accessibilityValue(Text(verbatim: failure?.text ?? (isUnderWay ? CallTime.clock(Int(player.position(id))) : "")))
         .accessibilityAddTraits([.isButton, .startsMediaSession])
-        .accessibilityAction { player.toggle(id, load: load) }
+        .accessibilityAction { player.toggle(id, title: title, load: load) }
         .accessibilityAdjustableAction { direction in
             let step = direction == .increment ? 5.0 : -5
             player.seek(id, to: (player.position(id) + step) / max(seconds, 1), of: seconds)
         }
-        .accessibilityAction(named: Text(verbatim: "Hız: \(SpeedButton.name(player.rate))")) { player.nextRate() }
+        .accessibilityAction(named: Text(verbatim: "Hız: \(SpeedButton.name(player.rate(id, isFile: title != nil)))")) { player.nextRate(id, isFile: title != nil) }
     }
 
     private var player: VoicePlayer { model.player }
@@ -116,6 +116,8 @@ struct SoundTrack: View {
 struct PlayButton: View {
     @Environment(AppModel.self) private var model
     let id: String
+    /// Of a sound that Claude sent.
+    var title: String?
     var side: CGFloat = 36
     /// It could not be fetched before anybody wanted to hear it.
     var failure: ImageStore.Failure?
@@ -123,7 +125,7 @@ struct PlayButton: View {
 
     var body: some View {
         let player = model.player, isLoading = player.playing == id && player.isLoading
-        Button { player.toggle(id, load: load) } label: {
+        Button { player.toggle(id, title: title, load: load) } label: {
             Image(systemName: player.isPlaying(id) ? "pause.fill" : player.failed == id || failure == .offline ? "arrow.clockwise" : "play.fill")
                 .font(.system(size: side * 0.44, weight: .semibold))
                 .contentTransition(.symbolEffect(.replace))
@@ -255,10 +257,13 @@ private struct Playhead<Content: View>: View {
 
 struct SpeedButton: View {
     @Environment(AppModel.self) private var model
+    let id: String
+    /// A sound that Claude sent has a speed of its own.
+    let isFile: Bool
 
     var body: some View {
-        Button { model.player.nextRate() } label: {
-            Text(verbatim: Self.name(model.player.rate) + "x")
+        Button { model.player.nextRate(id, isFile: isFile) } label: {
+            Text(verbatim: Self.name(model.player.rate(id, isFile: isFile)) + "x")
                 .font(.footer.weight(.semibold)).foregroundStyle(Color.accentColor)
                 .padding(.horizontal, 7).frame(minWidth: 34, minHeight: 18)
                 .background(Color.accentColor.opacity(0.14), in: .capsule)

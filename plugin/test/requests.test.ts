@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Outcome } from '../hooks/era'
-import { callDraft, failedNote, isPhonePicture, openQuestion, permissionDecision, permissionDraft, speakable, stoppedDraft, waitsPrompt, waitsVerdict, windowDraft } from '../hooks/requests'
+import { callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, speakable, stoppedDraft, waitsPrompt, waitsVerdict, windowDraft } from '../hooks/requests'
 import { asPrompt, CALL_USER, callResult, denial, fromPhone, RELAY, RULE, RULE_FOR_AGENTS, wroteInstead, wroteUnclear, wroteWhileBusy } from '../hooks/words'
 
 const said = (verdict: Outcome['verdict'], more: Partial<Outcome> = {}): Outcome => ({ verdict, spoken: true, ...more })
@@ -26,22 +26,6 @@ describe('a turn that ends with a question', () => {
     '',
   ]
   for (const answer of silent) test(`does not ask: ${answer.slice(0, 40)}`, () => expect(openQuestion(answer)).toBeUndefined())
-
-  const failed: [string, string, string][] = [
-    ['rate_limit', 'API Error: usage limit reached', 'Kullanım sınırına ulaşıldı.'],
-    ['rate_limit', 'You\'ve hit your limit · resets 3pm (Europe/Istanbul)', 'Kullanım sınırına ulaşıldı. 15.00\'te devam eder.'],
-    ['rate_limit', 'Your limit will reset at 12am', 'Kullanım sınırına ulaşıldı. 00.00\'da devam eder.'],
-    ['rate_limit', '5-hour limit reached ∙ resets 9:40pm', 'Kullanım sınırına ulaşıldı. 21.40\'ta devam eder.'],
-    ['rate_limit', 'resets 18:30', 'Kullanım sınırına ulaşıldı. 18.30\'da devam eder.'],
-    ['rate_limit', 'Weekly limit reached ∙ resets Jan 3, 3pm', 'Kullanım sınırına ulaşıldı.'],
-    ['rate_limit', 'resets 3 Jan', 'Kullanım sınırına ulaşıldı.'],
-    ['server_error', 'API Error: 500', 'Claude bir hatadan dolayı durdu.'],
-    ['unknown', '', 'Claude bir hatadan dolayı durdu.'],
-  ]
-  for (const [kind, details, note] of failed) test(`a failed turn asks nothing: ${kind} ${details}`, () => {
-    expect(failedNote(kind, details)).toBe(note)
-    expect(openQuestion(note)).toBeUndefined()
-  })
 
   test('the request can be read aloud and keeps the full text for the screen', () => {
     const answer = '## Durum\n\n**Form** hazır, `form.html` içinde.\n\n[Önizleme](https://x.y/z)\n\nGöndereyim mi?'

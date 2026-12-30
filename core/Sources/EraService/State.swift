@@ -35,7 +35,11 @@ public struct RequestInput: Codable, Sendable {
     public var toolInput: JSONValue?
     public var choices: [ChoiceInput]?
     public var questions: [QuestionInput]?
+    /// Paths. `era` puts the files in their place before the service sees it.
     public var images: [String]?
+    public var files: [HandedFile]?
+    /// Made by the caller, so that asking twice makes one request.
+    public var requestId: String?
     public var risk: Risk?
     public var yesLabel: String?
     public init(sessionId: String, cwd: String, kind: RequestKind) { self.sessionId = sessionId; self.cwd = cwd; self.kind = kind }
@@ -80,6 +84,17 @@ struct StoredSession: Codable, Sendable {
     var hasPlugin: Bool
     var offlineSince: Millis?
     var mutedUntil: Millis?
+    /// Why it is not online; `info.absence` is what the phone gets.
+    var away: SessionAbsence?
+    /// Claude Code itself, for the case that it ends while this service is not running.
+    var process: ProcessMark?
+
+    /// `/callme off` stands above everything else.
+    mutating func setAway(_ reason: SessionAbsence.Reason?, at t: Millis) {
+        away = reason.map { away?.reason == $0 ? away! : SessionAbsence(reason: $0, since: t) }
+        if hasPlugin, !info.isEnabled { if info.absence?.reason != .off { info.absence = SessionAbsence(reason: .off, since: t) } }
+        else { info.absence = away }
+    }
 
     mutating func setOwnName(_ name: String) {
         ownName = name
@@ -97,6 +112,8 @@ struct StoredMessage: Codable, Sendable {
     var isQuiet: Bool?
     /// From the phone: its pictures or its voice are still being fetched and read.
     var isArriving: Bool?
+    /// When that has taken too long.
+    var arrivesBy: Millis?
     /// Pictures from the phone, in the inbox folder.
     var pictures: [String]?
 }
@@ -170,8 +187,11 @@ struct ServiceState: Codable, Sendable {
     }
 }
 
-struct StateStore: Sendable {
+final class StateStore: Sendable {
     let url: URL
+    /// What is on the disk. The service looks around every few seconds, mostly without a change.
+    private let written = Box<Data?>(nil)
+    init(url: URL) { self.url = url }
 
     /// A damaged file is set aside instead of stopping the service. The second value tells the caller about it.
     func load() -> (ServiceState, String?) {
@@ -183,5 +203,11 @@ struct StateStore: Sendable {
             return (ServiceState(), aside.lastPathComponent)
         }
     }
-    func save(_ s: ServiceState) throws { try SafeFile.write(EraJSON.encode(s), to: url) }
+    /// Only the service calls it, one after the other.
+    func save(_ s: ServiceState) throws {
+        let d = try EraJSON.encode(s)
+        guard d != written.value else { return }
+        try SafeFile.write(d, to: url)
+        written.value = d
+    }
 }

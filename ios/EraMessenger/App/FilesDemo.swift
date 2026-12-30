@@ -3,7 +3,7 @@ import AVFoundation
 import EraCore
 import UIKit
 
-/// What Claude hands over: files-video, files-sound, files-document, files-mix, files-many, files-states, files-question, files-list, viewer-video,
+/// What Claude hands over: files-video, files-tall, files-short, files-sound, files-document, files-mix, files-many, files-states, files-question, files-list, viewer-video,
 /// info-files, info-all-files.
 extension Demo {
     private static let place = "s-video", minute: Millis = 60_000
@@ -37,6 +37,13 @@ extension Demo {
         case "files-video":
             say("", [clip(1)], ago: 6)
             say("Telefon için dikey olanı da hazır.", [clip(2, isTall: true)], ago: 2)
+        case "files-tall":
+            say("", [clip(2, isTall: true)], ago: 6)
+            say("", [clip(1), clip(3)], ago: 2)
+        case "files-short":
+            say("Bak.", [photo(1), clip(1)], ago: 6)
+            say("Hazır.", [photo(3), clip(3), sound(1, "ezgi.mp3", seconds: 74)], ago: 4)
+            say("Bu da dikey.", [clip(2, isTall: true)], ago: 2)
         case "files-sound":
             say("", [sound(1, "acilis-muzigi.mp3", seconds: 74)], ago: 6)
             say("İkinci deneme biraz daha sakin, sonu da kısaldı.", [sound(2, "acilis-muzigi-sakin-surum-2.mp3", seconds: 68)], ago: 4)

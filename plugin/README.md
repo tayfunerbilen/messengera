@@ -37,7 +37,7 @@ Ayar oturuma özeldir; eklentiyi yeniden yükleyince ve `/resume` ile dönünce 
 - **Claude senden bir şey bekleyerek durduğunda.** Son mesajda açık bir soru yoksa küçük bir model (haiku) mesajı okuyup karar verir; masaüstü uygulamasının "Needs your input" dediği durumlar da budur. Nadiren kaçırabilir ya da gereksiz çalabilir.
 - **Mac'inde yalnızca orada cevaplanabilen bir pencere açık kaldığında** (örneğin bağlı bir hizmetin formu ya da girişi). Telefon sadece haber verir, pencereyi Mac'te sen kapatırsın.
 
-Bir hata ya da kullanım sınırı oturumu durdurursa telefon çalmaz; sohbete "Kullanım sınırına ulaşıldı. 15.00'te devam eder." gibi bir satır ve bir bildirim gelir. Açık bir soru varsa açık kalır.
+Bir hata ya da kullanım sınırı işi yarım bırakırsa telefon çalmaz. İş telefondan başladıysa sohbete "Kullanım sınırı doldu, 15.00'te açılacak. Yazdıklarını o zaman okur." gibi bir satır gelir; o arada yazdıkların saklanır ve sınır açılınca iletilir. Açık bir soru varsa açık kalır.
 
 Claude sorudan sonra kendiliğinden devam ederse (örneğin arka plandaki bir komut bitince) eski soru telefonda kapanır; hâlâ cevap bekliyorsa yeniden sorulur. Aynı soru en çok üç kez sorulur, üçüncüsü cevaplanana kadar açık kalır.
 
@@ -47,12 +47,15 @@ Claude sorudan sonra kendiliğinden devam ederse (örneğin arka plandaki bir ko
 
 Yazdıkların oturuma senin mesajın olarak girer.
 
-- Claude'un cevabı sohbete, yazıldıkça ve paragraf paragraf ayrı balonlar olarak gelir. Araç çağrıları ve çıktıları gelmez. Üstte "yazıyor…" görünür.
-- Cevaplar en son nereden yazdıysan oraya gelir: telefondan yazınca ya da bir soruyu telefondan cevaplayınca başlar, bilgisayarda bir şey yazınca durur.
-
+- Claude'un cevabı sohbete, yazıldıkça ve paragraf paragraf ayrı balonlar olarak gelir. Araç çağrıları ve çıktıları gelmez.
+- Üç nokta yalnızca sana bir cevap yazılırken görünür. Onun dışında kısa bir satır ne yapıldığını söyler, örneğin "Şu an: Testleri çalıştırıyor". Komutun kendisi, dosya yolları ve adresler o satırda görünmez.
+- Cevaplar en son nereden yazdıysan oraya gelir: telefondan yazınca ya da bir soruyu telefondan cevaplayınca başlar, bilgisayarda bir şey yazınca durur. Telefondan başlayan bir iş sürerken bilgisayarda yazarsan o işin cevabı yine telefona gelir.
+- Telefondan başlayan her iş sohbette bir şeyle biter: cevap, soru ya da "Mac'te durduruldu." gibi tek satır.
 - Tek bir arama, izin ya da soru cevabını bekliyorsa mesajın onun cevabı sayılır. Bir izne yazarak karşılık vermek onay değildir, Claude'a talimat olarak gider. Claude bir soruyla durduysa yazdığın o sorunun cevabıdır.
 - Birden çok arama bekliyorsa hangisini kastettiğin bilinemez; hiçbiri onaylanmaz, Claude yeniden sorar.
-- Claude o sırada çalışıyorsa mesaj işi bitince iletilir ve başına, sonradan sorulan hiçbir şeye onay olmadığı yazılır.
+- Claude o sırada çalışıyorsa mesajı işin bir sonraki adımında okur; başına, sonradan sorulan hiçbir şeye onay olmadığı yazılır. Mavi tik, Claude'un mesajı gerçekten okuduğu anlamına gelir.
+- "Hemen okusun" dersen adımın bitmesi beklenmez. Çalışan komut arka planda sürer, Claude önce mesajını okur.
+- Claude'u Mac'te durdurduysan mesajın bekler; Mac'te bir şey yazınca iletilir. Bir saatten eski bir mesajın başına ne zaman yazıldığı eklenir.
 - Gönderdiğin fotoğraflar Mac'te `~/.era/inbox` klasörüne kaydedilir. Claude onlara izin sormadan bakar, aramalar açık olduğu sürece.
 - Sesli mesajların yazıya dökülmüş hali gider.
 
@@ -98,12 +101,20 @@ python3 test/model/run.py /tmp/callme form      # gerçek model; hesabının kul
 
 `SendUserFile` yalnızca hesapla açılan oturumlarda bulunduğu için uçtan uca testlerde yerine `test/e2e/hands-over` geçer.
 
+Uçtan uca testler sürerken eklentinin dosyalarını değiştirme: çalışan oturumlar eklentiyi yeniden yükler.
+
 `test/fake-era`, servisin yerine geçen betiktir. Cevapları `FAKE_ERA_DIR` klasöründeki `script.json` dosyasından okur, her çağrıyı `log.jsonl` dosyasına yazar.
 
 | Dosya | İçerik |
 |---|---|
 | `hooks/register.ts` | Kancalar ve akış |
+| `hooks/session.ts` | Kancalar dışında, oturum boyunca yapılanlar |
 | `hooks/era.ts` | `era` komutuyla konuşma |
+| `hooks/prompts.ts` | Telefondan gelen sözleri sırayla, birer kez oturuma iletir |
+| `hooks/activity.ts` | Oturumun ne yaptığı ve telefondaki satırı |
+| `hooks/live.ts` | Bunu adım adım izler: üç nokta ne zaman başlar, ne zaman biter |
+| `hooks/reporter.ts` | Son durumu, servis alana kadar bildirir |
+| `hooks/endings.ts` | İşin sonundaki satırlar ve kullanım sınırının saati |
 | `hooks/bubbles.ts` | Yazılan metni sohbet balonlarına böler |
 | `hooks/requests.ts` | Telefona giden istek ve dönen karar |
 | `hooks/words.ts` | Claude'un okuduğu bütün metinler |

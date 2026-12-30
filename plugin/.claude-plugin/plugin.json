@@ -1,6 +1,6 @@
 {
   "name": "callme",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Claude sana ihtiyaç duyduğunda iPhone'unu arar. Oturum başına /callme on ile açılır.",
   "types": "./types/index.d.ts"
 }

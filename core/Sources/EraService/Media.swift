@@ -35,8 +35,8 @@ enum Media {
         }
     }
 
-    private static func atDesk<T: Sendable>(_ home: EraHome, limit: Int, _ work: (Desk) async throws -> T) async throws -> T {
-        await line.enter()
+    private static func atDesk<T: Sendable>(_ home: EraHome, limit: Int, queues: Bool = true, _ work: (Desk) async throws -> T) async throws -> T {
+        if queues { await line.enter() }
         let folder = home.temp.appendingPathComponent(UUID().uuidString)
         let done: Result<T, any Error>
         do {
@@ -45,7 +45,7 @@ enum Media {
             done = .success(try await work(Desk(folder: folder, end: Date(timeIntervalSinceNow: maxWork), limit: limit)))
         } catch { done = .failure(error) }
         try? FileManager.default.removeItem(at: folder)
-        await line.leave()
+        if queues { await line.leave() }
         return try done.get()
     }
 
@@ -59,10 +59,10 @@ enum Media {
         }
     }
 
-    /// Nil when it cannot become a video; then its first picture has to do.
+    /// Nil when it cannot become a video; then its first picture has to do. It is little work, so a call does not wait behind a film for it.
     static func prepare(animation: CGImageSource, of url: URL, home: EraHome, limit: Int = Attachments.maxOutput) async throws -> Prepared? {
         nonisolated(unsafe) let animation = animation
-        return try await atDesk(home, limit: limit) { desk in
+        return try await atDesk(home, limit: limit, queues: false) { desk in
             let file = desk.file("mp4")
             guard try await Transcoder.write(animation: animation, to: file, desk: desk), let source = await MediaSource(file) else { return nil }
             return try await finish(source, name: url, desk: desk)
@@ -197,7 +197,9 @@ struct MediaSource: @unchecked Sendable {
     private(set) var isVideoForPhone = false
     private(set) var transform = CGAffineTransform.identity
     private(set) var natural = CGSize.zero
+    /// While something moves. A screen recording has no frames for the time in which nothing does, so its average is much lower.
     private(set) var frameRate = 30.0
+    private(set) var averageRate = 30.0
     private(set) var channels = 2
     private var soundFormats: [FourCharCode] = []
 
@@ -218,12 +220,13 @@ struct MediaSource: @unchecked Sendable {
                 if let d = f.audioStreamBasicDescription { channels = max(1, Int(d.mChannelsPerFrame)) }
             }
         }
-        guard let v = videos.first, let (size, transform, rate, formats, isDecodable) = try? await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .formatDescriptions, .isDecodable),
+        guard let v = videos.first, let (size, transform, rate, shortest, formats, isDecodable) = try? await v.load(.naturalSize, .preferredTransform, .nominalFrameRate, .minFrameDuration, .formatDescriptions, .isDecodable),
               size.width > 0, size.height > 0 else { return }
         video = v
         natural = size
         self.transform = transform
-        if rate > 0 { frameRate = Double(rate) }
+        if rate > 0 { averageRate = Double(rate) }
+        frameRate = shortest.isNumeric && shortest.seconds > 0 ? max(averageRate, 1 / shortest.seconds) : averageRate
         canDecodeVideo = isDecodable
         let aac: Set = [kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2]
         isVideoForPhone = isDecodable && formats.count == 1 && Self.isForPhone(formats[0]) && max(size.width, size.height) <= 4096 && soundFormats.allSatisfy(aac.contains)
@@ -305,7 +308,8 @@ struct VideoPlan {
         // HEVC needs a third less, H.264 plays everywhere the user may pass it on to.
         let isLean = budget < 1_500_000 && min(shown.width, shown.height) >= 200
         codec = isLean ? .hevc : .h264
-        let pixels = budget / (frameRate * (isLean ? 0.045 : 0.07))
+        // Frames in which nothing moves cost next to nothing.
+        let pixels = budget / (min(max(s.averageRate, 5), frameRate) * (isLean ? 0.045 : 0.07))
         let scale = min(1, (pixels / (shown.width * shown.height)).squareRoot(), 1920 / max(shown.width, shown.height))
         func even(_ x: Double) -> Int { max(16, Int((x * scale / 2).rounded()) * 2) }
         width = even(shown.width); height = even(shown.height)

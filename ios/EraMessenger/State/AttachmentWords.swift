@@ -12,7 +12,8 @@ extension Attachment {
 
     /// The name without a path and without characters that would change how it reads, such as those that turn "exe.pdf" around.
     var title: String {
-        let last = name.split { "/:\\".contains($0) }.last.map(String.init) ?? ""
+        // A colon is an ordinary sign on the Mac, often in times. Finder shows it as "/", and other systems do not take it.
+        let last = name.split { "/\\".contains($0) }.last?.replacing(":", with: "-") ?? ""
         let shown = String(String.UnicodeScalarView(last.unicodeScalars.filter {
             $0 == "\u{200D}" || ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
         })).trimmed

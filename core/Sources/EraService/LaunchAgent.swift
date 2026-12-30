@@ -5,6 +5,7 @@ import Foundation
 struct LaunchAgent {
     static let label = "com.tayfunerbilen.era"
     let home: EraHome
+    var sign: @Sendable (URL, URL?) async -> Bool = { await Signing.sign($0, like: $1) }
 
     var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(Self.label).plist")
@@ -32,12 +33,17 @@ struct LaunchAgent {
     }
 
     /// Copies this program to a fixed place, so rebuilding the project does not disturb the running service.
-    func copyBinary(from source: URL) throws {
+    /// Signing may fail for many reasons, and none of them may stop the installation.
+    func copyBinary(from source: URL) async throws {
         guard source.standardizedFileURL.path != home.binary.path else { return }
         let temp = home.binary.appendingPathExtension("new")
         try? FileManager.default.removeItem(at: temp)
         try FileManager.default.copyItem(at: source.resolvingSymlinksInPath(), to: temp)
         chmod(temp.path, 0o755)
+        let signed = home.binary.appendingPathExtension("signed")
+        try? FileManager.default.removeItem(at: signed)
+        defer { try? FileManager.default.removeItem(at: signed) }
+        if (try? FileManager.default.copyItem(at: temp, to: signed)) != nil, await sign(signed, home.binary) { rename(signed.path, temp.path) }
         guard rename(temp.path, home.binary.path) == 0 else { throw EraFailure("Program kopyalanamadı: \(home.binary.path)") }
     }
 
@@ -45,7 +51,7 @@ struct LaunchAgent {
 
     func install(program: URL) async throws {
         try home.prepare()
-        try copyBinary(from: program)
+        try await copyBinary(from: program)
         try FileManager.default.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try SafeFile.write(plist(), to: plistURL, mode: 0o644)
         _ = await Tools.run("/bin/launchctl", ["bootout", "\(domain)/\(Self.label)"], timeout: 15)

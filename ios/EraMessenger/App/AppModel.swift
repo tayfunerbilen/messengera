@@ -40,6 +40,10 @@ final class AppModel {
     private(set) var chatRequests = 0
     /// Also for a moment after the call, while `calls.ended` is set.
     var isCallShown = false
+    /// Photos and videos fill the screen.
+    var isViewerOpen = false
+    /// Also on a phone that is not wide: a film is seen best sideways. A call stays upright.
+    var canTurn: Bool { isViewerOpen && !(isCallShown && callStage != nil) }
     /// The user wants to call or to record, and iOS does not let the app hear them: "Mikrofon kapalı".
     var needsMicrophone = false
     /// A pairing link opened from outside waits for a confirmation.
@@ -62,6 +66,8 @@ final class AppModel {
     @ObservationIgnored private var unlocked: NSObjectProtocol?
     @ObservationIgnored private let isLive: Bool
     @ObservationIgnored private var shownCall: UUID?
+    /// The chat that was open last, also while the app is not on the screen.
+    @ObservationIgnored private var lastPlace: String?
     /// Uploads the files of messages, one message after the other.
     @ObservationIgnored private var sender: Task<Void, Never>?
     /// The message before. The next one waits until its files are written, or it would overtake it.
@@ -200,7 +206,7 @@ final class AppModel {
         // The extension has also counted what was read here.
         if isPaired { updateBadge() }
         isActive = false
-        player.stop()
+        player.leftScreen()
         video.stop()
         recorder.interrupt()
         store.flush()
@@ -735,11 +741,14 @@ final class AppModel {
 
     /// Messages count as read only while the user can see them.
     private func followScreen() {
+        let place = tab == .chats ? chat : nil
+        // Not when the app leaves the screen and comes back: a song goes on.
+        if place != lastPlace { player.stop() }
+        lastPlace = place
         let visible = isActive && tab == .chats ? chat : nil
         guard visible != store.visible else { return }
         store.visible = visible
         if let visible { DeliveredAlerts.remove { session, _ in session == visible } }
-        player.stop()
         // Also one that is about to begin.
         recorder.interrupt()
     }

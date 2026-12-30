@@ -27,6 +27,10 @@ struct Doctor {
 
         if let status { add(.ok, "Servis", "çalışıyor (pid \(status.pid))") }
         else { add(.failed, "Servis", "çalışmıyor. Başlat: era install") }
+        if FileManager.default.fileExists(atPath: home.binary.path) {
+            if Signing.signer(of: home.binary) != nil { add(.ok, "İmza", "kalıcı; macOS izinleri güncellemelerde korunur") }
+            else { add(.warning, "İmza", "geçici; macOS izinleri her güncellemede yeniden sorabilir. Xcode'da Apple hesabınla bir geliştirici sertifikası oluştur, sonra çalıştır: era install") }
+        }
 
         if let relay = config.relay {
             if await Self.isHealthy(relay) { add(.ok, "Aktarıcı", relay) } else { add(.failed, "Aktarıcı", "\(relay) cevap vermiyor") }

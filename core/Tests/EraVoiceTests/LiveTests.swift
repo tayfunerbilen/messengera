@@ -92,6 +92,38 @@ struct LiveTests {
         func transcribe(wav: URL, terms: [String]) async throws -> Heard { .text(String(wav.path.dropFirst())) }
     }
 
+    /// The words must be as good when a recording comes piece by piece through Opus and the warm server as from the file with `whisper-cli`.
+    @Test func thePhoneIsHeardAsWellAsTheFile() async throws {
+        let cli = "/opt/homebrew/bin/whisper-cli", model = folder.appendingPathComponent("whisper-model/m.bin").path
+        let server = WhisperServer()
+        let old = WhisperTranscriber(whisperPath: cli, modelPath: model), new = WhisperTranscriber(whisperPath: cli, modelPath: model, server: server)
+        await new.prepare()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("era-heard-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        for (name, count) in [("real/clean", 10), ("real/noisy", 10), ("bench/clean", 20), ("bench/noisy", 20)] {
+            for i in 1...count {
+                let wav = folder.appendingPathComponent(String(format: "%@_%02d.wav", name, i)), sound = try Wave.samples(wav)
+                let encoder = VoiceEncoder(rate: VoiceCodec.micRate)!, decoder = VoiceDecoder(rate: VoiceCodec.micRate)!
+                var live: [Int16] = []
+                for at in stride(from: 0, to: sound.count, by: 3200) {
+                    let part = Array(sound[at..<min(at + 3200, sound.count)])
+                    let packets = encoder.encode(part.withUnsafeBytes { Data($0) }, isLast: at + 3200 >= sound.count)
+                    if let b = decoder.decode(packets) { live += (0..<Int(b.frameLength)).map { Int16(max(-1, min(1, b.floatChannelData![0][$0])) * 32_767) } }
+                }
+                try Wave.write(live, to: url)
+                func show(_ way: String, _ t: WhisperTranscriber, _ wav: URL) async throws {
+                    let started = ContinuousClock.now
+                    let heard = if case .text(let text) = try await t.transcribe(wav: wav, terms: []) { text } else { "" }
+                    print("HEARD|\(way)|\(name)|\(i)|\(Int((ContinuousClock.now - started) / .milliseconds(1)))|\(heard)")
+                }
+                try await show("file, cli", old, wav)
+                try await show("file, server", new, wav)
+                try await show("opus, server", new, url)
+            }
+        }
+        await server.stop()
+    }
+
     /// Whisper only: every recording gives usable text, noise and hum give none.
     @Test func transcripts() async throws {
         let whisper = WhisperTranscriber(whisperPath: "/opt/homebrew/bin/whisper-cli", modelPath: folder.appendingPathComponent("whisper-model/m.bin").path)

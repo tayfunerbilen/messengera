@@ -178,14 +178,20 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     public var isEnabled: Bool
     /// The session's plugin is connected right now, so chat messages can be delivered.
     public var isOnline: Bool
-    /// Claude is at work right now. Missing from older versions.
+    /// For apps that do not know `activity`: words for the chat are being written now.
     public var isWorking: Bool?
     public var lastActivityAt: Millis
     /// What the user changed about the chat. `name` holds the user's own name already. Nil: nothing was changed.
     public var settings: ChatSettings?
-    public init(id: String, name: String, project: String, isEnabled: Bool, isOnline: Bool, isWorking: Bool? = nil, lastActivityAt: Millis = .now, settings: ChatSettings? = nil) {
+    /// Why `isOnline` is false or the chat takes no messages. Nil: it can be reached, or an older Mac does not say.
+    public var absence: SessionAbsence?
+    /// Only inside a `snapshot`; between them it comes as a message of its own. Nil: the Mac does not know it.
+    public var activity: SessionActivity?
+    public init(id: String, name: String, project: String, isEnabled: Bool, isOnline: Bool, isWorking: Bool? = nil, lastActivityAt: Millis = .now, settings: ChatSettings? = nil,
+                absence: SessionAbsence? = nil, activity: SessionActivity? = nil) {
         self.id = id; self.name = name; self.project = project; self.isEnabled = isEnabled
         self.isOnline = isOnline; self.isWorking = isWorking; self.lastActivityAt = lastActivityAt; self.settings = settings
+        self.absence = absence; self.activity = activity
     }
 }
 
@@ -234,11 +240,32 @@ public struct ChatMessage: Codable, Sendable, Hashable, Identifiable {
     public enum Delivery: String, Codable, Sendable {
         /// Written on the phone, not yet confirmed by the Mac.
         case sending
-        /// The Mac has it and waits for the session to be ready.
+        /// The Mac has it; Claude has not read it yet.
         case queued
-        /// The session received it.
+        /// Claude has read it: it entered the conversation, and the next step began with it.
         case delivered
         case failed
+    }
+    /// Why it failed. Nil: not known.
+    public enum Failure: String, Sendable, OpenWord {
+        /// `/callme off`, or calls were never on in that session.
+        case off
+        /// Nobody opened the session on the Mac for a week.
+        case expired
+        /// The picture or the recording did not reach the Mac.
+        case file
+        /// Nobody could understand the recording.
+        case unclear
+        case tooLarge
+        /// Claude Code did not take it.
+        case refused
+    }
+    /// What a `queued` message is still waiting for before Claude could read it.
+    public enum Stage: String, Sendable, OpenWord {
+        /// Its files are on their way to the Mac.
+        case file
+        /// The recording is being written down.
+        case transcribing
     }
     public var id: String
     public var sessionId: String
@@ -252,14 +279,18 @@ public struct ChatMessage: Codable, Sendable, Hashable, Identifiable {
     public var createdAt: Millis
     public var quote: Quote?
     public var voice: VoiceNote?
+    public var failure: Failure?
+    public var stage: Stage?
     /// Characters of `text`. The Mac cuts what is longer, so the phone does not send it.
     public static let maxText = 20_000
     public init(id: String = UUID().uuidString.lowercased(), sessionId: String, author: Author, text: String,
                 attachments: [Attachment] = [], requestId: String? = nil, isSpoken: Bool = false,
-                delivery: Delivery = .delivered, createdAt: Millis = .now, quote: Quote? = nil, voice: VoiceNote? = nil) {
+                delivery: Delivery = .delivered, createdAt: Millis = .now, quote: Quote? = nil, voice: VoiceNote? = nil,
+                failure: Failure? = nil, stage: Stage? = nil) {
         self.id = id; self.sessionId = sessionId; self.author = author; self.text = text
         self.attachments = attachments; self.requestId = requestId; self.isSpoken = isSpoken
         self.delivery = delivery; self.createdAt = createdAt; self.quote = quote; self.voice = voice
+        self.failure = failure; self.stage = stage
     }
 }
 

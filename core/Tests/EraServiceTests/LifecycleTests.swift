@@ -158,19 +158,6 @@ import Testing
         #expect(s.id == "s1" && s.name == "proje" && s.isEnabled && s.isOnline)
     }
 
-    @Test func thePhoneSeesThatClaudeIsWorking() async throws {
-        let b = try await Bench(name: nil)
-        func isWorking() async -> Bool? { await b.service.state.sessions.first?.info.isWorking }
-        _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: nil, enabled: true, online: true, working: true)
-        _ = try await eventually { await b.link.sent.last { if case .session(let s) = $0 { s.isWorking == true } else { false } } }
-        #expect(await isWorking() == true)
-        _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: nil, enabled: true, online: true)
-        #expect(await isWorking() == false)
-        // Nobody works in a session that went away.
-        _ = try await b.service.updateSession(id: "s1", cwd: "/tmp/proje", name: nil, enabled: true, online: false, working: true)
-        #expect(await isWorking() == false)
-    }
-
     @Test func aNewStopReplacesTheOldOne() async throws {
         let b = try await Bench()
         let old = try await b.request(.stopped), new = try await b.request(.stopped)
@@ -692,7 +679,7 @@ import Testing
         let b = try await Bench(paired: false), refusal = EraFailure("Eşleşmiş telefon yok. Önce: era pair")
         for (cmd, args) in [("plugin.request", try JSONValue(encoding: b.input(.permission))),
                             ("call", try JSONValue(encoding: Service.CallArgs(request: b.input(), waits: true))),
-                            ("message", try JSONValue(encoding: Service.MessageArgs(sessionId: "s", cwd: "/", text: "x", images: [])))] {
+                            ("message", try JSONValue(encoding: Service.MessageArgs(sessionId: "s", cwd: "/", text: "x", files: [])))] {
             await #expect(throws: refusal) { _ = try await b.service.handle(SocketCommand(cmd: cmd, args: args)) }
         }
         #expect(await b.service.state.requests.isEmpty)

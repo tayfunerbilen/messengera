@@ -1,4 +1,5 @@
 import EraCore
+import EraVoice
 import Foundation
 
 /// A recording as a phone would send it: it knows where the voice is, because it has seen all of it.
@@ -11,7 +12,8 @@ struct DevRecording: Sendable {
     let voiceEnd: Int
 
     init(wav: Data) {
-        let start = 44
+        // afconvert puts a filler before the sound.
+        let start = wav.range(of: Data("data".utf8)).map { $0.upperBound + 4 } ?? wav.count
         samples = stride(from: start, to: wav.count - 1, by: 2).map { Int16(bitPattern: UInt16(wav[$0]) | UInt16(wav[$0 + 1]) << 8) }
         let samples = samples
         let levels = stride(from: 0, to: samples.count - Self.frame + 1, by: Self.frame).map { i in
@@ -62,7 +64,6 @@ struct DevPlayout: Sendable {
 /// One answer on its way.
 private struct DevTake {
     let recording: DevRecording
-    let wav: Data
     let call: String, turn: Int, take: Int
     let isLive, over: Bool
     let first: Int
@@ -94,11 +95,8 @@ extension DevPhone {
 
     private func sendWhole(_ t: DevTake, _ to: Int) async throws {
         guard let client else { throw EraFailure("not connected") }
-        let samples = t.bytes(t.first, to)
-        var head = Data(t.wav.prefix(44))
-        func put(_ v: Int, _ at: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { head.replaceSubrange(at..<(at + 4), with: $0) } }
-        put(36 + samples.count, 4); put(samples.count, 40)
-        let blob = try await client.upload(head + samples)
+        let samples = t.bytes(t.first, to).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        let blob = try await client.upload(Wave.data(samples))
         try await send(.callUtterance(CallUtterance(callId: t.call, turn: t.turn, audioBlobId: blob, durationMs: (to - t.first) * 20, interrupts: t.over ? true : nil)))
     }
 
@@ -115,7 +113,7 @@ extension DevPhone {
         takeTurn = say.turn
         hints = []
         let first = max(0, (r.isVoice.firstIndex(of: true) ?? 0) - 17)
-        var t = DevTake(recording: r, wav: wav, call: call, turn: say.turn, take: take, isLive: isLive, over: over, first: first, sentTo: first)
+        var t = DevTake(recording: r, call: call, turn: say.turn, take: take, isLive: isLive, over: over, first: first, sentTo: first)
         let began = Date()
         var i = first, isPausing = false, silence = 0, hintsUsed = "none", breaks = 0
         while true {

@@ -1,5 +1,6 @@
 import EraCore
 import Foundation
+import MediaPlayer
 import Testing
 @testable import EraMessenger
 
@@ -14,6 +15,7 @@ private func file(_ name: String, _ mime: String, id: String = UUID().uuidString
     @Test(arguments: [
         ("rapor.pdf", "rapor.pdf"), ("../../gizli.pdf", "gizli.pdf"), ("C:\\Belgeler\\plan.pdf", "plan.pdf"), ("/tmp/", "tmp"), ("..", "Dosya"), ("", "Dosya"), ("  ", "Dosya"),
         ("iki\nsatır\u{0}.pdf", "ikisatır.pdf"), ("fatura\u{202E}fdp.exe", "faturafdp.exe"), ("aile 👨‍👩‍👧.pdf", "aile 👨‍👩‍👧.pdf"),
+        ("ekran-kaydi-2026-12-30T09:41:07.mp4", "ekran-kaydi-2026-12-30T09-41-07.mp4"), ("Rapor 12:05:2027.pdf", "Rapor 12-05-2027.pdf"),
     ]) func aTitleHasNoPathAndNoHiddenSigns(name: String, title: String) {
         #expect(file(name, "application/pdf").title == title)
     }
@@ -201,5 +203,62 @@ extension VoiceMessageTests {
         m.call("s")
         #expect(m.calls.call != nil && m.video.current == nil)
         m.calls.hangUp()
+    }
+
+    // MARK: Sounds that Claude sent
+
+    private nonisolated static let sound = Wav.encode([Int16](repeating: 0, count: 20 * Wav.rate)[...])
+
+    @Test func aSongGoesOnBehindTheLockAndASpokenMessageDoesNot() async throws {
+        SoundSession.isInCall = { false }
+        var state = ChatState()
+        for id in ["s", "t"] { state.apply(.session(SessionInfo(id: id, name: id, project: "", isEnabled: true, isOnline: true))) }
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state), p = m.player
+        m.becameActive()
+        m.chat = "s"
+        p.toggle("song", title: "ezgi.mp3") { Self.sound }
+        try await wait { SoundSession.user === p && p.isPlaying("song") && MPNowPlayingInfoCenter.default().nowPlayingInfo != nil }
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "ezgi.mp3")
+        m.enteredBackground()
+        #expect(p.isPlaying("song"))
+        m.becameActive()
+        #expect(p.isPlaying("song"), "coming back is no reason to stop either")
+        m.chat = "t"
+        #expect(p.playing == nil && MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)
+
+        p.toggle("song", title: "ezgi.mp3") { Self.sound }
+        try await wait { p.isPlaying("song") }
+        p.toggle("song", title: "ezgi.mp3") { Self.sound }
+        m.enteredBackground()
+        #expect(p.playing == nil, "it stood still already")
+        m.becameActive()
+
+        p.toggle("words") { Self.sound }
+        try await wait { SoundSession.user === p && p.isPlaying("words") }
+        #expect(MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)
+        m.enteredBackground()
+        #expect(p.playing == nil)
+    }
+
+    @Test func aSpeedForSpeechDoesNotChangeMusic() {
+        let p = VoicePlayer()
+        p.nextRate("words", isFile: false)
+        #expect(p.rate("others", isFile: false) == 1.5 && p.rate("song", isFile: true) == 1)
+        p.nextRate("song", isFile: true)
+        p.nextRate("song", isFile: true)
+        #expect(p.rate("song", isFile: true) == 2 && p.rate("song 2", isFile: true) == 1 && p.rate("words", isFile: false) == 1.5)
+        for _ in 0..<2 { p.nextRate("words", isFile: false) }
+    }
+
+    @Test func onlyTheViewerTurnsAndNeverBelowACall() {
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: ChatState())
+        #expect(!m.canTurn)
+        m.isViewerOpen = true
+        #expect(m.canTurn)
+        m.calls.show(CallMachine.Active(ring: CallRing(callId: "c", requestId: "", sessionId: "s", callerName: "s", hasImages: false, expiresAt: .max), uuid: UUID()), levels: [], route: .earpiece)
+        m.isCallShown = true
+        #expect(!m.canTurn)
+        m.isCallShown = false
+        #expect(m.canTurn)
     }
 }

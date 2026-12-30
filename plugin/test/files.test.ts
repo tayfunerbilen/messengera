@@ -48,6 +48,27 @@ test('Claude knows how files reach the phone, and when no longer', () => {
   expect(SEND_FILES.description).toContain('SendUserFile')
 })
 
+test('a call with files waits for the service as long as it takes', async ($, on) => {
+  const ran: string[] = []
+  mock.env(on, { HOME: '/Users/a' })
+  on('fs.exists', () => ({ value: true }))
+  on('ui.log', () => ({ value: undefined }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('process.run', (_, e) => {
+    ran.push(`run ${e.argv[2]}`)
+    return { value: { exitCode: 1, stdout: '{"error":"x"}', stderr: '' } }
+  })
+  on('process.spawn', async function* (_, e) {
+    ran.push(`spawn ${e.argv[2]}`)
+    yield { stream: 'stdout', text: '{"error":"x"}' } as const
+    return { value: { code: 1 } }
+  })
+  await $.tool.call({ tool: 'mcp__callme__call_user', title: 't', summary: 'Hazır.', question: 'Beğendin mi?', images: ['a.mov'] })
+  await $.tool.call({ tool: 'mcp__callme__call_user', title: 't', summary: 'Hazır.', question: 'Beğendin mi?' })
+  expect(ran).toEqual(['spawn request', 'run request'])
+})
+
 describe('send_files', () => {
   /** `answer`: what `era plugin files` prints; an exit code when it fails. */
   const cases: [string, Record<string, unknown>, { code: number; out: object }, { result?: string; deny?: string }, unknown][] = [

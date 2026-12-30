@@ -34,7 +34,10 @@ actor FakeLink: PhoneLink {
         blobs[id] = d
         return id
     }
+    private var isDownloadFailing = false
+    func failDownloads(_ on: Bool) { isDownloadFailing = on }
     func download(_ id: String) throws -> Data {
+        if isDownloadFailing { throw RelayError.offline }
         guard let d = blobs[id] else { throw RelayError.http(404) }
         return d
     }
@@ -134,6 +137,16 @@ struct Phone: Sendable {
 
 let wav = Data("RIFF".utf8) + Data(count: 40)
 
+/// As the `era` of the session does it: it reads the files and hands over copies.
+extension Attachments {
+    static func take(paths: [String], cwd: String?, home: EraHome, ffmpeg: String? = Tools.ffmpeg()) async throws -> (files: [LocalFile], refused: [RefusedFile]) {
+        try await take(HandedFile.hand(paths, cwd: cwd, home: home, isStrict: false), home: home, ffmpeg: ffmpeg)
+    }
+    static func prepare(paths: [String], cwd: String?, home: EraHome) async throws -> [LocalFile] {
+        try await prepare(HandedFile.hand(paths, cwd: cwd, home: home, isStrict: true), home: home)
+    }
+}
+
 func tempHome() throws -> EraHome {
     let h = EraHome(root: FileManager.default.temporaryDirectory.appendingPathComponent("era-test-\(UUID().uuidString.prefix(8))"))
     try h.prepare()
@@ -160,13 +173,18 @@ struct Bench {
     let service: Service
     let conversations = Shared<[FakeConversation]>([])
     let awake = Shared(false)
+    let isOnMains = Shared(false)
+    /// The processes of the sessions that run, by number: when they began.
+    let processes = Shared<[Int32: UInt64]>([:])
+    /// macOS asks for a permission.
+    let asksPermission = Shared(false)
 
     init(home: EraHome? = nil, paired: Bool = true, risk: Risk = .low, asks: Bool = true, push: Bool = true, name: String? = "Ödeme sayfası",
          adjust: (inout Dependencies) -> Void = { _ in }) async throws {
         let home = try home ?? tempHome()
         self.home = home
         phone = Phone(clock: clock)
-        let clock = clock, link = link, pusher = pusher, conversations = conversations, awake = awake
+        let clock = clock, link = link, pusher = pusher, conversations = conversations, awake = awake, isOnMains = isOnMains, processes = processes, asksPermission = asksPermission
         var d = Dependencies(makeConversation: { _, _, _ in
             var all = conversations.value
             let next = all.isEmpty ? FakeConversation() : all.removeFirst()
@@ -181,6 +199,9 @@ struct Bench {
         d.newCode = { _ in "c3" }
         d.deleteRoom = { _ in }
         d.keepAwake = { awake.value = $0 }
+        d.isOnMains = { isOnMains.value }
+        d.process = { id in processes.value[id].map { ProcessMark(id: id, startedAt: $0) } }
+        d.permissionWindow = { asksPermission.value }
         d.uploadRetry = 0.01
         d.runsTimer = false
         adjust(&d)
@@ -204,7 +225,7 @@ struct Bench {
 
     func input(_ kind: RequestKind = .call, session: String = "s1", images: [String] = [], risk: Risk? = nil) -> RequestInput {
         var i = RequestInput(sessionId: session, cwd: "/tmp/proje", kind: kind)
-        i.summary = "Form hazır."; i.prompt = "Göndereyim mi?"; i.images = images; i.risk = risk
+        i.summary = "Form hazır."; i.prompt = "Göndereyim mi?"; i.files = HandedFile.hand(images, cwd: i.cwd, home: home, isStrict: true); i.risk = risk
         return i
     }
 

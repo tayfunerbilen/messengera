@@ -91,7 +91,7 @@ private struct QuestionBubble: View {
                 MessageMenu(message: message, words: words.all, files: files)
             } else {
                 Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = words.all }
-                ShareLink(item: words.all) { Label("Paylaş", systemImage: "square.and.arrow.up") }
+                if files.isEmpty { ShareLink(item: words.all) { Label("Paylaş", systemImage: "square.and.arrow.up") } } else { ShareFilesButton(files: files) }
                 SaveButtons(files: files)
             }
         }

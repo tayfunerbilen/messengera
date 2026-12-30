@@ -52,6 +52,8 @@ struct QuoteView: View {
 /// Stacks a quote and the text below it. Both are as wide as the wider one, and no wider: the bubble stays as small as its words.
 struct QuoteStack: Layout {
     var spacing: CGFloat = 6
+    /// Below pictures: as wide as those.
+    var isWide = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = width(proposal, subviews)
@@ -70,6 +72,6 @@ struct QuoteStack: Layout {
 
     private func width(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGFloat {
         let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
-        return min(ideal, proposal.width ?? ideal)
+        return isWide ? proposal.width ?? ideal : min(ideal, proposal.width ?? ideal)
     }
 }

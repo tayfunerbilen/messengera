@@ -1,6 +1,7 @@
 // A scripted Messages API, so Claude Code's own behaviour can be tested without a model.
 // A prompt holding `MOCK [step, step, …]` is answered step by step. A step is
-// {"text": "…"} or {"tool": "Bash", "input": {…}}, or a list of them for one reply; {"fail": "…"} is an API error.
+// {"text": "…"} or {"tool": "Bash", "input": {…}}, or a list of them for one reply; {"fail": "…"} is an API error,
+// with "status" and "type" of another kind. {"silent": 5} waits that long before the first sign. {"text": "…", "stop": "refusal"} ends for that reason.
 // {"text": "…", "slow": 5} takes that many seconds to write its text.
 // {"text": "…", "slow": 5, "cut": 200} breaks the connection after that many characters, the first time.
 // Every request is written to $MOCK_DIR/req-<n>.json.
@@ -52,12 +53,15 @@ http.createServer((req, res) => {
     const n = ++count
     fs.writeFileSync(`${dir}/req-${String(n).padStart(3, '0')}.json`, JSON.stringify({ at: Date.now() / 1000, ...j }))
     const blocks = (j.tools?.length ?? 0) > 0 ? reply(j.messages) : [{ text: verdict(j.messages) }]
-    if (blocks[0].fail) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: blocks[0].fail } })) }
-    const content = blocks.map((b, i) => (b.tool ? { type: 'tool_use', id: `toolu_${n}_${i}`, name: b.tool, input: b.input ?? {} } : { type: 'text', text: b.text }))
+    const silent = blocks.find(b => b.silent)?.silent
+    if (silent) await new Promise(done => setTimeout(done, silent * 1000))
+    const { fail, status = 400, type: kind = 'invalid_request_error' } = blocks[0]
+    if (fail) { res.writeHead(status, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ type: 'error', error: { type: kind, message: fail } })) }
+    const content = blocks.map((b, i) => (b.tool ? { type: 'tool_use', id: `toolu_${n}_${i}`, name: b.tool, input: b.input ?? {} } : { type: 'text', text: b.text ?? '' }))
     const slow = blocks.map(b => b.slow)
     const cut = blocks.find(b => b.cut && !broken.has(b.text))
     if (cut) broken.add(cut.text)
-    const stop_reason = content.some(b => b.type === 'tool_use') ? 'tool_use' : 'end_turn'
+    const stop_reason = blocks.find(b => b.stop)?.stop ?? (content.some(b => b.type === 'tool_use') ? 'tool_use' : 'end_turn')
     const message = { id: `msg_${n}`, type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } }
     // Whatever is asked without a stream comes whole.
     if (!j.stream) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ...message, content, stop_reason })) }

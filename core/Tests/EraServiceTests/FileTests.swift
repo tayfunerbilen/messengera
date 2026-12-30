@@ -196,6 +196,35 @@ private let hasFFmpeg = Tools.ffmpeg() != nil
         #expect(abs(Double(tiny.width ?? 0) / Double(tiny.height ?? 1) - 16.0 / 9) < 0.05)
     }
 
+    @Test func aRecordingWithStillPartsKeepsItsPace() async throws {
+        let s = try Studio()
+        // Moves for one second of every ten, and has no frames in between.
+        try await s.ffmpeg("ekran.mov", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30,noise=alls=40:allf=t", "-t", "21", "-vf", "select='lt(mod(t,10),1)'", "-fps_mode", "vfr", "-pix_fmt", "yuv420p",
+                           "-c:v", "h264_videotoolbox", "-b:v", "30M")
+        let made = try await Media.prepare(s.file("ekran.mov"), isVideo: true, mustEncode: false, home: s.home, ffmpeg: nil, limit: 2_500_000)
+        #expect(made.data.count <= 2_500_000)
+        let out = try s.write("sonuç.mp4", made.data)
+        let times = await Tools.run(try #require(Tools.find("ffprobe", configured: nil)), ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time", "-of", "csv=p=0", out.path], timeout: 20)
+        let moving = String(decoding: times.out, as: UTF8.self).split(whereSeparator: { ",\n".contains($0) }).compactMap { Double($0) }.filter { $0 < 0.95 }
+        #expect(moving.count >= 22, "\(moving.sorted())")
+    }
+
+    @Test func aTransportStreamIsAVideo() async throws {
+        let s = try Studio()
+        for (name, more) in [("kanal.ts", []), ("kamera.mts", ["-mpegts_m2ts_mode", "1"]), ("kamera.m2ts", ["-mpegts_m2ts_mode", "1"])] {
+            let video = try await s.video("a.mp4")
+            let made = await Tools.run(Tools.ffmpeg()!, ["-nostdin", "-v", "error", "-i", video.path, "-c", "copy", "-f", "mpegts"] + more + [s.file(name).path], timeout: 20)
+            #expect(made.status == 0)
+            let f = try await s.one(name)
+            #expect(f.mime == "video/mp4" && f.width == 320 && f.posterFile != nil, "\(name)")
+        }
+        // TypeScript has the same endings.
+        for name in ["kod.ts", "modül.mts"] {
+            try s.write(name, Data(String(repeating: "export const x = 1\n", count: 100).utf8))
+            #expect(try await s.one(name).mime == "text/plain", "\(name)")
+        }
+    }
+
     @Test func webmAndOldContainersGoThroughFFmpeg() async throws {
         let s = try Studio()
         try await s.video("ekran.webm", seconds: 1, "-c:v", "libvpx-vp9", "-deadline", "realtime", "-c:a", "libopus")
@@ -306,7 +335,8 @@ private let hasFFmpeg = Tools.ffmpeg() != nil
 /// `era plugin files`: from the session to the phone.
 @Suite struct HandedOverTests {
     private func call(_ b: Bench, _ files: [String], session: String = "s1", text: String? = nil, isHere: Bool? = nil) async throws -> Service.FilesReply {
-        var args: [String: JSONValue] = ["sessionId": .string(session), "cwd": .string("/tmp"), "files": .array(files.map { .string($0) })]
+        var args: [String: JSONValue] = ["sessionId": .string(session), "cwd": .string("/tmp"),
+                                         "files": try JSONValue(encoding: HandedFile.hand(files, cwd: "/tmp", home: b.home, isStrict: false))]
         args["text"] = text.map { .string($0) }
         args["isHere"] = isHere.map { .bool($0) }
         return try await b.service.handle(SocketCommand(cmd: "plugin.files", args: .object(args))).body.decode(Service.FilesReply.self)
@@ -395,6 +425,59 @@ private let hasFFmpeg = Tools.ffmpeg() != nil
         #expect(try FileManager.default.contentsOfDirectory(atPath: b.home.files.path).isEmpty)
     }
 
+    @Test(.enabled(if: hasFFmpeg)) func aCallNobodyWaitsForAnyMore() async throws {
+        let (b, s) = try await bench()
+        let film = try await s.video("film.webm", seconds: 20, "-c:v", "libvpx", "-deadline", "realtime", "-c:a", "libopus").path
+        try s.gif("a.gif", frames: 5)
+        let gif = s.file("a.gif").path, service = b.service
+        func ask(_ file: String) -> Task<Void, any Error> {
+            Task {
+                let files = try JSONValue(encoding: HandedFile.hand([file], cwd: "/tmp", home: b.home, isStrict: true))
+                let args = JSONValue.object(["sessionId": .string("s1"), "cwd": .string("/tmp"), "kind": .string("call"), "summary": .string("Hazır."), "prompt": .string("Beğendin mi?"), "files": files])
+                _ = try await service.handle(SocketCommand(cmd: "plugin.request", args: args))
+            }
+        }
+        let first = ask(film)
+        try await Task.sleep(for: .milliseconds(100))
+        // One waits in the line, and an animated picture does not have to.
+        let second = ask(film)
+        try await ask(gif).value
+        #expect(await b.service.state.requests.count == 1)
+        first.cancel(); second.cancel()
+        await #expect(throws: CancellationError.self) { try await first.value }
+        await #expect(throws: CancellationError.self) { try await second.value }
+        #expect(await b.service.state.requests.count == 1 && s.isTidy)
+        // The id did not reach the client.
+        let args = JSONValue.object(["sessionId": .string("s1"), "cwd": .string("/tmp"), "kind": .string("call"), "summary": .string("Hazır."), "prompt": .string("Gördün mü?")])
+        let reply = try await service.handle(SocketCommand(cmd: "plugin.request", args: args))
+        await reply.finished?(false)
+        #expect(await b.service.state.requests.last?.request.status == .cancelled)
+    }
+
+    @Test(.enabled(if: hasFFmpeg)) func aCallAskedForTwice() async throws {
+        let (b, s) = try await bench()
+        let film = try await s.video("film.webm", seconds: 8, "-c:v", "libvpx", "-deadline", "realtime", "-c:a", "libopus").path, service = b.service
+        func ask(_ id: String) -> Task<String?, any Error> {
+            Task {
+                let files = try JSONValue(encoding: HandedFile.hand([film], cwd: "/tmp", home: b.home, isStrict: true))
+                let args = JSONValue.object(["sessionId": .string("s1"), "cwd": .string("/tmp"), "kind": .string("call"), "summary": .string("Hazır."), "prompt": .string("Beğendin mi?"),
+                                             "files": files, "requestId": .string(id)])
+                return try await service.handle(SocketCommand(cmd: "plugin.request", args: args)).body["requestId"]?.string
+            }
+        }
+        // The first one gave up, the second still waits for the same request.
+        let first = ask("request-1"), second = ask("request-1")
+        try await Task.sleep(for: .milliseconds(150))
+        first.cancel()
+        #expect(try await second.value == "request-1")
+        #expect(await b.service.state.requests.map(\.request.status) == [.open])
+        let alone = ask("request-2")
+        try await Task.sleep(for: .milliseconds(150))
+        alone.cancel()
+        await #expect(throws: CancellationError.self) { try await alone.value }
+        #expect(await b.service.state.requests.count == 1)
+    }
+
     @Test(.enabled(if: hasFFmpeg)) func anOutageOfTheRelay() async throws {
         let (b, s) = try await bench()
         let video = try await s.video("a.mp4").path
@@ -440,7 +523,7 @@ private let hasFFmpeg = Tools.ffmpeg() != nil
 
     @Test func messagesFromTheCommandLineTakeAnyFile() async throws {
         let (b, s) = try await bench()
-        let args = try JSONValue(encoding: Service.MessageArgs(sessionId: "s1", cwd: s.dir.path, text: "", images: [s.write("a.zip").lastPathComponent]))
+        let args = try JSONValue(encoding: Service.MessageArgs(sessionId: "s1", cwd: s.dir.path, text: "", files: HandedFile.hand([s.write("a.zip").lastPathComponent], cwd: s.dir.path, home: b.home, isStrict: true)))
         let id = try #require(try await b.service.handle(SocketCommand(cmd: "message", args: args)).body["messageId"]?.string)
         #expect(try await message(b, id).attachments.map(\.name) == ["a.zip"])
     }

@@ -25,6 +25,7 @@ iPhone uygulaması (ios/) ── arama, sohbet, cevap düğmeleri
 ## Gerekenler
 
 - macOS, Xcode 27.1 ya da üstü, `brew install xcodegen whisper-cpp`
+- İsteğe bağlı: `brew install ffmpeg`. Claude'un gönderdiği webm, mkv, avi, ogg gibi videolar ve sesler telefonda onunla açılır.
 - Giriş yapılmış Claude Code (`claude auth login`)
 - iOS 17 ve üstü bir iPhone, Face ID ya da Touch ID açık
 - Ücretli Apple Developer hesabı ve bir APNs anahtarı (`.p8`). Anahtar olmazsa telefon yalnızca uygulama açıkken çalar.

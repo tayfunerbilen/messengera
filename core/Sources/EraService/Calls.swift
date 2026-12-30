@@ -128,7 +128,7 @@ extension Service {
         call?.requestId = ""
         let isAway = !s.info.isOnline
         let state = isAway ? "The agent's session on the Mac is closed right now. It gets everything as soon as it is open again."
-            : s.info.isWorking == true ? "The agent is working right now and gets the user's words as soon as this turn allows it." : "The agent is idle and starts as soon as the call is over."
+            : isBusy(s.info.id) ? "The agent is working right now and gets the user's words as soon as this turn allows it." : "The agent is idle and starts as soon as the call is over."
         let hello = isAway ? "Merhaba. Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum." : "Merhaba, seni dinliyorum."
         converse(about: EraRequest(id: "", sessionId: c.sessionId, sessionName: s.info.name, kind: .talk, risk: .low, title: "", summary: state, prompt: hello,
                                    createdAt: now, expiresAt: now + Self.requestLife), before: before, heard: heard)

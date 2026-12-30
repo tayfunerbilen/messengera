@@ -295,12 +295,18 @@ import UniformTypeIdentifiers
     }
 
     @Test func installedProgramIsACopyThatCanBeReplaced() async throws {
-        let home = try tempHome(), agent = LaunchAgent(home: home)
-        try agent.copyBinary(from: URL(fileURLWithPath: "/bin/echo"))
-        try agent.copyBinary(from: URL(fileURLWithPath: "/bin/cat"))
-        try agent.copyBinary(from: home.binary)
+        let home = try tempHome(), agent = LaunchAgent(home: home, sign: { _, _ in false })
+        try await agent.copyBinary(from: URL(fileURLWithPath: "/bin/echo"))
+        try await agent.copyBinary(from: URL(fileURLWithPath: "/bin/cat"))
+        try await agent.copyBinary(from: home.binary)
         #expect(try Data(contentsOf: home.binary) == Data(contentsOf: URL(fileURLWithPath: "/bin/cat")))
         #expect(FileManager.default.isExecutableFile(atPath: home.binary.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.binary.deletingLastPathComponent().path) == ["era"])
+        // A signature that fails half-way spoils only a copy.
+        try await LaunchAgent(home: home, sign: { f, _ in try? Data("x".utf8).write(to: f); return false }).copyBinary(from: URL(fileURLWithPath: "/bin/echo"))
+        #expect(try Data(contentsOf: home.binary) == Data(contentsOf: URL(fileURLWithPath: "/bin/echo")))
+        try await LaunchAgent(home: home, sign: { f, _ in try? Data("imzalı".utf8).write(to: f); return true }).copyBinary(from: URL(fileURLWithPath: "/bin/cat"))
+        #expect(try Data(contentsOf: home.binary) == Data("imzalı".utf8))
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.binary.deletingLastPathComponent().path) == ["era"])
     }
     @Test func programsAreFoundWithoutPath() {

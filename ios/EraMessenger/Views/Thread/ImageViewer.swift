@@ -19,8 +19,7 @@ struct ImageViewer: View {
     @State private var isOpen = false
     /// What the current photo came with.
     @State private var origin: PhotoOrigin?
-    /// The current photo for the share sheet, once it is there.
-    @State private var file: URL?
+    @State private var shareButton = CGRect.zero
     /// The place of the one that has just been saved.
     @State private var saved: Int?
 
@@ -62,9 +61,13 @@ struct ImageViewer: View {
         .preferredColorScheme(isOpen ? .dark : nil)
         .onAppear {
             isOpen = true
+            model.isViewerOpen = true
             if let photo, photo.kind == .video { play(photo) }
         }
-        .onDisappear { model.video.stop() }
+        .onDisappear {
+            model.video.stop()
+            model.isViewerOpen = false
+        }
         .onChange(of: current) { if model.video.current != photo?.id { model.video.stop() } }
         // Out of the way while it plays, and back when it stands still.
         .onChange(of: model.video.isPlaying) { if !model.video.isPlaying { withAnimation(.fade) { showsControls = true } } }
@@ -75,11 +78,9 @@ struct ImageViewer: View {
         }
         .modifier(ZoomBack(id: photo?.id ?? "", namespace: zoom))
         .task(id: current) {
-            file = nil
             saved = nil
             guard let photo else { return }
             if let new = model.store.state.origin(ofPhoto: photo.id, in: session) { origin = new }
-            file = try? await model.images.file(photo)
         }
         // More or fewer of them would move the page.
         .onChange(of: latest) { if latest.count == photos.count { photos = latest } }
@@ -117,10 +118,10 @@ struct ImageViewer: View {
             Button { Task { await save() } } label: { ViewerSymbol(name: saved == current ? "checkmark" : "square.and.arrow.down") }
                 .accessibilityLabel(saved == current ? "Fotoğraflar'a kaydedildi" : "Fotoğraflar'a kaydet")
                 .disabled(saved == current)
-            ShareLink(item: file ?? URL.temporaryDirectory) { ViewerSymbol(name: "square.and.arrow.up") }
+            // Fetches it itself, and says why when that does not work.
+            Button { if let photo { Task { await Handover.share([photo], from: model.images, button: shareButton) } } } label: { ViewerSymbol(name: "square.and.arrow.up") }
                 .accessibilityLabel("Paylaş")
-                .disabled(file == nil)
-                .opacity(file == nil ? 0.4 : 1)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareButton = $0 }
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)

@@ -32,7 +32,10 @@ public enum JSONValue: Codable, Sendable, Hashable {
     public init<T: Encodable>(encoding v: T) throws { self = try EraJSON.decode(JSONValue.self, from: EraJSON.encode(v)) }
     public func decode<T: Decodable>(_ type: T.Type) throws -> T { try EraJSON.decode(type, from: EraJSON.encode(self)) }
 
-    public subscript(_ key: String) -> JSONValue? { if case .object(let o) = self { o[key] } else { nil } }
+    public subscript(_ key: String) -> JSONValue? {
+        get { if case .object(let o) = self { o[key] } else { nil } }
+        set { if case .object(var o) = self { o[key] = newValue; self = .object(o) } }
+    }
     public var string: String? { if case .string(let s) = self { s } else { nil } }
 
     public var pretty: String {

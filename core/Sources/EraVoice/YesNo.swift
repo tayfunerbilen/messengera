@@ -13,7 +13,7 @@ public enum YesNo: Sendable, Equatable {
         // "Evet, gönder" is no plain yes to a deletion.
         let sends = readBack.isEmpty || Text.matches(Text.folded(readBack), "\\b(gonder|ilet|yoll|paylas|at(iyor|ma)|push|yayi)")
         if wholeMatch(text, core: yesCore, extras: (sends ? yesExtras : yesExtras.filter { !$0.hasPrefix("gonder") }) + verbs(in: words, about: readBack)) { return .yes }
-        if wholeMatch(text, core: noCore, extras: noExtras) { return .no }
+        if wholeMatch(text, core: noCore, extras: noExtras + prohibitions(in: words, about: readBack)) { return .no }
         return .other
     }
 
@@ -26,7 +26,7 @@ public enum YesNo: Sendable, Equatable {
     ]
     private static let yesExtras = ["lutfen", "gonder", "gonderebilirsin", "yap", "yapabilirsin", "devam et", "devam", "hadi", "abi", "hocam", "sagol", "tesekkurler", "tesekkur ederim"]
     private static let noCore = ["hayir", "yok", "olmaz", "onaylamiyorum", "istemiyorum", "vazgectim", "vazgec", "iptal et", "iptal", "gerek yok", "yanlis", "dogru degil", "reddediyorum", "izin vermiyorum", "no", "cancel"]
-    private static let noExtras = ["lutfen", "abi", "hocam", "sagol", "tesekkurler", "tesekkur ederim"]
+    private static let noExtras = ["sakin", "lutfen", "abi", "hocam", "sagol", "tesekkurler", "tesekkur ederim"]
 
     /// Bare imperatives whose stem is in the read-back. Prohibitions ("silme") never qualify.
     private static func verbs(in words: [String], about readBack: String) -> [String] {
@@ -37,6 +37,17 @@ public enum YesNo: Sendable, Equatable {
             guard isAboutDoing else { return false }
             if imperatives.contains(w) { return known.contains { $0.hasPrefix(w == "et" ? "ed" : w) || $0.hasPrefix(w) } }
             return ["commit", "push", "merge", "deploy"].contains(w) && known.contains { $0.hasPrefix(w) }
+        }
+    }
+
+    /// "Hayır, sakın silme" about a deletion. About anything else it is more than a no.
+    private static func prohibitions(in words: [String], about readBack: String) -> [String] {
+        guard !Lexicon.hasNegation(readBack) else { return [] }
+        let known = Text.words(readBack)
+        return words.filter { w in
+            guard w.count >= 4, w.hasSuffix("me") || w.hasSuffix("ma"), Lexicon.isNegativeVerb(w) else { return false }
+            let stem = String(w.dropLast(2)), soft = stem.hasSuffix("t") ? stem.dropLast() + "d" : stem
+            return known.contains { $0.hasPrefix(stem) || $0.hasPrefix(soft) }
         }
     }
 

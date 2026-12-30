@@ -66,8 +66,8 @@ public struct SecureChannel: Sendable {
     private func key(from r: Role) -> SymmetricKey { r == .mac ? macKey : phoneKey }
     private func aad(_ e: Envelope) -> Data { Data("era1|msg|\(room)|\(e.from.rawValue)|\(e.id)|\(e.seq)|\(e.expiresAt)".utf8) }
 
-    public func seal(_ message: Message, seq: Int64, ttl: TimeInterval) throws -> Envelope {
-        var e = Envelope(id: UUID().uuidString.lowercased(), from: role, seq: seq,
+    public func seal(_ message: Message, seq: Int64, ttl: TimeInterval, id: String = UUID().uuidString.lowercased()) throws -> Envelope {
+        var e = Envelope(id: id, from: role, seq: seq,
                          expiresAt: Millis.now + Millis(ttl * 1000), box: "")
         e.box = try ChaChaPoly.seal(EraJSON.encode(message), using: key(from: role), authenticating: aad(e)).combined.base64EncodedString()
         return e

@@ -14,6 +14,13 @@ public struct InboxMessage: Codable, Sendable, Equatable {
     public var requestId: String?
 }
 
+public struct InboxReply: Codable, Sendable, Equatable {
+    public var messages: [InboxMessage] = []
+    /// Messages handed out earlier that the user wants read before the present step is over.
+    public var urgent: [String]?
+    var isEmpty: Bool { messages.isEmpty && urgent == nil }
+}
+
 /// The one place that owns requests, sessions, chat and calls. Changes happen in synchronous steps on this actor;
 /// slow work (uploads, speech, pushes) runs outside and comes back with the result.
 public actor Service {
@@ -65,7 +72,7 @@ public actor Service {
     /// Kept apart: chat notifications can work while rings are refused.
     private var pushProblems: [Push.Kind: String] = [:]
     /// Notifications that could not reach Apple, by the id of their request or message.
-    private var unsentAlerts: [String: Push] = [:]
+    var unsentAlerts: [String: Push] = [:]
     private static let maxPushRounds = 3
     var pushProblem: String? { keyProblem ?? pushProblems[.voip] ?? pushProblems[.alert] }
     /// Why the last spoken answer could not be understood; a category, never what was said.
@@ -79,28 +86,41 @@ public actor Service {
     /// Calls that are over while their last words are still being understood.
     var leaving: [Int: Call] = [:]
     /// When the session's latest turn began.
-    private var workingSince: [String: Millis] = [:]
+    var workingSince: [String: Millis] = [:]
+    /// What each session does now, see Presence.swift.
+    var life: [String: Life] = [:]
+    var window = WindowWatch()
+    /// Of the last activity.
+    var lastRev: Int64 = 0
+    /// Messages the user wants read now, until the session has been told.
+    private var urgent: Set<String> = []
+    /// Requests that are being made, by the id that the caller gave them.
+    private var making: [String: (task: Task<String, any Error>, callers: Int)] = [:]
     /// When Claude last wrote to each chat, and when the phone last made a sound for it.
     private var replies: [String: (at: Millis, soundAt: Millis)] = [:]
 
     private struct Waiter { let id: UUID; let requestId: String; let deadline: Millis; let done: CheckedContinuation<WaitResult, Never> }
-    private struct InboxWaiter { let id: UUID; let sessionId: String; let deadline: Millis; let done: CheckedContinuation<[InboxMessage], Never> }
+    private struct InboxWaiter { let id: UUID; let sessionId: String; let deadline: Millis; let done: CheckedContinuation<InboxReply, Never> }
     private var waiters: [Waiter] = []
     private var inboxWaiters: [InboxWaiter] = []
     /// Last sign of life per session.
-    private var contact: [String: Millis] = [:]
+    var contact: [String: Millis] = [:]
     private var namesCheckedAt: [String: Millis] = [:]
     private var nameLookups: [String: Task<Void, Never>] = [:]
     /// Sessions whose name came from Claude Code, which beats every other source.
     private var hasName: Set<String> = []
 
     private var timer: Task<Void, Never>?
-    private var lastTick: Millis
-    private let startedAt: Millis
+    private(set) var lastTick: Millis
+    let startedAt: Millis
 
     static let requestLife: Millis = 24 * 3_600_000
-    /// What the user said in a call waits this long for a session that is closed.
-    static let asideLife: Millis = 7 * 86_400_000
+    /// What the user wrote or said waits this long for a session that is closed.
+    static let inboxLife: Millis = 7 * 86_400_000
+    /// A picture or a voice message on its way here. Later messages wait behind it, because "bunu düzelt" means nothing without its picture.
+    static let fileLimit: Millis = 90_000
+    /// Writing down a long voice message on a busy Mac.
+    static let voiceLimit: Millis = 180_000
     static let offlineGrace: Millis = 60_000
     /// A plugin that says nothing for this long is gone, even if it never said goodbye.
     static let silenceLimit: Millis = 180_000
@@ -142,8 +162,14 @@ public actor Service {
             post(.callEnd(CallEnd(callId: id, reason: .failed)), ttl: 3_600)
             state.currentCallId = nil
         }
-        // Its plugin says so again as soon as it is back.
-        for i in state.sessions.indices { state.sessions[i].info.isWorking = false }
+        for i in state.sessions.indices {
+            let s = state.sessions[i]
+            // What it does, its plugin says again as soon as it is back. Until then only its process tells whether it lives.
+            state.sessions[i].info.isWorking = nil
+            if let p = s.process { life[s.info.id] = Life(process: p, quietSince: now + Self.returnTime) }
+            // Older versions did not say why.
+            if s.hasPlugin { state.sessions[i].setAway(s.info.isOnline ? nil : s.away?.reason ?? .closed, at: s.offlineSince ?? now) }
+        }
         // Sessions get time to come back after a restart of the service.
         for i in state.sessions.indices where state.sessions[i].offlineSince != nil { state.sessions[i].offlineSince = now }
         for i in state.requests.indices where state.requests[i].needsWaiter { state.requests[i].waiterGoneSince = now }
@@ -162,7 +188,7 @@ public actor Service {
         }
         waiters.forEach { $0.done.resume(returning: WaitResult(status: "waiting")) }
         waiters = []
-        inboxWaiters.forEach { $0.done.resume(returning: []) }
+        inboxWaiters.forEach { $0.done.resume(returning: InboxReply()) }
         inboxWaiters = []
         save()
         deps.keepAwake(false)
@@ -195,7 +221,7 @@ public actor Service {
     func changed() {
         state.prune(now: now)
         save()
-        deps.keepAwake(state.phone != nil && state.requests.contains { $0.request.status.isOpen })
+        deps.keepAwake(mustStayAwake())
         reschedule()
     }
 
@@ -230,7 +256,10 @@ public actor Service {
             for r in state.requests where r.request.status.isOpen && !r.isPublished { publish(r.request.id) }
             for m in state.messages where !m.isPublished { publish(m.message.id) }
             fetching = []
-            for m in state.messages where m.isArriving == true { fetch(m.message.id) }
+            for i in state.messages.indices where state.messages[i].isArriving == true {
+                state.messages[i].arrivesBy = now + Self.fileLimit
+                fetch(state.messages[i].message.id)
+            }
         } catch { log.write("pairing data is not usable: \(error)") }
     }
 
@@ -252,6 +281,8 @@ public actor Service {
         switch e {
         case .connected:
             isLinkUp = true; linkUpSince = now; isPairingRefused = false; refusedSince = nil
+            // Without the relay nothing could arrive.
+            for i in state.messages.indices { state.messages[i].arrivesBy = state.messages[i].arrivesBy.map { max($0, now + Self.fileLimit) } }
             // A newer decision may have waited at the relay.
             for i in (state.heldDecisions ?? []).indices { state.heldDecisions![i].until = max(state.heldDecisions![i].until, now + policy.pauseAfterConnect) }
             log.write("relay connected")
@@ -275,6 +306,8 @@ public actor Service {
             Task { await l?.stop() }
         case .message(let m):
             receive(m)
+        case .stored: break
+        case .refused(let envelope, let why): log.write("the relay will not deliver \(envelope): \(why)")
         }
         reschedule()
     }
@@ -289,11 +322,12 @@ public actor Service {
         case .decision(let d): receive(d)
         case .chat(let c): receive(c)
         case .chatChange(let c): receive(c)
+        case .chatUrgent(let u): readNow(u)
         case .callRequest(let r): phoneCalls(r)
         case .callAnswer(let r): phoneAnswered(r.callId)
         case .callUtterance(let u): phoneSpoke(u)
         case .callEnd(let e): phoneEnded(e)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         }
@@ -329,7 +363,7 @@ public actor Service {
         var closed = state.requests.filter { $0.isPublished && !$0.request.status.isOpen }
             .sorted { ($0.closedAt ?? 0) > ($1.closedAt ?? 0) }.prefix(20).map(\.request)
         var messages = Array(state.messages.filter(\.isPublished).map(\.message).suffix(200))
-        var s = Snapshot(macName: macName, sessions: state.sessions.map(\.info), requests: open + closed, messages: messages, voices: speaker?.voices)
+        var s = Snapshot(macName: macName, sessions: state.sessions.map { wire($0, inSnapshot: true) }, requests: open + closed, messages: messages, voices: speaker?.voices)
         func fits() -> Bool { ((try? EraJSON.encode(Message.snapshot(s)).count) ?? .max) <= Self.maxMessageBytes }
         while !fits(), !closed.isEmpty || !messages.isEmpty {
             if messages.count > 20 || closed.isEmpty { messages.removeFirst(max(1, messages.count / 3)) } else { closed.removeLast() }
@@ -353,15 +387,48 @@ public actor Service {
 
     /// - Parameter grace: overrides the time before the first ring.
     public func createRequest(_ i: RequestInput, fromPlugin: Bool, needsWaiter: Bool = false, grace: Millis? = nil) async throws -> String {
+        guard let id = i.requestId else { return try await makeRequest(i, fromPlugin: fromPlugin, needsWaiter: needsWaiter, grace: grace) }
+        try Self.check(id)
+        // The caller did not get our first answer.
+        if let r = index(id).map({ state.requests[$0].request }) {
+            guard r.sessionId == i.sessionId else { throw EraFailure("Bu kimlik başka bir sohbete ait.") }
+            return id
+        }
+        let task = making[id]?.task ?? Task { try await makeRequest(i, fromPlugin: fromPlugin, needsWaiter: needsWaiter, grace: grace) }
+        making[id] = (task, (making[id]?.callers ?? 0) + 1)
+        return try await withTaskCancellationHandler {
+            defer { making[id] = nil }
+            return try await task.value
+        } onCancel: { Task { await callerLeft(id) } }
+    }
+
+    /// Whoever asked twice may have given up only the first time.
+    private func callerLeft(_ id: String) {
+        guard let m = making[id] else { return }
+        making[id]?.callers -= 1
+        if m.callers <= 1 { m.task.cancel() }
+    }
+
+    /// Ids made by a caller become names in the chat and at the relay.
+    private static func check(_ id: String) throws {
+        guard id.wholeMatch(of: /[A-Za-z0-9-]{8,64}/) != nil else { throw EraFailure("Geçersiz kimlik.") }
+    }
+
+    private func makeRequest(_ i: RequestInput, fromPlugin: Bool, needsWaiter: Bool, grace: Millis?) async throws -> String {
         guard !i.sessionId.isEmpty, i.kind != .talk else { throw EraFailure("sessionId boş olamaz.") }
-        let paths = i.images ?? [], home = home
-        let files = paths.isEmpty ? [] : try await prepare { try await Attachments.prepare(paths: paths, cwd: i.cwd, home: home) }
+        guard (i.images ?? []).isEmpty else { throw EraFailure(Self.noPaths) }
+        let handed = i.files ?? [], home = home
+        let files = handed.isEmpty ? [] : try await prepare { try await Attachments.prepare(handed, home: home) }
         let wasOn = session(i.sessionId)?.info.isEnabled
         touch(i.sessionId, cwd: i.cwd, plugin: fromPlugin, name: nil)
         await refreshName(i.sessionId, wait: true)
-        if fromPlugin, wasOn == true, session(i.sessionId)?.info.isEnabled == false {
+        do {
+            // Who asked may be gone by now. The phone must not ring for an answer that nobody waits for.
+            try Task.checkCancellation()
+            if fromPlugin, wasOn == true, session(i.sessionId)?.info.isEnabled == false { throw EraFailure("Bu sohbette aramalar kapatıldı.") }
+        } catch {
             Attachments.remove(files, home: home)
-            throw EraFailure("Bu sohbette aramalar kapatıldı.")
+            throw error
         }
         let name = session(i.sessionId)?.info.name ?? Self.folder(i.cwd)
 
@@ -385,7 +452,7 @@ public actor Service {
         let questions = (i.questions ?? []).map {
             Question(id: $0.id, header: $0.header, choices: RequestInput.choices($0.choices), allowsMultiple: $0.allowsMultiple ?? false)
         }
-        let request = EraRequest(sessionId: i.sessionId, sessionName: name, kind: i.kind, risk: risk, title: t.title, summary: t.summary,
+        let request = EraRequest(id: i.requestId ?? UUID().uuidString.lowercased(), sessionId: i.sessionId, sessionName: name, kind: i.kind, risk: risk, title: t.title, summary: t.summary,
                                  prompt: t.prompt, detail: t.detail, newDetail: t.newDetail, toolName: i.toolName, choices: RequestInput.choices(i.choices),
                                  questions: questions, yesLabel: risk == .high ? nil : yesLabel, createdAt: at, expiresAt: at + Self.requestLife)
         guard ((try? EraJSON.encode(Message.request(request)).count) ?? .max) <= Self.maxMessageBytes else {
@@ -410,43 +477,47 @@ public actor Service {
         return request.id
     }
 
-    public func message(sessionId: String, cwd: String, text: String, images: [String], fromPlugin: Bool, isQuiet: Bool = false) async throws -> String {
+    static let noPaths = "Servis dosyaları kendisi açmaz; era komutunu kullan."
+
+    public func message(sessionId: String, cwd: String, text: String, files handed: [HandedFile] = [], fromPlugin: Bool) async throws -> String {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty || !images.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
+        guard !body.isEmpty || !handed.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
         let home = home
-        let files = images.isEmpty ? [] : try await prepare { try await Attachments.prepare(paths: images, cwd: cwd, home: home) }
+        let files = handed.isEmpty ? [] : try await prepare { try await Attachments.prepare(handed, home: home) }
         touch(sessionId, cwd: cwd, plugin: fromPlugin, name: nil)
-        await refreshName(sessionId, wait: true)
-        return add(body, files: files, session: sessionId, isQuiet: isQuiet)
+        Task { await refreshName(sessionId, wait: false) }
+        return add(body, files: files, session: sessionId, isQuiet: false)
     }
 
     /// `place`: among several that are added at once. The phone sorts by time.
-    private func add(_ text: String, files: [LocalFile], session: String, isQuiet: Bool, place: Int = 0) -> String {
-        let m = ChatMessage(sessionId: session, author: .agent, text: RequestTexts.cut(text, ChatMessage.maxText), createdAt: stamp(session) + Millis(place))
+    private func add(_ text: String, files: [LocalFile], session: String, isQuiet: Bool, place: Int = 0, id: String? = nil) -> String {
+        let m = ChatMessage(id: id ?? UUID().uuidString.lowercased(), sessionId: session, author: .agent, text: RequestTexts.cut(text, ChatMessage.maxText), createdAt: stamp(session) + Millis(place))
         state.messages.append(StoredMessage(message: m, files: files, isPublished: false, isQuiet: isQuiet))
         changed()
         publish(m.id)
         return m.id
     }
 
-    /// Off this actor: a video takes a minute.
-    private func prepare<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    /// Off this actor: a video takes a minute. `outlivesCaller`: goes on when the client that asked is gone.
+    private func prepare<T: Sendable>(outlivesCaller: Bool = false, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
         let id = UUID(), task = Task.detached(operation: work)
         preparing[id] = { task.cancel() }
         defer { preparing[id] = nil }
-        return try await task.value
+        if outlivesCaller { return try await task.value }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
     struct FilesReply: Codable, Sendable, Equatable { var messageIds: [String]; var refused: [RefusedFile] }
 
     /// What Claude handed over in the session. `isHere`: the user reads on the phone now; otherwise it arrives without a sound.
-    func files(_ paths: [String], sessionId: String, cwd: String, text: String?, isHere: Bool) async throws -> FilesReply {
+    func files(_ handed: [HandedFile], sessionId: String, cwd: String, text: String?, isHere: Bool) async throws -> FilesReply {
         guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
-        guard !paths.isEmpty else { throw EraFailure("Dosya seçilmedi.") }
+        guard !handed.isEmpty else { throw EraFailure("Dosya seçilmedi.") }
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
         let home = home, phone = state.phone?.pairedAt
-        let (files, refused) = try await prepare { try await Attachments.take(paths: paths, cwd: cwd, home: home) }
-        await refreshName(sessionId, wait: true)
+        // Handed over is handed over, also when the session ends right after it.
+        let (files, refused) = try await prepare(outlivesCaller: true) { try await Attachments.take(handed, home: home) }
+        Task { await refreshName(sessionId, wait: false) }
         do {
             guard !files.isEmpty else { throw Attachments.failure(refused) }
             // Much can happen during a minute.
@@ -470,27 +541,43 @@ public actor Service {
     }
 
     /// What Claude answered to someone who writes from the phone. A turn may end just after `/callme off`: then it stays on the Mac.
-    /// The phone makes a sound for the first message after a silence, and for the end of a turn that took a while.
-    func reply(sessionId: String, cwd: String, text: String, isLast: Bool = false) async throws -> String {
+    /// The phone makes a sound for the first words of an answer, and for the end of a turn unless one was just heard.
+    func reply(sessionId: String, cwd: String, text: String, isLast: Bool = false, id: String? = nil) async throws -> String {
+        if let id, try isKnown(id, session: sessionId) { return id }
         guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
-        return try await message(sessionId: sessionId, cwd: cwd, text: text, images: [], fromPlugin: true, isQuiet: !sounds(sessionId, isLast: isLast))
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
+        // Nothing may wait from here on: asked twice at the same time, there is still one bubble.
+        touch(sessionId, cwd: cwd, plugin: true, name: nil)
+        Task { await refreshName(sessionId, wait: false) }
+        return add(body, files: [], session: sessionId, isQuiet: !sounds(sessionId, isLast: isLast), id: id)
+    }
+
+    /// The caller did not get our first answer and says it again.
+    private func isKnown(_ id: String, session: String) throws -> Bool {
+        try Self.check(id)
+        guard let m = state.messages.first(where: { $0.message.id == id })?.message else { return false }
+        guard m.sessionId == session else { throw EraFailure("Bu kimlik başka bir sohbete ait.") }
+        return true
     }
 
     private func sounds(_ sessionId: String, isLast: Bool = false) -> Bool {
         let last = replies[sessionId] ?? (at: 0, soundAt: 0)
-        let sounds = now - last.at >= Self.quietAfter || isLast && now - last.soundAt >= Self.quietAfter
+        let isFirst = last.at < workingSince[sessionId] ?? 0 || now - last.at >= Self.quietAfter
+        let sounds = isFirst && now - last.soundAt >= Self.quietAfter || isLast && now - last.soundAt >= Self.endQuietAfter
         replies[sessionId] = (at: now, soundAt: sounds ? now : last.soundAt)
         return sounds
     }
 
     /// Something about the session that Claude did not write: "Kullanım sınırına ulaşıldı." It asks nothing, but the user has to know.
-    func note(sessionId: String, cwd: String, text: String) async throws -> String {
+    func note(sessionId: String, cwd: String, text: String, id given: String? = nil) async throws -> String {
+        if let given, try isKnown(given, session: sessionId) { return given }
         guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
         let body = RequestTexts.cut(text.trimmingCharacters(in: .whitespacesAndNewlines), 300)
         guard !body.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
-        await refreshName(sessionId, wait: true)
-        let id = systemMessage(body, session: sessionId)
+        Task { await refreshName(sessionId, wait: false) }
+        let id = systemMessage(body, session: sessionId, id: given)
         // The last words of the turn may have made a sound a moment ago.
         let isHeard = now - (replies[sessionId]?.soundAt ?? 0) < 10_000
         alert(title: session(sessionId)?.info.name ?? "Messengera", body: body, sessionId: sessionId, collapseId: id, kind: .message, urgency: isHeard ? .quiet : .normal)
@@ -498,6 +585,8 @@ public actor Service {
         return id
     }
     private static let quietAfter: Millis = 60_000
+    /// "Bakıyorum" made a sound; the answer some seconds later has to make one too.
+    private static let endQuietAfter: Millis = 8_000
 
     /// Uploads attachments, then tells the phone. Retries while the relay is away; works for requests and chat messages.
     private func publish(_ id: String) {
@@ -563,7 +652,7 @@ public actor Service {
             let m = ChatMessage(sessionId: r.sessionId, author: .agent, text: [r.summary, r.prompt].filter { !$0.isEmpty }.joined(separator: "\n\n"), requestId: r.id,
                                 createdAt: state.requests[i].shownAt ?? r.createdAt)
             state.messages.append(StoredMessage(message: m))
-            if let s = session(r.sessionId) { post(.session(s.info)) }
+            if let s = session(r.sessionId) { post(.session(wire(s))) }
             post(.request(r))
             post(.chat(m))
             alert(state.requests[i])
@@ -574,7 +663,7 @@ public actor Service {
             state.messages[i].files = []
             let isGone = state.messages[i].message.text.isEmpty && attachments.isEmpty
             let m = state.messages[i].message, s = session(m.sessionId), isQuiet = state.messages[i].isQuiet ?? false
-            if let s { post(.session(s.info)) }
+            if let s { post(.session(wire(s))) }
             // An empty bubble would say nothing; the line below does.
             if isGone { state.messages.remove(at: i) } else { post(.chat(m)) }
             alert(title: s?.info.name ?? "Messengera", body: isGone ? lostWords : m.text.isEmpty ? attachments.summary : m.text, sessionId: m.sessionId, collapseId: m.id, kind: .message, urgency: isQuiet ? .quiet : .normal)
@@ -630,6 +719,7 @@ public actor Service {
     public func markApplied(_ id: String) {
         guard let i = index(id), state.requests[i].request.status == .decided else { return }
         state.requests[i].request.status = .applied
+        life[state.requests[i].request.sessionId, default: Life()].isForPhone = true
         post(.request(state.requests[i].request))
         changed()
     }
@@ -748,14 +838,14 @@ public actor Service {
         return n.isEmpty || n == "/" ? "Claude" : n
     }
 
-    private func updateSession(_ id: String, _ change: (inout StoredSession) -> Void) {
+    func updateSession(_ id: String, _ change: (inout StoredSession) -> Void) {
         guard let i = state.sessions.firstIndex(where: { $0.info.id == id }) else { return }
         let before = state.sessions[i].info
         change(&state.sessions[i])
         var after = state.sessions[i].info
         after.lastActivityAt = before.lastActivityAt
         guard after != before else { return }
-        post(.session(state.sessions[i].info))
+        post(.session(wire(state.sessions[i])))
         guard after.name != before.name else { return }
         for r in state.requests.indices where state.requests[r].request.sessionId == id && state.requests[r].request.status.isOpen {
             state.requests[r].request.sessionName = after.name
@@ -763,42 +853,42 @@ public actor Service {
         }
     }
 
-    /// The plugin asked for something, so its session is alive, whatever we thought before.
-    private func seen(_ id: String) {
-        contact[id] = now
-        if let s = session(id), s.hasPlugin, !s.info.isOnline { updateSession(id) { $0.info.isOnline = true; $0.offlineSince = nil } }
-    }
-
     private func touch(_ id: String, cwd: String, plugin: Bool, name: String?) {
         contact[id] = now
         if session(id) == nil {
             let info = SessionInfo(id: id, name: name ?? Self.folder(cwd), project: Self.folder(cwd), isEnabled: plugin, isOnline: plugin, lastActivityAt: now)
             state.sessions.append(StoredSession(info: info, ownName: info.name, cwd: cwd, hasPlugin: plugin))
-            post(.session(info))
+            post(.session(wire(state.sessions[state.sessions.count - 1])))
         }
         updateSession(id) {
             $0.info.lastActivityAt = now
-            if plugin { $0.hasPlugin = true; $0.info.isOnline = true; $0.offlineSince = nil }
+            if plugin { $0.hasPlugin = true; $0.info.isOnline = true; $0.offlineSince = nil; $0.setAway(nil, at: now) }
         }
+        if plugin { seen(id) }
     }
 
     public struct SessionReply: Codable, Sendable, Equatable { public var enabled: Bool; public var phonePaired: Bool }
 
-    public func updateSession(id: String, cwd: String, name: String?, enabled: Bool?, online: Bool, working: Bool = false) async throws -> SessionReply {
+    /// `endReason`: `closed`, or `reload` when only the plugin starts again.
+    public func updateSession(id: String, cwd: String, name: String?, enabled: Bool?, online: Bool, working: Bool = false, endReason: String? = nil, pid: Int32? = nil) async throws -> SessionReply {
         guard !id.isEmpty else { throw EraFailure("sessionId boş olamaz.") }
         let isOn = enabled ?? session(id)?.info.isEnabled ?? false
         if isOn || session(id) != nil {
             let given = name?.trimmingCharacters(in: .whitespacesAndNewlines)
             touch(id, cwd: cwd, plugin: true, name: given?.isEmpty == false ? given : nil)
-            if working, session(id)?.info.isWorking != true { workingSince[id] = now }
+            seen(id, pid: pid)
+            let isLeaving = !online && endReason != "reload"
             updateSession(id) {
                 $0.info.isEnabled = isOn
-                $0.info.isOnline = online
-                $0.info.isWorking = isOn && online && working
-                $0.offlineSince = online ? nil : now
+                $0.setAway(nil, at: now)
                 if let given, !given.isEmpty, !hasName.contains(id) { $0.setOwnName(given) }
             }
+            if isLeaving { goAway(id, .closed) } else if !isOn { rest(id) } else if online { updateWorking(id, working) }
+            // The plugin has no time for a second command. After a reload it comes back, and if not, its silence tells.
+            if isLeaving, endReason != nil { try cancel(requestId: nil, sessionId: id, reason: .cancelled) }
+            if !online, !isLeaving { life[id]?.quietSince = now }
             if !isOn {
+                refuseWaiting(id)
                 for r in state.requests where r.isFromPlugin && r.request.sessionId == id { close(r.request.id, as: .cancelled) }
                 for w in inboxWaiters where w.sessionId == id { endInboxWait(w.id) }
             }
@@ -853,8 +943,11 @@ public actor Service {
         // Nobody reads the chat of such a session, but its `era call` waits for exactly this answer. Words never approve.
         let answered = canDeliver || m.text.isEmpty ? nil : m.requestId.flatMap(openRequest).flatMap { $0.request.sessionId == m.sessionId ? $0.request.id : nil }
         m.delivery = canDeliver ? .queued : answered != nil ? .delivered : .failed
+        // Only the Mac knows these.
+        m.failure = m.delivery != .failed ? nil : !isEmpty || target?.info.isEnabled != true ? .off : c.attachments.isEmpty ? .refused : .tooLarge
+        m.stage = canDeliver && !m.attachments.isEmpty ? .file : nil
         var stored = StoredMessage(message: m)
-        if canDeliver, !m.attachments.isEmpty { stored.isArriving = true }
+        if m.stage != nil { stored.isArriving = true; stored.arrivesBy = now + Self.fileLimit }
         state.messages.append(stored)
         if canDeliver { state.inbox.append(InboxItem(messageId: m.id, sessionId: m.sessionId, receivedAt: now)) }
         // The user is here and talking: calls are welcome again, but not in the middle of typing.
@@ -903,21 +996,27 @@ public actor Service {
         guard let m = stored()?.message else { return }
         var parts: [Data] = []
         for a in m.attachments {
-            var wait = deps.uploadRetry, tries = 0
+            var wait = deps.uploadRetry
             while parts.count <= m.attachments.firstIndex(of: a) ?? 0 {
                 guard lid == linkId, let l = link else { return }
                 do { parts.append(try await l.download(a.id)) } catch {
-                    tries += 1
                     if case RelayError.http(404) = error { return fetched(id, nil) }
-                    guard tries < 10 else { return fetched(id, nil) }
+                    // `tick` ends it when it takes too long.
+                    guard stored() != nil else { return }
                     try? await Task.sleep(for: .seconds(wait))
                     wait = min(wait * 2, 30)
                 }
             }
         }
-        guard lid == linkId else { return }
+        guard lid == linkId, stored() != nil else { return }
         var result: (text: String?, pictures: [String]) = (nil, [])
         if m.voice != nil {
+            if let i = state.messages.firstIndex(where: { $0.message.id == id }) {
+                state.messages[i].message.stage = .transcribing
+                state.messages[i].arrivesBy = now + Self.voiceLimit
+                post(.chat(state.messages[i].message))
+                changed()
+            }
             let file = home.temp.appendingPathComponent("\(UUID().uuidString).m4a")
             defer { try? FileManager.default.removeItem(at: file) }
             let context = Array(state.messages.map(\.message).filter { $0.sessionId == m.sessionId && $0.id != id }.suffix(12))
@@ -940,19 +1039,44 @@ public actor Service {
     private func fetched(_ id: String, _ result: (text: String?, pictures: [String])?) {
         guard let i = state.messages.firstIndex(where: { $0.message.id == id && $0.isArriving == true }) else { return }
         state.messages[i].isArriving = nil
+        state.messages[i].arrivesBy = nil
+        state.messages[i].message.stage = nil
         let sid = state.messages[i].message.sessionId
         if let text = result?.text { state.messages[i].message.text = RequestTexts.cut(text, ChatMessage.maxText) }
         if result?.text == "" { state.messages[i].message.voice?.isUnclear = true }
         if result == nil || result?.text == "" {
             log.write("message \(id) \(result == nil ? "could not be fetched" : "was not understood")")
             state.inbox.removeAll { $0.messageId == id }
-            setDelivery(id, .failed)
+            setDelivery(id, .failed, result == nil ? .file : .unclear)
         } else {
             if let p = result?.pictures, !p.isEmpty { state.messages[i].pictures = p }
             post(.chat(state.messages[i].message))
         }
         feedInbox(sid)
         changed()
+    }
+
+    /// A file that does not come, or a voice that nobody finishes writing down.
+    private func dropLateFiles(_ t: Millis) {
+        for m in state.messages where m.isArriving == true && (m.arrivesBy ?? .max) <= t {
+            // Without the relay it could not arrive, and the phone could not be told.
+            if m.message.stage == .transcribing { fetched(m.message.id, ("", [])) } else if isLinkUp { fetched(m.message.id, nil) }
+        }
+    }
+
+    /// The session is switched off: nobody will read these.
+    private func refuseWaiting(_ sessionId: String) {
+        let waiting = state.inbox.filter { $0.sessionId == sessionId }
+        state.inbox.removeAll { $0.sessionId == sessionId }
+        for item in waiting {
+            if let text = item.text { couldNotPass(text, session: sessionId); continue }
+            if let i = state.messages.firstIndex(where: { $0.message.id == item.messageId }) {
+                state.messages[i].isArriving = nil
+                state.messages[i].arrivesBy = nil
+                state.messages[i].message.stage = nil
+            }
+            setDelivery(item.messageId, .failed, .off)
+        }
     }
 
     /// The time of something new in a chat. The phone sorts by it, and its clock may be ahead of ours: an answer must not stand above what it answers.
@@ -965,8 +1089,8 @@ public actor Service {
     private static let clockSlack: Millis = 10 * 60_000
 
     @discardableResult
-    func systemMessage(_ text: String, session: String, request: String? = nil) -> String {
-        let m = ChatMessage(sessionId: session, author: .system, text: text, requestId: request, createdAt: stamp(session))
+    func systemMessage(_ text: String, session: String, request: String? = nil, id: String? = nil) -> String {
+        let m = ChatMessage(id: id ?? UUID().uuidString.lowercased(), sessionId: session, author: .system, text: text, requestId: request, createdAt: stamp(session))
         state.messages.append(StoredMessage(message: m))
         post(.chat(m))
         return m.id
@@ -991,7 +1115,10 @@ public actor Service {
                 out.append(InboxMessage(id: item.messageId, text: text, requestId: nil))
             } else {
                 guard let m = state.messages.first(where: { $0.message.id == item.messageId }) else { continue }
-                if m.isArriving == true { break }
+                if m.isArriving == true {
+                    if now - item.receivedAt < Self.fileLimit { break }
+                    continue
+                }
                 out.append(InboxMessage(id: m.message.id, text: forSession(m, receivedAt: item.receivedAt), requestId: m.message.requestId))
             }
             state.inbox[i].handedOutAt = now
@@ -1050,20 +1177,41 @@ public actor Service {
         return parts.isEmpty ? nil : parts.reversed().joined(separator: "\n\n")
     }
 
+    /// What the session has to know now. Something urgent is only news once the message itself is there.
+    private func takeReply(_ sessionId: String) -> InboxReply {
+        let messages = takeInbox(sessionId)
+        let hurried = state.inbox.filter { $0.sessionId == sessionId && $0.handedOutAt != nil && urgent.contains($0.messageId) }.map(\.messageId)
+        urgent.subtract(hurried)
+        return InboxReply(messages: messages, urgent: hurried.isEmpty ? nil : hurried)
+    }
+
     func feedInbox(_ sessionId: String) {
         // The newest reader: an older one may be left over from a listener that has stopped caring.
         guard let i = inboxWaiters.lastIndex(where: { $0.sessionId == sessionId }) else { return }
-        let found = takeInbox(sessionId)
+        let found = takeReply(sessionId)
         guard !found.isEmpty else { return }
         inboxWaiters.remove(at: i).done.resume(returning: found)
         contact[sessionId] = now
+        stoppedWaiting(sessionId)
     }
 
-    public func inbox(_ sessionId: String, timeoutMs: Millis) async -> [InboxMessage] {
-        seen(sessionId)
-        let found = takeInbox(sessionId)
+    /// [Hemen okusun]: the running wait of the session ends at once.
+    private func readNow(_ u: ChatUrgent) {
+        guard state.inbox.contains(where: { $0.messageId == u.messageId && $0.sessionId == u.sessionId && $0.text == nil }) else { return }
+        log.write("message \(u.messageId) is wanted now")
+        urgent.insert(u.messageId)
+        feedInbox(u.sessionId)
+        changed()
+    }
+
+    public func inbox(_ sessionId: String, timeoutMs: Millis) async -> [InboxMessage] { await readInbox(sessionId, timeoutMs: timeoutMs).messages }
+
+    func readInbox(_ sessionId: String, timeoutMs: Millis, pid: Int32? = nil) async -> InboxReply {
+        seen(sessionId, pid: pid)
+        let found = takeReply(sessionId)
         if !found.isEmpty { changed(); return found }
-        guard timeoutMs > 0 else { return [] }
+        guard timeoutMs > 0 else { return found }
+        life[sessionId]?.quietSince = nil
         let wid = UUID(), deadline = now + min(timeoutMs, 86_400_000)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
@@ -1077,41 +1225,59 @@ public actor Service {
         guard let i = inboxWaiters.firstIndex(where: { $0.id == wid }) else { return }
         let w = inboxWaiters.remove(at: i)
         contact[w.sessionId] = now
-        w.done.resume(returning: [])
+        w.done.resume(returning: InboxReply())
+        stoppedWaiting(w.sessionId)
+        reschedule()
+    }
+
+    /// The plugin has to come back for more within moments.
+    private func stoppedWaiting(_ sessionId: String) {
+        if !inboxWaiters.contains(where: { $0.sessionId == sessionId }) { life[sessionId]?.quietSince = now }
     }
 
     /// The reader vanished before it got the messages: offer them again.
-    public func returnToInbox(_ ids: [String]) {
+    public func returnToInbox(_ ids: [String], urgent hurried: [String] = []) {
         for i in state.inbox.indices where ids.contains(state.inbox[i].messageId) { state.inbox[i].handedOutAt = nil }
+        urgent.formUnion(hurried)
         changed()
     }
 
-    /// Repeating it changes nothing. Words from a call leave no trace here, so an unknown id is no mistake.
+    /// `delivered`: Claude has read it. Repeating it changes nothing. Words from a call leave no trace here, so an unknown id is no mistake.
     public func acknowledge(messageId: String, delivered: Bool) {
-        guard let i = state.inbox.firstIndex(where: { $0.messageId == messageId }) else { return }
+        urgent.remove(messageId)
+        guard let i = state.inbox.firstIndex(where: { $0.messageId == messageId }) else {
+            // The session was switched off while the message was already on its way into the conversation.
+            if delivered, state.messages.contains(where: { $0.message.id == messageId && $0.message.failure == .off }) { setDelivery(messageId, .delivered); changed() }
+            return
+        }
         let item = state.inbox.remove(at: i)
         seen(item.sessionId)
+        if delivered { life[item.sessionId, default: Life()].isForPhone = true }
         if !delivered, let text = item.text { couldNotPass(text, session: item.sessionId) }
-        setDelivery(messageId, delivered ? .delivered : .failed)
+        setDelivery(messageId, delivered ? .delivered : .failed, .refused)
         changed()
     }
 
-    private func setDelivery(_ id: String, _ d: ChatMessage.Delivery) {
+    /// `failure` counts only for a message that failed.
+    private func setDelivery(_ id: String, _ d: ChatMessage.Delivery, _ failure: ChatMessage.Failure? = nil) {
         guard let i = state.messages.firstIndex(where: { $0.message.id == id }) else { return }
         state.messages[i].message.delivery = d
+        state.messages[i].message.failure = d == .failed ? failure : nil
         post(.chat(state.messages[i].message))
     }
 
     // MARK: Push
 
-    /// One question, one interruption: a request that will ring only appears in the list, and makes a sound when nobody answers the ring.
+    /// What blocks Claude (a permission, a question, a plan) is heard at once, and rings when it stays open: the ring alone would come too late
+    /// for somebody who is near. Everything else that will ring only appears in the list until then.
     /// `isMissed`: that ring is over. It takes the place of the first notification. `canRing` is false while the relay stays away.
     func alert(_ s: StoredRequest, isMissed: Bool = false, canRing: Bool = true) {
         let r = s.request, text = AlertText(r)
         let isDeclined = (session(r.sessionId)?.mutedUntil ?? 0) > now
         let willRing = canRing && s.ringAt != nil && !isDeclined && pusher != nil && state.phone?.hello.voipToken != nil
-        let urgency: PushPayload.Urgency = isMissed ? .normal : willRing ? .quiet : r.kind == .stopped || isDeclined ? .normal : .urgent
-        if let i = index(r.id) { state.requests[i].isAlertQuiet = willRing && !isMissed ? true : nil }
+        let isQuiet = willRing && !isMissed && (r.kind == .call || r.kind == .stopped)
+        let urgency: PushPayload.Urgency = isMissed ? .normal : isQuiet ? .quiet : r.kind == .stopped || isDeclined ? .normal : .urgent
+        if let i = index(r.id) { state.requests[i].isAlertQuiet = isQuiet ? true : nil }
         alert(title: r.sessionName, body: isMissed ? "Cevapsız sesli arama\n\(text.body)" : text.body, sessionId: r.sessionId, request: r, collapseId: r.id,
               kind: isMissed ? .missedCall : text.kind, isWhole: text.isWhole, urgency: urgency)
     }
@@ -1125,7 +1291,7 @@ public actor Service {
     }
 
     /// `collapseId`: a push that is sent twice, because Apple's answer got lost, replaces itself.
-    private func alert(title: String, body: String, sessionId: String, request r: EraRequest? = nil, collapseId: String, kind: AlertKind, isWhole: Bool = true, urgency: PushPayload.Urgency) {
+    func alert(title: String, body: String, sessionId: String, request r: EraRequest? = nil, collapseId: String, kind: AlertKind, isWhole: Bool = true, urgency: PushPayload.Urgency) {
         guard let p = state.phone, let token = p.hello.alertToken else { return }
         let urgency = (session(sessionId)?.info.settings?.mutedUntil ?? 0) > now ? .quiet : urgency
         // Apple takes 4 KB, encrypted and in base64.
@@ -1297,7 +1463,7 @@ public actor Service {
 
     public struct Status: Codable, Sendable {
         public struct Item: Codable, Sendable { public var id, session, kind, status, risk, title: String; public var outcome: String?; public var createdAt: Millis; public var ringAt: Millis? }
-        public struct SessionItem: Codable, Sendable { public var id, name, project: String; public var enabled, online: Bool; public var mutedUntil: Millis? }
+        public struct SessionItem: Codable, Sendable { public var id, name, project: String; public var enabled, online: Bool; public var mutedUntil: Millis?; public var absence: String? }
         public struct Phone: Codable, Sendable {
             public var name, appVersion: String
             public var lastSeenAt: Millis
@@ -1325,7 +1491,7 @@ public actor Service {
                                               online: isPhoneOnline, canBePushed: $0.hello.voipToken != nil) },
                apns: pusher != nil, problem: pushProblem, voiceProblem: voiceProblem, inCall: call != nil,
                sessions: state.sessions.map { .init(id: $0.info.id, name: $0.info.name, project: $0.info.project, enabled: $0.info.isEnabled,
-                                                    online: $0.info.isOnline, mutedUntil: $0.quietUntil > now ? $0.quietUntil : nil) },
+                                                    online: $0.info.isOnline, mutedUntil: $0.quietUntil > now ? $0.quietUntil : nil, absence: $0.info.absence?.reason.rawValue) },
                requests: state.requests.map { .init(id: $0.request.id, session: $0.request.sessionName, kind: $0.request.kind.rawValue,
                                                     status: $0.request.status.rawValue, risk: $0.request.risk.rawValue, title: $0.request.title,
                                                     outcome: $0.request.outcome, createdAt: $0.request.createdAt,
@@ -1338,7 +1504,10 @@ public actor Service {
     private func ringTime(_ r: StoredRequest) -> Millis? { r.ringAt.map { max($0, session(r.request.sessionId)?.quietUntil ?? 0) } }
 
     /// The session was closed; its requests are kept for a minute in case it comes back.
-    func isGone(_ r: StoredRequest) -> Bool { r.isFromPlugin && session(r.request.sessionId)?.offlineSince != nil }
+    func isGone(_ r: StoredRequest) -> Bool { r.isFromPlugin && session(r.request.sessionId).map { $0.offlineSince != nil && !isListening($0) } ?? false }
+
+    /// Silent otherwise, but it still waits here for an answer.
+    private func isListening(_ s: StoredSession) -> Bool { s.away?.reason == .silent && isConnected(s.info.id) }
 
     private func candidates() -> [RingPolicy.Candidate] {
         state.requests.compactMap { r in
@@ -1360,6 +1529,8 @@ public actor Service {
         for w in waiters where w.deadline <= t { endWait(w.id) }
         for w in inboxWaiters where w.deadline <= t { endInboxWait(w.id) }
         checkSessions(t)
+        lookForWindow(t)
+        dropLateFiles(t)
         for i in state.inbox.indices {
             if let at = state.inbox[i].handedOutAt, t - at >= Self.handoutLimit { state.inbox[i].handedOutAt = nil }
         }
@@ -1373,21 +1544,20 @@ public actor Service {
     }
 
     private func forgiveSilence() {
-        for s in state.sessions { contact[s.info.id] = now }
+        for s in state.sessions { contact[s.info.id] = now; forgive(s.info.id) }
+        for i in state.messages.indices { state.messages[i].arrivesBy = state.messages[i].arrivesBy.map { max($0, now + Self.fileLimit) } }
         for i in state.sessions.indices where state.sessions[i].offlineSince != nil { state.sessions[i].offlineSince = now }
         for i in state.requests.indices where state.requests[i].waiterGoneSince != nil { state.requests[i].waiterGoneSince = now }
     }
 
-    private func isConnected(_ sessionId: String) -> Bool {
+    func isConnected(_ sessionId: String) -> Bool {
         inboxWaiters.contains { $0.sessionId == sessionId } || waiters.contains { w in index(w.requestId).map { state.requests[$0].request.sessionId } == sessionId }
     }
 
     private func checkSessions(_ t: Millis) {
-        for s in state.sessions where s.hasPlugin && s.info.isOnline && !isConnected(s.info.id) && t - (contact[s.info.id] ?? startedAt) >= Self.silenceLimit {
-            updateSession(s.info.id) { $0.info.isOnline = false; $0.info.isWorking = false; $0.offlineSince = t }
-        }
+        checkLives(t)
         for s in state.sessions {
-            guard let since = s.offlineSince, t - since >= Self.offlineGrace else { continue }
+            guard let since = s.offlineSince, !isListening(s), t - since >= Self.offlineGrace else { continue }
             for r in state.requests where r.isFromPlugin && r.request.sessionId == s.info.id { close(r.request.id, as: .cancelled) }
         }
         for r in state.requests where r.request.status.isOpen && r.needsWaiter {
@@ -1396,10 +1566,12 @@ public actor Service {
     }
 
     private func dropStaleInbox(_ t: Millis) {
-        for item in state.inbox where t - item.receivedAt >= (item.text == nil ? Self.requestLife : Self.asideLife) {
+        for item in state.inbox where t - item.receivedAt >= Self.inboxLife {
             state.inbox.removeAll { $0.messageId == item.messageId }
-            if let text = item.text { couldNotPass(text, session: item.sessionId) }
-            setDelivery(item.messageId, .failed)
+            if let text = item.text { couldNotPass(text, session: item.sessionId); continue }
+            setDelivery(item.messageId, .failed, .expired)
+            alert(title: session(item.sessionId)?.info.name ?? "Messengera", body: "Mesajın 7 gün boyunca okunamadı.", sessionId: item.sessionId,
+                  collapseId: "eski-\(item.messageId)", kind: .message, urgency: .normal)
         }
     }
 
@@ -1417,6 +1589,11 @@ public actor Service {
         }
         times += state.inbox.compactMap { $0.handedOutAt.map { $0 + Self.handoutLimit } }
         times += state.inbox.compactMap(\.heldUntil).filter { $0 > t }
+        times += state.inbox.map { $0.receivedAt + Self.inboxLife }
+        if state.messages.contains(where: { $0.isArriving == true }) {
+            times += (state.messages.compactMap(\.arrivesBy) + state.inbox.map { $0.receivedAt + Self.fileLimit }).filter { $0 > t }
+        }
+        times += livesWake(t)
         if let c = call { times += c.nextWake(policy) + (recording?.nextWake ?? []) }
         else if let from = canRingFrom { times += candidates().map { max($0.ringAt, from) } }
         if isLinkUp { times += (state.heldDecisions ?? []).map(\.until) }

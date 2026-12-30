@@ -89,6 +89,16 @@ private final class Notes: @unchecked Sendable {
         await i.open()
         let step = await c.hearGuessed()
         #expect(step?.text == notes.value[1])
+        // As long as the model works, the user may go on; then nobody has to wait any longer.
+        #expect(notes.value == ["open", notes.value[1], notes.value[1], "complete"])
+    }
+
+    @Test func halfASentenceStaysOpen() async {
+        let c = RequestConversation(request: logo, transcriber: Typed(), interpreter: SlowInterpreter(Interpretation(.unclear))), notes = Notes()
+        _ = await c.open()
+        await c.guess(wav: wav("Renkleri güzel ama"), over: nil, early: notes.early)
+        _ = await c.hearGuessed()
+        #expect(notes.value.contains("open") && !notes.value.contains("complete"))
     }
 
     @Test func likelyRepliesChangeNothing() async {
@@ -108,7 +118,7 @@ private final class Notes: @unchecked Sendable {
 
     /// Whisper puts a full stop behind nearly everything.
     @Test(arguments: ["Tamam ama.", "Önce testleri çalıştır ve", "Şey.", "Bir de", "Çünkü", "Rengi mavi yap, bir de.", "Logoyu", "Yeni sürümü staging'e.", "Test bitince.", "Dosyaları silip", "Sayfayı açarken.",
-                      "Hani o geçen seferki...", "Butonu büyüt,", "Ana sayfadaki"])
+                      "Hani o geçen seferki...", "Deploy etmeden önce", "Butonu büyüt,", "Ana sayfadaki"])
     func open(_ text: String) { #expect(Completeness.of(text) == false, "\(text)") }
 
     @Test func nobodyKnows() {

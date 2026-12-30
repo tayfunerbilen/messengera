@@ -79,7 +79,8 @@ public protocol Conversation: Sendable {
 
 /// What the service can use before a step is complete. Both may come from a guess that is dropped later, so they must have no effect on the call.
 public struct Early: Sendable {
-    /// The words sound finished, or end in the middle; nil when nobody can say.
+    /// True: the words sound finished and the answer to them is there. False: they end in the middle, or are still being worked on, so that waiting
+    /// for more costs nothing. Nil when nobody can say. The last call counts.
     public var heard: @Sendable (Bool?) -> Void
     /// This will probably be said, at least as the beginning.
     public var reply: @Sendable (String) -> Void

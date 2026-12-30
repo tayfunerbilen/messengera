@@ -181,10 +181,13 @@ public actor RequestConversation: Conversation {
         await dropGuess()
         let copy = RequestConversation(request: request, transcriber: transcriber, interpreter: interpreter, secondEar: secondEar, written: written)
         await copy.take(memory)
+        let choices = choices
         guess = Guess(copy: copy, work: Task {
             defer { try? FileManager.default.removeItem(at: wav) }
             let step = await copy.hear(wav: wav, over: spoken, early: early)
-            if !Task.isCancelled, !step.resumes, !step.text.isEmpty { early.reply(step.text) }
+            guard !Task.isCancelled else { return step }
+            if !step.resumes, !step.text.isEmpty { early.reply(step.text) }
+            if let words = step.heard, await copy.hasAskedTheModel, Completeness.of(words, choices: choices) != false { early.heard(true) }
             return step
         })
     }
@@ -252,7 +255,6 @@ public actor RequestConversation: Conversation {
             if isReport, !notes.isEmpty, !isConfirming { return commit(told("Tamam, hepsini aldım.")) }
             return again(heard == .silence ? "Seni duyamadım." : "Söylediğini duyamadım.")
         case .text(let text):
-            early.heard(Completeness.of(text, choices: choices))
             mayBeEcho = spoken.map { Self.isPart(text, of: $0) || Self.isOurAsk(text, in: $0) } ?? false
             cutAt = spoken
             defer { mayBeEcho = false; cutAt = nil }
@@ -351,8 +353,13 @@ public actor RequestConversation: Conversation {
     private func answer(to text: String, also: String?, _ early: Early) async -> Step {
         let isYes: Bool
         switch plain(text, also: also) {
-        case .step(let s): return s
-        case .ask(let yes): isYes = yes
+        case .step(let s):
+            early.heard(Completeness.of(text, choices: choices))
+            return s
+        case .ask(let yes):
+            // The model needs longer than any pause in a sentence, so leaving the user that time costs nothing. `guess` says when it is ready.
+            early.heard(false)
+            isYes = yes
         }
         let readBack: String? = if case .confirming(let p) = stage { p.statement } else { nil }
         // While several answers are confirmed, a correction may be about any of the questions.

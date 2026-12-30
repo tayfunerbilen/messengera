@@ -280,12 +280,25 @@ private final class World {
         #expect(try await w.run(["message", "--file", "yok.txt"]).lines == ["yok.txt: Dosya bulunamadı."])
         #expect(try await w.run(["plugin", "files"], stdin: .object(["sessionId": .string("kapali"), "cwd": .string("/"), "files": .array([.string("/x")])])).code == 1)
 
-        // A restart ends the conversion as well, and the plugin learns that it has to ask again.
+
+        // When the plugin stops waiting for a call, the phone hears nothing of it.
         try await make("uzun.webm", seconds: 60)
-        let waiting = try w.start(["plugin", "files"], stdin: .object(session.merging(["files": .array([.string("uzun.webm")])]) { $1 }))
+        let asked = phone.messages("request").count
+        let call = try w.start(["plugin", "request"], stdin: .object(session.merging(["kind": .string("call"), "summary": .string("Video hazır."), "prompt": .string("Beğendin mi?"),
+                                                                                     "images": .array([.string("uzun.webm")])]) { $1 }))
         func isConverting() async -> Bool {
             String(decoding: await Tools.run("/bin/ps", ["-axwwo", "args="], timeout: 5).out, as: UTF8.self).split(separator: "\n").contains { $0.contains(w.root.lastPathComponent) && $0.contains("uzun.webm") }
         }
+        while call.process.isRunning, await !isConverting() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(call.process.isRunning, "\(call.lines)")
+        call.kill()
+        for _ in 0..<100 where await isConverting() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await !isConverting(), "ffmpeg is still at work")
+        try await Task.sleep(for: .seconds(1))
+        #expect(phone.messages("request").count == asked)
+
+        // A restart ends the conversion as well, and the plugin learns that it has to ask again.
+        let waiting = try w.start(["plugin", "files"], stdin: .object(session.merging(["files": .array([.string("uzun.webm")])]) { $1 }))
         while waiting.process.isRunning, await !isConverting() { try await Task.sleep(for: .milliseconds(5)) }
         w.stopDaemon()
         _ = try await soon("the end") { waiting.process.isRunning ? nil : true }
@@ -423,6 +436,38 @@ private final class World {
         await phone.stop()
     }
 
+    @Test(.timeLimit(.minutes(1))) func theSenderLearnsWhatTheRelayDidWithEachMessage() async throws {
+        let p = try await Pair()
+        defer { p.end() }
+        func told(_ c: RelayClient, _ all: Shared<[String]>) -> Task<Void, Never> {
+            Task { for await e in c.events {
+                if case .stored(let id) = e { all.value.append("stored \(id)") }
+                if case .refused(let id, let why) = e { all.value.append("\(why) \(id)") }
+            } }
+        }
+        let first = try p.mac(), before = Shared<[String]>([]), one = told(first, before)
+        defer { one.cancel() }
+        // Written without a connection, and then the program ends.
+        let early = try await first.send(.callAnswer(CallRef(callId: "a")), id: "early")
+        try await first.send(.callAnswer(CallRef(callId: "b")), ttl: 0.01, id: "late")
+        await first.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(early == "early" && before.value.isEmpty)
+        let second = try p.mac(), after = Shared<[String]>([]), two = told(second, after)
+        defer { two.cancel() }
+        await second.start()
+        _ = try await soon("stored") { after.value.contains("stored early") ? true : nil }
+        let last = try await second.send(.callAnswer(CallRef(callId: "c")))
+        _ = try await soon("stored") { after.value.contains("stored \(last)") ? true : nil }
+        #expect(after.value == ["expired late", "stored early", "stored \(last)"])
+        // The relay does not take this one, and what comes behind it still leaves.
+        try await second.send(.callAnswer(CallRef(callId: "d")), id: "not an id!")
+        try await second.send(.callAnswer(CallRef(callId: "e")), id: "good")
+        _ = try await soon("refused") { after.value.contains("stored good") ? true : nil }
+        #expect(after.value.contains("bad_request not an id!"))
+        await second.stop()
+    }
+
     /// The queue fills up while the phone is away and frees one place at a time when it returns.
     @Test(.timeLimit(.minutes(1))) func aFullQueueLosesNothing() async throws {
         let p = try await Pair(queue: 4)
@@ -438,6 +483,54 @@ private final class World {
         #expect(got.value == (0..<60).map(String.init))
         #expect(await mac.waitUntilSent(timeoutSeconds: 5))
         await mac.stop(); await phone.stop()
+    }
+
+    /// The whole way: activity, a message that is wanted now, and a Claude Code that ends without a goodbye.
+    @Test(.timeLimit(.minutes(1))) func thePhoneKnowsWhatTheSessionDoesUntilItEnds() async throws {
+        let w = try await World()
+        try await w.pair()
+        let phone = w.phone, stay = w.root.appendingPathComponent("era.sh")
+        // The shell stands in for Claude Code: it starts `era` itself, as the plugin does.
+        try SafeFile.write(Data("""
+        tell() { echo "$2" | \(era.path) plugin $1; }
+        tell session '{"sessionId":"it-4","cwd":"/tmp/x","enabled":true,"online":true}'
+        tell activity '{"sessionId":"it-4","cwd":"/tmp/x","phase":"working","text":"Şu an: Testleri çalıştırıyor","tool":"Bash","since":1}'
+        while true; do tell inbox '{"sessionId":"it-4","timeoutMs":20000}'; done
+        """.utf8), to: stay)
+        let claude = try Child("/bin/sh", [stay.path], env: ["ERA_HOME": w.home.root.path])
+        defer { claude.stop() }
+        let doing = try await soon("activity") { phone.messages("activity").last }
+        #expect(doing["phase"]?.string == "working" && doing["text"]?.string == "Şu an: Testleri çalıştırıyor")
+
+        phone.write(#"{"cmd":"chat","sessionId":"it-4","text":"Dur"}"#)
+        let id = try await soon("message") { claude.json.compactMap { if case .array(let m)? = $0["messages"] { m.first?["id"]?.string } else { nil } }.last }
+        phone.write(#"{"cmd":"urgent","sessionId":"it-4","messageId":"\#(id)"}"#)
+        _ = try await soon("urgent") { claude.json.contains { $0["urgent"] == .array([.string(id)]) } ? true : nil }
+
+        claude.kill()
+        let gone = try await soon("absence", seconds: 13) { phone.messages("session").last { $0["absence"] != nil } }
+        #expect(gone["absence"]?["reason"]?.string == "closed" && gone["isOnline"] == .bool(false))
+        #expect(phone.messages("activity").last?["phase"]?.string == "idle")
+    }
+
+    /// With the real keychain, so only on request. It signs a copy; nothing is installed.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["ERA_TEST_SIGNING"] != nil), .timeLimit(.minutes(1))) func aCopyIsSignedWithAStableIdentity() async throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let agent = LaunchAgent(home: home), began = Date()
+        #expect(Signing.signer(of: era) == nil)
+        try await agent.copyBinary(from: era)
+        #expect(Date().timeIntervalSince(began) < 30)
+        let first = try #require(Signing.signer(of: home.binary))
+        #expect(Signing.kinds.contains { first.hasPrefix($0) })
+        func requirement() async -> String { String(decoding: await Tools.run("/usr/bin/codesign", ["-d", "-r-", home.binary.path], timeout: 10).out, as: UTF8.self) }
+        let before = await requirement()
+        #expect(before.contains("identifier \"com.tayfunerbilen.era\"") && !before.contains("cdhash"), "the same for every build")
+        // An update keeps it.
+        try await agent.copyBinary(from: era)
+        #expect(Signing.signer(of: home.binary) == first)
+        #expect(await requirement() == before)
+        #expect(await Tools.run(home.binary.path, ["version"], timeout: 10).status == 0)
     }
 
     /// `era plugin wait` must not outlive Claude Code, or the service takes the session for a live one.

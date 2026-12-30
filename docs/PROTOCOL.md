@@ -39,12 +39,14 @@ WebSocket frames are JSON text.
 Client: `{"t":"send","env":Envelope}`, `{"t":"ack","cursor":n}`.
 Server: `{"t":"hello","peer":bool}` first, then every unacknowledged envelope in order; `{"t":"msg","cursor":n,"env":Envelope}`; `{"t":"sent","id":envId}` once stored; `{"t":"peer","online":bool}`; `{"t":"error","code":string,"id"?:envId}`.
 
+While the other device is connected, a client has up to 8 envelopes on the way without waiting for `sent`; a round trip per message would be heard in a call. Otherwise, and until everything is out after an `error` for want of room, it sends one by one. An envelope that was refused and overtaken by a later one goes out again with a new `seq`, because the receiver takes no lower one.
+
 Rules: `env.from` must equal the socket's role. Envelopes are stored before `sent`, delivered in arrival order to the other role, kept until acknowledged or `expiresAt` (at most 7 days). A repeated envelope id gets `sent` again and is not stored twice, also after it was delivered (remember ids for 7 days). One live socket per role; a newer one replaces the older (close code 4000). Other close codes: 4001 the token was revoked, 1001 the relay is going down. Limits: 256 KB per envelope, 2000 queued envelopes and 500 MB of blobs per room, blobs expire after 7 days. A new blob that does not fit replaces the oldest ones of its room; 507 means that it is larger than the whole room or that the disk is full.
 
 Error codes: `bad_request`, `wrong_role`, `too_large` (that envelope will never be accepted: the client drops it), `queue_full`, `storage_full`, `internal` (the client keeps it and tries again). `id` names the envelope when it is known; without it the error is about the one that is under way.
 The client sends its outbox strictly in `seq` order, also after a reconnect, and the next envelope only after `sent` or a final refusal of the one before. The receiver drops anything that is not newer than the last `seq` it accepted, so an envelope that overtakes an older one would lose the older one.
 `seq` follows the clock: the larger of the last one plus 1 and the current time in milliseconds. A side that lost its state file or got an old one back is therefore still heard.
-`RelayClient.send` throws `RelayError.http(413)` for a message that is too large and queues nothing. `waitUntilSent(timeoutSeconds:)` returns true once the relay has stored everything. The state file exists from `init` on, so a pairing without it means that the app's data was deleted.
+`RelayClient.send` throws `RelayError.http(413)` for a message that is too large and queues nothing. Otherwise it returns the id of the envelope; the caller may choose that id itself, so that it knows it before anything can happen to it. `RelayEvent.stored(id)` follows once the relay has the envelope, `RelayEvent.refused(id, reason)` when it will never arrive: `too_large`, `bad_request`, `wrong_role`, or `expired` when its time ran out before it could leave. Both also come after a reconnect or a new start of the program, for whatever was still waiting, and neither is kept: a program that ends in between learns the rest from the next `snapshot`. `waitUntilSent(timeoutSeconds:)` returns true once the relay has stored everything. The state file exists from `init` on, so a pairing without it means that the app's data was deleted.
 
 ## 2. Pairing
 
@@ -59,15 +61,18 @@ A `hello` without both tokens means that the phone removed the pairing itself: t
 VoIP: topic `<bundleId>.voip`, type `voip`, priority 10, expiration 0, payload `{"aps":{},"era":sealPush(CallRing, kind:"voip")}`.
 Alert: topic `<bundleId>`, type `alert`, payload `{"aps":{"alert":{"title":"Messengera","body":"Yeni mesaj"},"mutable-content":1,"sound":"default","interruption-level":"active"},"era":sealPush(AlertContent, kind:"alert")}`. A notification service extension replaces the text and groups by session. Nothing readable for Apple names the session. `apns-collapse-id` is the id of the request or of the message, so a later alert for a request, and a push that was sent twice, take the place of the earlier one. Title and body are cut so that the payload stays below Apple's 4 KB.
 
-One question interrupts once:
+What blocks Claude is heard at once and rings when it stays open. Everything else interrupts once:
 
 | Alert | Level | Sound |
 |---|---|---|
-| a request that will ring | `passive` | no: the call is the interruption |
+| a permission, a question or a plan: Claude is blocked until it is answered | `time-sensitive` | yes, at once; the call follows after 15 s without an answer |
+| `call_user`, or a session that stopped, when it will ring | `passive` | no: the call is the interruption |
 | the ring that nobody answered, each time, same collapse id | `active` | yes |
 | a question that waits and cannot ring (the phone gave no VoIP token, or the relay has been away for 30 s when it should ring) | `time-sensitive` | yes |
 | a session that stopped and does not ring; any question during the 30 minutes after a declined call | `active` | yes |
-| what Claude merely says, a note about the session | `active`; `passive` while more of it arrives in a row | the first after 60 s of silence, and the end of a turn that took longer; a note within 10 s of a sound makes none |
+| what Claude merely says, a note about the session | `active`; `passive` while more of it arrives in a row | the first words of an answer when the last sound is 60 s ago, and the end of a turn when it is 8 s ago; a note within 10 s of a sound makes none |
+| "Mesajın 7 gün boyunca okunamadı." | `active` | yes |
+| "Mac'inde bir izin penceresi açık. Onaylanana kadar bekliyorum.", once per window | `time-sensitive` | yes |
 | everything in a muted chat | `passive` | no |
 
 A declined call, one answered on the Mac and one that was talked about send no second alert.
@@ -135,7 +140,53 @@ When no plugin can take the message (`era call` outside Claude Code, or calls sw
 
 ## 5. Chat
 
-A `chat` is inserted or replaced by its id, and stands where its `createdAt` puts it. A text has at most 20,000 characters: the Mac cuts a longer one, so the phone refuses it. The Mac answers a message from the phone with the same message and its `delivery`: `queued`, then `delivered` once the session has it, or `failed`.
+A `chat` is inserted or replaced by its id, and stands where its `createdAt` puts it. A text has at most 20,000 characters: the Mac cuts a longer one, so the phone refuses it. The Mac answers a message from the phone with the same message and its `delivery`: `queued` when the Mac has it, `delivered` once Claude has **read** it, or `failed`.
+
+**What became of a message** is said exactly, and never early:
+
+| On the phone | Comes from |
+|---|---|
+| still on the phone | `sending`, no `stored` for its envelope |
+| has left the phone | `RelayEvent.stored` for its envelope; not on the wire, the phone remembers it |
+| the Mac has it | the Mac's copy with `queued` |
+| Claude has read it | the Mac's copy with `delivered`: it entered the conversation, and the next step began with it. Handing it to the session, or its waiting inside Claude Code, is not enough |
+| did not arrive | `failed`, or `RelayEvent.refused` |
+
+- `stage?` (only with `queued`): `file` while its files are on their way to the Mac, `transcribing` while a recording is written down.
+- `failure?` (only with `failed`): `off` (calls are off in that session, or were switched off while the message waited), `expired` (nobody opened the session for 7 days), `file` (its picture or recording did not arrive within 90 s), `unclear` (nobody could understand the recording, or writing it down took more than 3 minutes), `tooLarge`, `refused` (Claude Code did not take it). An unknown word counts as missing.
+- A message for a session that is closed or silent waits up to 7 days. Then it fails with an alert.
+- **`chatUrgent`** `{sessionId, messageId}`, phone to Mac, ttl 120 s: read this waiting message before the present step is over. It approves nothing, and it is ignored unless the message waits.
+
+**What a session does now** is the message `activity` `{sessionId, phase, text?, cause?, until?, since, at, rev}`, Mac to phone, ttl 60 s:
+
+| `phase` | Meaning |
+|---|---|
+| `writing` | words for this chat are being written, and nothing else is |
+| `working` | a turn runs. `text`: what is being done, Turkish, ready to show |
+| `waitingForModel` | the model has sent nothing for a while |
+| `compacting` | the long conversation is being summed up |
+| `waitingForYou` | a request on the phone holds up the turn |
+| `waitingAtMac` | something that only the user at the Mac can settle. `cause`: `permission` or `window` |
+| `background` | the turn is over, tasks of it still run |
+| `limited` | the usage limit is reached; `until` when that is known |
+| `stopped` | stopped at the Mac; messages are read once somebody types there |
+| `idle` | none of these |
+
+- It is a passing state. The Mac sends it only while the phone is connected, never with a push, and neither side writes it to disk. `SessionInfo.activity?` holds the same inside a `snapshot`, and nowhere else.
+- `since`, `until` and `at` (when it was sent) are the Mac's clock. `rev` is higher in every activity that the Mac sends, also after a restart; the phone takes only a higher one than its last for that chat.
+- The Mac repeats a state that lasts to the open phone: `writing` every 20 s, the others every 60 s. The phone lets it go 45 s (`writing`) or 150 s (others) after the last receipt.
+- An unknown `phase` counts as `working`, an unknown `cause` as missing.
+- `SessionInfo.isWorking` is for apps that do not know `activity`, and true only during `writing`.
+
+**Whether a session can be reached:** `SessionInfo.absence?` `{reason, since}`; missing while it can, or when the Mac is older.
+
+| `reason` | When |
+|---|---|
+| `closed` | it said goodbye, or its process has ended (noticed within 10 s) |
+| `silent` | its process lives, but has no open `inbox` for 15 s, or did not renew an activity for 150 s, or got a message and gave no sign for 90 s. Any command ends it |
+| `off` | `/callme off`. This one stands above the others |
+
+`isOnline` is false for `closed` and `silent`. An unknown `reason` counts as missing.
 
 **Order and clocks:** everything sorts by `createdAt`, and the two clocks may differ. What the Mac adds to a chat (Claude's words, the line of a request, system messages, spoken words) is never earlier than the newest message of that chat and the newest answer tapped in it: when the phone's clock is ahead, it gets that time plus 1 ms. The Mac goes at most 10 minutes beyond its own clock, and a message from the phone that is further ahead is set to those 10 minutes, so a wrong clock cannot push a chat into the future. `EraRequest.createdAt` and `expiresAt` stay on the Mac's clock. The relay drops an envelope that is too old by the relay's clock; the receiver allows 60 s more, and so does the phone for the end of a ring.
 The phone therefore
@@ -143,7 +194,7 @@ The phone therefore
 - keeps as "read up to" the `createdAt` of a message, never the time of its own clock, and lowers a mark that came from its own message when the Mac's copy is earlier,
 - gives a new message a time that is not earlier than the newest message in the chat.
 
-**System messages** (`author: "system"`) are short lines about the chat that nobody wrote: a declined call, a file that could not be sent, words that did not arrive. "Kullanım sınırına ulaşıldı. 15.00'te devam eder." and "Claude bir hatadan dolayı durdu." come from the plugin, with an alert, and close no question. They have no buttons and take no answer; the user just writes.
+**System messages** (`author: "system"`) are short lines about the chat that nobody wrote: a declined call, a file that could not be sent, words that did not arrive. How a turn ended when it brought no answer ("Mac'te durduruldu.", "Kullanım sınırı doldu, 15.00'te açılacak. Yazdıklarını o zaman okur.") comes from the plugin, with an alert, and closes no question. They have no buttons and take no answer; the user just writes.
 
 **`quote`** `{messageId, author, text}` (at most 300 characters): the message that this one answers. When the quoted message belongs to an open request and the new one has no `requestId`, it takes that request's.
 
@@ -156,16 +207,16 @@ The phone therefore
 | `audio/mpeg`, `audio/mp4` | sound | MP3, or AAC in m4a. `durationMs` and `levels`: at most 60 values from 0 to 100 as in `voice` |
 | anything else | file | the content as it is. An SVG is a file, and a type that only sounds playable (`.mid`, `.m3u`) comes as `application/octet-stream` |
 
-- Videos and sounds that fit are not encoded again. Larger ones are shrunk: the bitrate follows from the length, the size of the picture from the bitrate. Above 15 minutes of video and 1 hour 45 minutes of sound that is refused; one that fits as it is may be longer.
+- Videos and sounds that fit are not encoded again. Larger ones are shrunk: the bitrate follows from the length, the size of the picture from the bitrate. A recording that has frames only while something moves keeps the pace of those parts, at most 30 per second. Above 15 minutes of video and 1 hour 45 minutes of sound that is refused; one that fits as it is may be longer.
 - The Mac reads what AVFoundation can read, and the rest (webm, mkv, avi, ogg …) with `ffmpeg` when it is installed. ffmpeg opens only containers that hold everything themselves, never a playlist.
 - `name` has the extension that fits the content: `ekran.webm` arrives as `ekran.mp4`. It is still a name from outside; the phone uses no path parts of it.
 - A poster that could not be uploaded is missing. A file that could not be uploaded is left out, and a system message says so; a message without words of which nothing is left is not sent at all.
 - `voice` stays for what the user records. A sound from the Mac is an ordinary attachment.
 - Without words, notifications and the chat list show `[Attachment].summary`: "Fotoğraf", "3 video", "rapor.pdf", "4 dosya".
 
-**Attachments from the phone** are blobs like all others; only images count, at most 10 of 14 MB each. **`voice`** `{durationMs, levels, isUnclear?}` makes a message a voice message: its only attachment is the recording (AAC in m4a, `audio/mp4`, at most 5 minutes and 4 MB), its `text` is empty. The Mac downloads the files (ten tries; a 404 ends it), and later messages of the same chat wait behind one that is still arriving.
+**Attachments from the phone** are blobs like all others; only images count, at most 10 of 14 MB each. **`voice`** `{durationMs, levels, isUnclear?}` makes a message a voice message: its only attachment is the recording (AAC in m4a, `audio/mp4`, at most 5 minutes and 4 MB), its `text` is empty. The Mac downloads the files (again and again for 90 s; a 404 ends it), and later messages of the same chat wait behind one that is still arriving, but at most 90 s.
 - Pictures are decoded and written anew as `inbox/<uuid>.jpg`. The session gets their paths. They stay 30 days.
-- A recording is written down by the recognisers of section 6, garbled words are repaired from the last messages, and the sound is not kept. The phone gets the message again with its `text`. When nobody can understand it, `voice.isUnclear` is set, `delivery` is `failed` and nothing goes to the session.
+- A recording is written down by the recognisers of section 6, garbled words are repaired from the last messages, and the sound is not kept. The phone gets the message again with its `text`. When nobody can understand it, `voice.isUnclear` is set, `delivery` is `failed` with `failure` `unclear`, and nothing goes to the session.
 
 Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 
@@ -210,6 +261,8 @@ Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 
 **Two recognisers:** Whisper writes down every utterance. When `~/.era/ear` is there, a second, small one hears the same recording, and the interpreter gets its text as `also_heard` when it differs. If one heard "yes" and the other a "no" or a prohibition ("evet, silme"), neither counts and the interpreter decides.
 
+**Speed:** Whisper stays loaded during calls (`whisper-server` of the same installation, on 127.0.0.1 with a random port, ended 5 minutes after the last use and with the service); without it, or when it does not answer, `whisper-cli` does the work. At a pause a copy of the conversation transcribes and interprets; `isLast` without new sound makes the copy the conversation, anything else drops it, and the interpreter is stopped and told to forget that turn. The interpreter writes `reply` before `instruction`, so that the sound of the reply is made meanwhile. The replies to a plain "evet" and "hayır" are made while the question is still being spoken. The log has one line per answer with the time of each part and never a word of it.
+
 **Nothing said is lost:** every step carries what the user has told so far.
 - When they hang up or the connection breaks, the words answer a `stopped` or `call` request as `instruct`, with the note that nothing was decided. Any other request stays open for a decision.
 - "Sonra bakarım" ends the call like hanging up: what was told until then is handed over at once in the same way, and nothing is decided. If nothing was told, the request stays open and does not ring again.
@@ -230,7 +283,7 @@ Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 - `interrupts` is the same in every piece. The Mac works out how much of its text can have been heard from the arrival of piece 0 (now, less the start of the text, less `durationMs`), not from the end.
 
 `callHint {callId, turn, take, seq, isComplete?, isReceived?}`, Mac to phone, TTL 30 s. `seq` is the newest piece it is based on.
-- `isComplete`, about the pause at `seq`: true when the words sound finished, false when they end in the middle ("ve", "ama", "şey"). It counts only as long as nothing was said after that pause; a later hint about the same pause replaces the earlier one. The phone ends the answer after 0.5 s of silence with true, 1.2 s with false and 0.8 s without a hint, always counted from the last voice; when that time is over already, at once.
+- `isComplete`, about the pause at `seq`: true when the words sound finished, false when they end in the middle ("ve", "ama", "şey"), and for a sentence that the interpreter still works on: that takes longer than a pause for breath, so the user can go on and nothing is lost. True follows as soon as the answer is ready. It counts only as long as nothing was said after that pause; a later hint about the same pause replaces the earlier one. The phone ends the answer after 0.5 s of silence with true, 1.2 s with false and 0.8 s without a hint, always counted from the last voice; when that time is over already, at once.
 - `isReceived: true` is the answer to `isLast` (not to a cancelled one): the Mac has all pieces from 0. It is sent at once, before anything is transcribed.
 - `isReceived: false` may come at any time: a piece is missing. The phone sends no more pieces of this take, records to the end and sends the whole as `callUtterance`, at once when it is over already.
 
@@ -265,7 +318,7 @@ If Whisper or a download fails, the service says so and asks again or points to 
 
 ## 7. The `era` command and service
 
-State lives in `$ERA_HOME` (default `~/.era`, mode 0700): `config.json`, `secrets.json` (0600), `state.json`, `relay-<room>.json`, `era.sock` (0600), `logs/`, `files/` (attachments until the phone has them), `inbox/` (pictures from the phone as `<uuid>.jpg`, for the sessions to read, kept 30 days), `models/ggml-large-v3-turbo.bin`, `voice/` (the voice of the Mac) and `ear/` (the second recogniser: `ear`, `tr-az.tzf`, `silero_vad.onnx`; built by `core/Tools/ear/build.sh`). Without `voice/` or `ear/` everything else works. The service is the only writer. The CLI talks to it over the Unix socket: one JSON object per line, `{"cmd":…,"args":{…}}` → `{"ok":true,"result":…}` or `{"ok":false,"error":"…"}`. A connection may stay open while waiting; closing it only ends the wait.
+State lives in `$ERA_HOME` (default `~/.era`, mode 0700): `config.json`, `secrets.json` (0600), `state.json`, `relay-<room>.json`, `era.sock` (0600), `logs/`, `files/` (attachments until the phone has them), `tmp/` (emptied at every start), `inbox/` (pictures from the phone as `<uuid>.jpg`, for the sessions to read, kept 30 days), `models/ggml-large-v3-turbo.bin`, `voice/` (the voice of the Mac) and `ear/` (the second recogniser: `ear`, `tr-az.tzf`, `silero_vad.onnx`; built by `core/Tools/ear/build.sh`). Without `voice/` or `ear/` everything else works. The service is the only writer, except for the copies in `tmp/` below. The CLI talks to it over the Unix socket: one JSON object per line, `{"cmd":…,"args":{…}}` → `{"ok":true,"result":…}` or `{"ok":false,"error":"…"}`. A connection may stay open while waiting; closing it only ends the wait.
 `status` has `problem` (why pushes fail; a failing ring stays visible while alerts work) and `voiceProblem` (which helper failed for the last spoken answer, such as `interpreter: login`; gone after the next answer that was understood).
 
 User commands: `era setup`, `era pair`, `era status`, `era doctor`, `era daemon` (foreground), `era install` / `era uninstall` (LaunchAgent), `era call "<question>" [--summary …] [--title …] [--option …]… [--image path]… (any file) [--risk low|medium|high] [--wait seconds] [--json]`, `era message "<text>" [--file path]…` (`--image` is the older name), `era test-call`, `era unpair` (also withdraws a code that no phone has used yet, as Ctrl+C in `era pair` does), `era logs`.
@@ -274,20 +327,32 @@ Which files are taken, after links are resolved:
 - What goes to the phone with its own bytes must not contain a private key.
 - A hidden folder below the home folder, unless the session itself works in it, gives only what is decoded and encoded again: pictures, sounds and videos. Those are then always encoded again. Other files there are refused.
 - A sound or a video has to be one: it is read to the end or converted, whatever its name says.
-- Sources: pictures up to 60 MB, sounds and videos up to 4 GB, other files up to 14 MB. One conversion runs at a time, for at most 15 minutes per file; other work does not wait for it. A restart of the service ends it.
+- Sources: pictures up to 60 MB, sounds and videos up to 4 GB, other files up to 14 MB. One conversion runs at a time, for at most 15 minutes per file; other work does not wait for it, and an animated GIF does not queue. A restart of the service ends it. So does a client that goes away while the files of its request are prepared: no request is made then. Files from `era plugin files` still go.
+- `.ts` and `.mts` are videos when the content is an MPEG transport stream, otherwise text.
+
+**Who opens the files:** macOS asks per program whether it may look into Documents, Desktop or Downloads, and a program that touches them stands still until the user has answered. The service would raise that window at any time. So it opens nothing outside `$ERA_HOME`: the `era` that was called checks each path, copies the file to `tmp/dosya-<uuid>/<name>` (on the same disk without using room) and hands over `[{name, copy, sort, isHidden}]` or `{name, refusal}` in place of the path. That program belongs to the session, or to the terminal, and to what the user has allowed there. The service takes only a regular file at that place and answers a path with an error. The copy is deleted when it has been used.
+
+**Permission windows of macOS:** while a session that is switched on does something, or fell silent, the service looks every 3 s whether macOS asks for a permission: a window of `UserNotificationCenter.app`, for which the TCC daemon has noted a question without an answer (`AUTHREQ_PROMPTING` without `AUTHREQ_RESULT` in the system log, read once or twice per new window; the same program also draws "… quit unexpectedly"). Someone who may not read the log has only the window to go by. No titles, no pictures. After two looks the sessions that may wait for it get `waitingAtMac` with `permission`: every one that works, waits for the model, compacts or has background tasks in a state that began before the window or at most 3 s after it, and one that falls silent meanwhile. One that begins something new later evidently goes on. Such a session is neither `closed` nor `silent`, and its requests stay. When the window is gone in two looks, the activity of the plugin counts again. The service never presses the button and never touches the TCC database.
+
+**Signature:** macOS keeps permissions per signature, and an ad hoc one is new with every build. `era install` signs its copy as `com.tayfunerbilen.era` with an identity of the open keychain: the one that signed the installed program, else "Developer ID Application", else "Apple Development". Without one, with a closed keychain, or when `codesign` fails or takes longer than 10 s, the program is installed as it is, and `era doctor` says so.
+
+**Awake:** the Mac does not fall asleep by itself on mains power while a session is on and online; on battery only while a message from the phone waits for an online session, a turn with a message or decision from the phone runs, or a request is open.
 
 Plugin commands read one JSON object from stdin and print one JSON object. Exit code 0 when the service answered, 3 when it is not running or the connection broke, 1 for other errors. The reason goes to stderr and, as `{"error":"…"}`, to stdout; the plugin shows it to the user and, for a refused call, to Claude. A command ends with exit code 1 when the process that started it ends. Of several `inbox` commands for one session the newest gets the message; switching the session off ends them all.
 
 | Command | Input | Output |
 |---|---|---|
-| `era plugin session` | `{sessionId, cwd, name?, enabled, online, working?}`; `working`: a turn is running, the phone shows "yazıyor…" | `{enabled, phonePaired}` |
-| `era plugin request` | `{sessionId, cwd, kind, title?, summary?, prompt?, detail?, newDetail?, toolName?, toolInput?, choices?, questions?, images?: [path], risk?, yesLabel?}` | `{requestId}` |
+| `era plugin session` | `{sessionId, cwd, name?, enabled, online, working?, endReason?}`. `endReason` comes with `online: false`: `closed` cancels all open requests of the session, `reload` changes nothing as long as the plugin is back within 15 s. `working` is for a service that does not know `activity`: a turn is running | `{enabled, phonePaired}` |
+| `era plugin activity` | `{sessionId, cwd, phase, text?, tool?, cause?, until?, since}` as in section 5; `tool` names the tool behind `text`. Changes nothing but the activity. To be sent on a change, at most every 1.5 s, until the service has taken it, and again every 60 s while not `idle`: after 150 s without it the state ends. A `text` that `Redactor` would change is replaced by a general one for the tool | `{}`; an error for an unknown session, and from a service that does not know the command |
+| `era plugin request` | `{sessionId, cwd, kind, title?, summary?, prompt?, detail?, newDetail?, toolName?, toolInput?, choices?, questions?, images?: [path], risk?, yesLabel?, requestId?}`. `requestId`: chosen by the caller; the same one again makes no second request | `{requestId}` |
 | `era plugin wait` | `{requestId, timeoutMs}` (at most 540000) | `{status:"waiting"}` or `{status:"decided", outcome}` or `{status:"expired"|"cancelled"|"resolvedLocally"}` |
 | `era plugin cancel` | `{requestId}` or `{sessionId}`, plus `reason: "resolvedLocally"|"cancelled"`, `by?: "chat"` (a chat message from the phone was the answer) | `{}` |
-| `era plugin inbox` | `{sessionId, timeoutMs}` | `{messages:[{id, text, requestId?}]}`; empty after the timeout. `text` as in section 5. A message that is not acknowledged is offered again |
-| `era plugin message` | `{sessionId, cwd, text, isLast?, isNote?}` | `{messageId}`; Claude's own words for the chat. It asks nothing and never rings. `isLast`: the end of a turn. `isNote`: not Claude's words but a system message about the session, with a sound; an older service shows it as an ordinary message. Refused while the session is switched off |
+| `era plugin inbox` | `{sessionId, timeoutMs}` | `{messages:[{id, text, requestId?}], urgent?: [messageId]}`; empty after the timeout. `text` as in section 5. A message that is not acknowledged is offered again after 120 s, and at once when the session was closed or silent. `urgent`: messages handed out before that the user wants read now; `chatUrgent` ends a running wait |
+| `era plugin message` | `{sessionId, cwd, text, isLast?, isNote?, messageId?}`; `messageId`: chosen by the caller, the same one again changes nothing | `{messageId}`; Claude's own words for the chat. It asks nothing and never rings. `isLast`: the end of a turn. `isNote`: not Claude's words but a system message about the session, with a sound; an older service shows it as an ordinary message. Refused while the session is switched off |
 | `era plugin files` | `{sessionId, cwd, files: [path], text?, isHere?}`; `isHere`: the user reads on the phone now | `{messageIds: [string], refused: [{file, reason}]}`; `file` is the name, `reason` a Turkish sentence. Files for the chat, no ring. Answers once they are prepared, which can take minutes for a video, and before they are uploaded. More than 10 make several messages, `text` stands in the first. One bad file does not stop the others. An error when no file was taken (it carries the reasons), when the session is switched off (also meanwhile) and without a phone. Without `isHere` they arrive silently, otherwise with the sound of `message` |
-| `era plugin ack` | `{messageId, delivered: bool}`; repeating it changes nothing, and an unknown id is no error (words from a call leave no trace) | `{}` |
+| `era plugin ack` | `{messageId, delivered: bool, reason?}`; `delivered: true` means *read* (section 5). `false` is final, with `reason` `refused`. Repeating it changes nothing, and an unknown id is no error (words from a call leave no trace) | `{}` |
+
+Ids chosen by a caller are 8 to 64 letters, digits and hyphens. With `session`, `activity` and `inbox` the CLI also sends `pid`, the process that started it: Claude Code. The service remembers it together with the time when it began, because numbers are used again. A plugin older than that is noticed as gone only after 180 s without a command.
 
 `outcome` is `{verdict:"allow"|"deny"|"answer"|"instruct", choiceId?, choiceLabel?, answers?: {question: [text]}, text?, spoken: bool}`. `text` holds the user's own words when they spoke or typed, with the notes of `ApprovalNote`.
 
@@ -296,7 +361,8 @@ Plugin commands read one JSON object from stdin and print one JSON object. Exit 
 Without a paired phone `era plugin request`, `era call` and `era message` fail with an error, and the plugin goes on as if calls were off. `era plugin request` also fails when the session is switched off while the request is being created. For a `permission` the service writes the title from the tool call itself ("Build adlı öğeyi silmek istiyor"); `summary` holds only what the action does not say, such as its purpose.
 
 Session names come from `claude agents --json` by session id, then from `name`, then from the folder name.
-The service keeps a session's open requests when `online` is false for less than 60 s, then cancels them.
+The service keeps the open requests of a session that went away for 60 s, then cancels them, unless it said goodbye with `endReason` `closed`: then at once. A silent session that still waits for an answer keeps them.
+What a session does is kept in memory only. After a restart of the service the plugin says it again, at the latest with the next renewal; a session that does not come back within 60 s is `silent`, and one whose process has ended `closed`.
 
 ## 8. Plugin (`plugin/`)
 
@@ -312,7 +378,7 @@ The service keeps a session's open requests when `online` is false for less than
 - The notes in square brackets (section 5) are explained to Claude beside each message or answer that has them. What `[Telefonda okundu ve kullanıcı onayladı: “…”]` quotes is approved, and Claude is told not to ask for it again. What `[Onaylanmadı: “…” …]` quotes is not, and Claude is told not to do it.
 - A permission to `Read` a file `~/.era/inbox/<uuid>.jpg` is given at once while calls are on, without a request: the user has just sent that picture. Nothing else is allowed this way.
 - Claude's answers go where the user last wrote or decided. After a chat message, an answer in a call or a tap on the phone, everything Claude writes in the main conversation is sent to the chat with `era plugin message` while it is written (`turn.step`), one bubble per paragraph, until a prompt is typed on the Mac. Tables, code blocks and what stands under a heading or a colon stay whole; a list is cut between two items after 600 characters and a paragraph after a sentence beyond 800; after the first bubble, paragraphs shorter than 200 characters share one. A tool call sends what was written before it. When a turn ends with a question, its last paragraph comes with the question's request instead. Claude is told beside such a prompt (`classic.UserPromptSubmit`), or after the next tool call when the user decided something on the phone, that it is read there.
-- At the end of a session, except for a reload of the plugin, all its requests are cancelled before it reports offline.
+- At the end of a session one command says goodbye and takes back all its requests (`session` with `endReason` `closed`); there is no time for a second. A reload of the plugin is no goodbye.
 - While the service starts again, the plugin repeats a request for about 16 s, unless it was settled on the Mac meanwhile.
 - If the service is missing or not running, the plugin says so once and leaves Claude Code's normal behaviour untouched. It approves nothing by itself except reading those pictures.
 

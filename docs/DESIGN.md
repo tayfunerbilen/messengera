@@ -27,8 +27,8 @@ Renkler `ios/EraMessenger/Resources/Assets.xcassets` içinde, ölçüler, yazıl
 
 **Claude'un gönderdiği dosyalar** tek balonda durur: üstte fotoğraf ve videolar, altında sesler, altında belgeler, en altta yazı. Her tür kendi adıyla anılır: fotoğraf, video, ses kaydı, dosya.
 
-- **Video** ızgarada oynat simgesi ve süresiyle durur, fotoğraflarla aynı tam ekranda açılır ve hemen oynar. Düğmeler oynarken üç saniye sonra çekilir, dokununca ya da durunca geri gelir. Denetimler bizimdir, çünkü sisteminkiler ikinci bir kapatma düğmesi getirir. Sessiz modda da ses verir; başka sayfaya geçince, kapatınca ve arama gelince durur.
-- **Ses** sesli mesaj gibi çalınır, üstünde dosyanın adı yazar.
+- **Video** ızgarada oynat simgesi ve süresiyle durur, fotoğraflarla aynı tam ekranda açılır ve hemen oynar. Düğmeler oynarken üç saniye sonra çekilir, dokununca ya da durunca geri gelir. Denetimler bizimdir, çünkü sisteminkiler ikinci bir kapatma düğmesi getirir. Sessiz modda da ses verir; başka sayfaya geçince, kapatınca ve arama gelince durur. Telefon yan çevrilince fotoğraf ve video da döner, kapatınca sohbet yine diktir.
+- **Ses** sesli mesaj gibi çalınır, üstünde dosyanın adı yazar. Telefon kilitlenince ya da başka uygulamaya geçince sürer ve kilit ekranından duraklatılır; sesli mesaj durur. Hızı kendine aittir ve 1x başlar, çünkü konuşma için seçilen hız müziği bozar.
 - **Belge** satırında simge, ad, tür ve boyut vardır; dokununca sistemin önizlemesi açılır.
 - İnerken simgenin yerinde bekleme işareti döner. İnmeyen dosyaya dokunmak yeniden dener, süresi dolan soluk kalır ve "Süresi dolmuş" yazar.
 - Kaydetme ve paylaşma basılı tutma menüsündedir, fotoğraf ve videoda tam ekranda da vardır: "Fotoğraflar'a kaydet", "Dosyalar'a kaydet".

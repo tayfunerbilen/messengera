@@ -5,8 +5,9 @@ import UIKit
 /// Gives files of a chat to Photos, to Files and to other apps.
 @MainActor
 enum Handover {
-    static func share(_ files: [Attachment], from images: ImageStore) async {
-        if let urls = await urls(files, images) { present(UIActivityViewController(activityItems: urls, applicationActivities: nil)) }
+    /// `button`: where it was asked for, in the window.
+    static func share(_ files: [Attachment], from images: ImageStore, button: CGRect? = nil) async {
+        if let urls = await urls(files, images) { present(UIActivityViewController(activityItems: urls, applicationActivities: nil), button) }
     }
 
     static func saveToFiles(_ files: [Attachment], from images: ImageStore) async {
@@ -65,13 +66,13 @@ enum Handover {
     }
 
     /// Asked for in menus, which are gone by the time the file is here.
-    private static func present(_ c: UIViewController) {
+    private static func present(_ c: UIViewController, _ button: CGRect? = nil) {
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
         guard var top = windows.first?.rootViewController else { return }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         // Only in a wide window.
         c.popoverPresentationController?.sourceView = top.view
-        c.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY, width: 0, height: 0)
+        c.popoverPresentationController?.sourceRect = button ?? CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY, width: 0, height: 0)
         top.present(c, animated: true)
     }
 }

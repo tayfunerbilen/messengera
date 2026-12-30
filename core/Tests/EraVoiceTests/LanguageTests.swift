@@ -21,6 +21,13 @@ import Testing
         #expect(YesNo.match("Evet, sil.", about: "Dosyaları siliyorum.") == .yes)
         #expect(YesNo.match("Evet, silme.", about: "Dosyaları siliyorum.") == .other)
         #expect(YesNo.match("Evet, sil.", about: "Şunu iletiyorum: Dosyaları silme.") == .other)
+        #expect(YesNo.match("Hayır, sakın silme.", about: "Eski dosyaları siliyorum.") == .no)
+        #expect(YesNo.match("Hayır, kaydetme.", about: "Değişiklikleri kaydediyorum.") == .no)
+        // More than a no: something else is forbidden, or nothing was refused.
+        #expect(YesNo.match("Hayır, sakın silme.", about: "Değişiklikleri kaydediyorum.") == .other)
+        #expect(YesNo.match("Hayır, silme.", about: "Şunu iletiyorum: Dosyaları silme.") == .other)
+        #expect(YesNo.match("Sakın silme.", about: "Dosyaları siliyorum.") == .other)
+        #expect(YesNo.match("Onaylamıyorum, bekle.") == .other)
     }
 }
 

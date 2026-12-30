@@ -171,16 +171,19 @@ public struct CLI: Sendable {
             Terminal.out(String(decoding: (try? EraJSON.encode(["error": message])) ?? Data("{}".utf8), as: UTF8.self))
             return code
         }
-        guard args.count == 1, ["session", "request", "wait", "cancel", "inbox", "message", "files", "ack"].contains(args[0]) else {
-            return fail("Kullanım: era plugin session|request|wait|cancel|inbox|message|files|ack", Code.error)
+        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack"].contains(args[0]) else {
+            return fail("Kullanım: era plugin session|activity|request|wait|cancel|inbox|message|files|ack", Code.error)
         }
-        guard let input = try? EraJSON.decode(JSONValue.self, from: FileHandle.standardInput.readDataToEndOfFile()), case .object = input else {
+        guard var input = try? EraJSON.decode(JSONValue.self, from: FileHandle.standardInput.readDataToEndOfFile()), case .object = input else {
             return fail("Girdi geçerli bir JSON nesnesi değil.", Code.error)
         }
         let watch = exitWithParent()
         defer { watch?.cancel() }
         do {
-            let name = "plugin.\(args[0])"
+            // The plugin cannot know which process it runs in. We are a child of it.
+            if ["session", "activity", "inbox"].contains(args[0]), getppid() > 1 { input["pid"] = .int(Int64(getppid())) }
+            let name = "plugin.\(args[0])", handed = try handOver(&input, command: args[0])
+            defer { HandedFile.remove(handed, home: home) }
             let r = try args[0] == "wait" ? client.patientCall(name, input) : client.call(name, input)
             Terminal.out(String(decoding: try EraJSON.encode(r), as: UTF8.self))
             return Code.ok
@@ -188,7 +191,27 @@ public struct CLI: Sendable {
         catch SocketClient.Failure.refused(let m) { return fail(m, Code.error) }
         // Not a refusal: the caller may try again when the service is back.
         catch SocketClient.Failure.disconnected { return fail("Servisle bağlantı koptu.", Code.notRunning) }
+        catch let e as EraFailure { return fail(e.message, Code.error) }
         catch { return fail("\(error)", Code.error) }
+    }
+
+    /// Puts copies in the place of the paths that a session names.
+    private func handOver(_ input: inout JSONValue, command: String) throws -> [HandedFile] {
+        let key = command == "files" ? "files" : command == "request" ? "images" : ""
+        guard case .array(let list)? = input[key], !list.isEmpty else { return [] }
+        let paths = list.compactMap(\.string)
+        guard paths.count == list.count else { throw EraFailure("Dosya yolları metin olmalı.") }
+        let files = try handOver(paths, cwd: input["cwd"]?.string, isStrict: command != "files")
+        input[key] = nil
+        input["files"] = try JSONValue(encoding: files)
+        return files
+    }
+
+    /// See `HandedFile`. Without a service nobody would clear the copies away.
+    private func handOver(_ paths: [String], cwd: String?, isStrict: Bool) throws -> [HandedFile] {
+        guard !paths.isEmpty else { return [] }
+        guard client.isRunning else { throw SocketClient.Failure.notRunning }
+        return HandedFile.hand(paths, cwd: cwd, home: home, isStrict: isStrict)
     }
 
     /// Without Claude Code nobody reads the answer, but the service would take this waiting process for a live session.
@@ -243,8 +266,14 @@ public struct CLI: Sendable {
         return try ask(r, wait: 300, grace: 0, json: false)
     }
 
-    private func ask(_ r: RequestInput, wait: Int64, grace: Millis?, json: Bool) throws -> Int32 {
-        let made = try client.call("call", JSONValue(encoding: Service.CallArgs(request: r, waits: wait > 0, graceMs: grace)))
+    private func ask(_ request: RequestInput, wait: Int64, grace: Millis?, json: Bool) throws -> Int32 {
+        var r = request
+        let handed = try handOver(r.images ?? [], cwd: r.cwd, isStrict: true)
+        r.images = nil; r.files = handed
+        let made = try { () throws -> JSONValue in
+            defer { HandedFile.remove(handed, home: home) }
+            return try client.call("call", JSONValue(encoding: Service.CallArgs(request: r, waits: wait > 0, graceMs: grace)))
+        }()
         guard let id = made["requestId"]?.string else { throw EraFailure("Servis beklenmeyen bir cevap verdi.") }
         guard wait > 0 else {
             Terminal.out(json ? "{\"requestId\":\"\(id)\"}" : "Soru gönderildi: \(id)")
@@ -299,8 +328,9 @@ public struct CLI: Sendable {
         // `--image` is the older name of `--file`.
         let o = try Options(args, values: ["file", "image"]), files = o.all("image") + o.all("file")
         guard o.words.count <= 1, !o.words.isEmpty || !files.isEmpty else { throw EraFailure("Mesajı tırnak içinde yaz: era message \"Bitti\"") }
-        let c = caller
-        _ = try client.call("message", JSONValue(encoding: Service.MessageArgs(sessionId: c.sessionId, cwd: c.cwd, text: o.words.first ?? "", images: files)))
+        let c = caller, handed = try handOver(files, cwd: c.cwd, isStrict: true)
+        defer { HandedFile.remove(handed, home: home) }
+        _ = try client.call("message", JSONValue(encoding: Service.MessageArgs(sessionId: c.sessionId, cwd: c.cwd, text: o.words.first ?? "", files: handed)))
         Terminal.out("Mesaj gönderildi.")
     }
 
@@ -393,7 +423,7 @@ public struct CLI: Sendable {
         if !sessions.isEmpty {
             l.append("\nSohbetler")
             for x in sessions {
-                l.append("  \(x.name)  (\(x.project))\(x.online ? "" : ", kapalı")\(x.mutedUntil.map { ", \(Terminal.until($0, now: now)) yeniden arayabilir" } ?? "")")
+                l.append("  \(x.name)  (\(x.project))\(x.online ? "" : x.absence == "silent" ? ", yanıt vermiyor" : ", kapalı")\(x.mutedUntil.map { ", \(Terminal.until($0, now: now)) yeniden arayabilir" } ?? "")")
             }
         }
         let open = s.requests.filter { $0.status == "open" }

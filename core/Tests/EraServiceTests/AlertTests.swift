@@ -36,6 +36,16 @@ import Testing
         #expect(try await alert(b, 2).content.kind == .missedCall)
     }
 
+    /// Claude is blocked: somebody near the phone must hear it before it rings.
+    @Test(arguments: [RequestKind.permission, .question, .plan]) func whatBlocksClaudeIsHeardAtOnce(_ kind: RequestKind) async throws {
+        let b = try await Bench()
+        let r = try await b.request(kind)
+        let first = try await alert(b)
+        #expect(first.level == "time-sensitive" && first.hasSound && first.collapseId == r.id)
+        await b.pass(16)
+        #expect(try await b.ring().requestId == r.id)
+    }
+
     @Test func aDeclinedOrAnsweredRingIsNotMissed() async throws {
         let b = try await Bench()
         _ = try await b.request()
@@ -116,6 +126,7 @@ import Testing
     @Test func aNoteOfThePluginIsASystemMessage() async throws {
         let b = try await Bench()
         try await b.online()
+        _ = try await eventually("name") { await b.service.session("s1")?.info.name == "Ödeme sayfası" ? true : nil }
         let args = try JSONValue(encoding: ["sessionId": "s1", "cwd": "/tmp/proje", "text": "Kullanım sınırına ulaşıldı."])
         guard case .object(var o) = args else { return }
         o["isNote"] = .bool(true)

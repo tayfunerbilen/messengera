@@ -12,14 +12,28 @@ export type EndedTurn = {
   answer: string
   /** The end of the answer, held back because it asks something: "" when all of it was sent, missing when the user is not on the phone. */
   held?: string
-  /** The last bubble, until the service has it. */
-  last?: string
+  /** The last bubble, until the service has it. With the same id it can be sent again without appearing twice. */
+  last?: { messageId: string; text: string }
   /** A question of this turn went to the phone already. */
   isAsked: boolean
 }
 
-/** A chat message from the phone, with the text the session gets. `delivered` is set once it is known whether the session took it. */
-export type CallmeMessage = { id: string; text: string; delivered?: boolean }
+/** Words from the phone. Once they are settled only the id and `delivered` stay: Claude has read them, or never will. */
+export type CallmeMessage = {
+  id: string
+  /** What the session gets, word for word. */
+  text?: string
+  /** What it gets when this has to be tried again later. Missing when it is the same. */
+  later?: string
+  /** When it was written, in milliseconds since 1970. */
+  at?: number
+  isAlone?: true
+  isOwn?: true
+  isFromPlugin?: true
+  /** It is in the conversation, but Claude has not begun to answer since. */
+  isEntered?: true
+  delivered?: boolean
+}
 
 declare module 'claude-code' {
   interface PluginState {
@@ -32,8 +46,14 @@ declare module 'claude-code' {
       isOnPhone: boolean
       /** The turn that has just ended, so a reload does not lose its last words or its question. */
       ended: EndedTurn | null
-      /** The latest chat messages, so that none is submitted twice, also after a reload. */
+      /** The latest words from the phone, so that none is lost or submitted twice. Kept with the conversation. */
       received: CallmeMessage[]
+      /** Those that Claude Code holds in its queue now. Survives a reload of the plugin, but not the process, just like that queue. */
+      queued: string[] | null
+      /** The turn of the main conversation that runs, so a reload in the middle knows it. */
+      turn: string | null
+      /** A usage limit whose end is known. `isOwed`: it ended a turn before the user's words got an answer. Kept with the conversation. */
+      limit: { until: number; since: number; isOwed?: boolean } | null
     }
   }
 }

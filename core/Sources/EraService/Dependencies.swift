@@ -1,6 +1,7 @@
 import EraCore
 import EraVoice
 import Foundation
+import IOKit.ps
 import IOKit.pwr_mgt
 
 /// The service's end of the relay. Tests replace it.
@@ -13,7 +14,9 @@ public protocol PhoneLink: Sendable {
     func download(_ id: String) async throws -> Data
     func deleteBlob(_ id: String) async throws
 }
-extension RelayClient: PhoneLink {}
+extension RelayClient: PhoneLink {
+    public func send(_ message: Message, ttl: TimeInterval) async throws { try await send(message, ttl: ttl, id: UUID().uuidString.lowercased()) }
+}
 
 public struct RiskInput: Sendable {
     public var kind: RequestKind
@@ -48,6 +51,11 @@ public struct Dependencies: Sendable {
     }
     public var deleteRoom: @Sendable (RelayConfig) async throws -> Void = { try await RelayClient.deleteRoom($0) }
     public var keepAwake: @Sendable (Bool) -> Void = { KeepAwake.shared.set($0) }
+    /// Not on battery.
+    public var isOnMains: @Sendable () -> Bool = { IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String? == kIOPMACPowerKey }
+    public var process: @Sendable (Int32) -> ProcessMark? = { ProcessMark(id: $0) }
+    /// macOS asks the user at the Mac for a permission.
+    public var permissionWindow: @Sendable () async -> Bool = { await PermissionWindow.shared.isOpen() }
     /// Writes down a voice message: file, session name, the chat before it.
     public var readVoice: @Sendable (URL, String, [ChatMessage], VoiceConfig) async -> String? = { await VoiceReader(config: $3).read($0, session: $1, context: $2) }
     /// Nil: the phone reads everything itself.
@@ -67,7 +75,7 @@ public struct Dependencies: Sendable {
     }
 }
 
-/// Stops the Mac from falling asleep by itself while somebody waits for an answer. Closing the lid still works.
+/// Stops the Mac from falling asleep by itself while a chat has to be reachable. Closing the lid still works.
 public final class KeepAwake: @unchecked Sendable {
     public static let shared = KeepAwake()
     private let lock = NSLock()
@@ -79,7 +87,7 @@ public final class KeepAwake: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if on, id == 0 {
             IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "Messengera: bir soru cevap bekliyor" as CFString, &id)
+                                        "Messengera: sohbet telefondan ulaşılabilir" as CFString, &id)
         } else if !on, id != 0 {
             IOPMAssertionRelease(id)
             id = 0

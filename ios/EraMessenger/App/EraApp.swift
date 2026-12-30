@@ -27,6 +27,7 @@ struct EraApp: App {
                     if let session = intent?.conversationIdentifier { delegate.model.show(session) }
                 }
         }
+        .onChange(of: delegate.model.canTurn) { AppDelegate.orientationsChanged() }
         .onChange(of: phase, initial: true) { _, p in
             switch p {
             case .active: delegate.model.becameActive()
@@ -75,10 +76,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return c
     }
 
-    /// Only a window that is wide and high turns: the open iPhone Duo.
+    /// Only a window that is wide and high turns, the open iPhone Duo, and photos and videos on every phone.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        guard let t = window?.windowScene?.traitCollection, t.horizontalSizeClass == .regular, t.verticalSizeClass == .regular else { return .portrait }
-        return [.portrait, .landscape]
+        let t = window?.windowScene?.traitCollection
+        return model.canTurn || t?.horizontalSizeClass == .regular && t?.verticalSizeClass == .regular ? [.portrait, .landscape] : .portrait
+    }
+
+    /// Asks the system to look at the answer above again.
+    static func orientationsChanged(in scene: UIWindowScene? = nil) {
+        for s in scene.map({ [$0] }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for w in s.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        }
     }
 }
 
@@ -89,7 +97,7 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
         if let item = options.shortcutItem { QuickActions.run(item, AppDelegate.model) }
         // An iPhone Duo was opened or folded, so other orientations are allowed now.
         (scene as? UIWindowScene)?.registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (scene: UIWindowScene, _: UITraitCollection) in
-            for w in scene.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            AppDelegate.orientationsChanged(in: scene)
         }
     }
 

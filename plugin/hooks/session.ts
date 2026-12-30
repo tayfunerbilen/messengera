@@ -1,0 +1,39 @@
+import type { EngineInterface, PromptSubmitArgs, PluginState } from 'claude-code'
+
+import { insist } from './era'
+
+type State = PluginState['callme']
+
+const RECEIVED = { plugin: 'callme', key: 'received' } as const
+const QUEUED = { plugin: 'callme', key: 'queued' } as const
+const TURN = { plugin: 'callme', key: 'turn' } as const
+const LIMIT = { plugin: 'callme', key: 'limit' } as const
+
+/**
+ * What goes on beside the hooks, for the whole session.
+ * Made once from the `$` of session.start: the one of any other hook fails after an Esc until that hook has returned.
+ */
+export function sessionOf($: EngineInterface) {
+  return {
+    after: (ms: number, run: () => void) => $.clock.after(ms, run),
+    abort: (turnId: string) => $.turn.abort({ turnId }),
+
+    submit: (args: PromptSubmitArgs) => $.prompt.submit(args),
+    /** What the user has said so far, by the conversation itself. */
+    said: async () => (await $.session.messages()).filter(m => m.role === 'user').map(m => m.text),
+    acknowledge: (messageId: string, delivered: boolean) =>
+      insist($, 'ack', { messageId, delivered, ...(!delivered && { reason: 'refused' as const }) }),
+
+    received: async () => (await $.state.get(RECEIVED)).value ?? [],
+    keepReceived: (list: State['received']) => $.state.set(RECEIVED, list, { lasts: 'transcript' }),
+    /** Undefined in a new process. */
+    queued: async () => (await $.state.get(QUEUED)).value ?? undefined,
+    keepQueued: (ids: State['queued']) => $.state.set(QUEUED, ids),
+    turn: async () => (await $.state.get(TURN)).value ?? undefined,
+    keepTurn: (id: State['turn']) => $.state.set(TURN, id),
+    limit: async () => (await $.state.get(LIMIT)).value ?? undefined,
+    keepLimit: (limit: State['limit']) => $.state.set(LIMIT, limit, { lasts: 'transcript' }),
+  }
+}
+
+export type Session = ReturnType<typeof sessionOf>

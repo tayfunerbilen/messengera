@@ -26,8 +26,8 @@ enum Completeness {
     private static let ends: Set<String> = [
         "var", "yok", "degil", "degilim", "degilsin", "degiliz", "yanlis", "hazir", "kolay", "zor", "uygun", "iyi", "guzel", "super", "harika", "dogru", "peki", "fazla", "hepsi", "bitti", "lazim", "gerek", "tamam", "olur", "olmaz", "evet", "hayir", "lutfen", "yeter", "yeterli", "musait", "gitsin", "olsun", "kalsin", "dursun", "beklesin", "eminim", "sagol", "tesekkurler",
         "yap", "et", "sil", "at", "ac", "al", "ver", "koy", "gec", "bak", "gonder", "ekle", "duzelt", "degistir", "buyut", "kucult", "kaldir", "calistir", "baslat", "basla", "durdur", "iptal", "guncelle", "yukle", "kur",
-        "yaz", "tasi", "bitir", "kapat", "birak", "bekle", "dene", "test", "commitle", "pushla", "deployla", "ilet", "sor", "goster", "anlat", "soyle", "oku", "temizle", "arsivle", "sakla", "kaydet", "uygula", "incele",
-        "ara", "cikar", "topla", "ayir", "birlestir", "yayinla", "hallet", "dur", "vazgec", "kullan", "olustur", "hazirla", "kontrol",
+        "yaz", "tasi", "bitir", "kapat", "birak", "bekle", "dene", "commitle", "pushla", "deployla", "ilet", "sor", "goster", "anlat", "soyle", "oku", "temizle", "arsivle", "sakla", "kaydet", "uygula", "incele",
+        "ara", "cikar", "topla", "ayir", "birlestir", "yayinla", "hallet", "dur", "vazgec", "kullan", "olustur", "hazirla",
     ]
     /// "yapıyorum", "beğendim", "göndereceksin", "bakarız", "silinmeli", "yapalım", "gönderebilirsin", "çalışsın", "misin". "Silme" is known to the lexicon.
     private static let finite = "^(\\w{2,}(iyor|uyor|yor)(um|sun|uz|sunuz|lar)?|\\w{2,}[dt][iu](m|n|k|niz|nuz|lar|ler)?|\\w{2,}(acak|ecek|acag|eceg)(im|sin|iz|siniz|lar|ler)?"

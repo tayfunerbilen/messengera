@@ -194,7 +194,7 @@ extension VoiceRecorder: SoundUser {
     func giveWay() { interrupt() }
 }
 
-/// Plays one voice message at a time, for the whole app.
+/// Plays one voice message or sound at a time, for the whole app.
 @MainActor @Observable
 final class VoicePlayer: NSObject {
     private(set) var playing: String?
@@ -202,8 +202,12 @@ final class VoicePlayer: NSObject {
     private(set) var isLoading = false
     /// Its sound could not be loaded.
     private(set) var failed: String?
-    /// Kept for all of them, also after a restart.
-    private(set) var rate = rates.first { $0 == UserDefaults.standard.float(forKey: rateKey) } ?? 1 { didSet { UserDefaults.standard.set(rate, forKey: Self.rateKey) } }
+    /// The name of the file, when it is a sound that Claude sent and not a voice message.
+    @ObservationIgnored private var title: String?
+    /// One for all voice messages, kept after a restart.
+    private var voiceRate = rates.first { $0 == UserDefaults.standard.float(forKey: rateKey) } ?? 1 { didSet { UserDefaults.standard.set(voiceRate, forKey: Self.rateKey) } }
+    /// Of the sounds that Claude sent: a speed chosen for speech would spoil music.
+    private var fileRates: [String: Float] = [:]
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -214,19 +218,14 @@ final class VoicePlayer: NSObject {
     static let rateKey = "voiceMessage.rate"
 
     /// Does nothing during a call, whose sound it would take away. A tap while it is loading takes the first one back.
-    func toggle(_ id: String, load: @escaping @Sendable () async throws -> Data) {
+    func toggle(_ id: String, title: String? = nil, load: @escaping @Sendable () async throws -> Data) {
         guard !SoundSession.isInCall() else { return }
-        if playing == id, let player {
-            guard isPaused else { return pause() }
-            // The button answers at once; the sound takes a moment.
-            isPaused = false
-            loading = Task { await play(player) }
-            return
-        }
+        if playing == id, player != nil { return isPaused ? goOn() : pause() }
         let isTakenBack = playing == id
         stop()
         if isTakenBack { return }
         playing = id
+        self.title = title
         isLoading = true
         failed = nil
         loading = Task {
@@ -256,8 +255,10 @@ final class VoicePlayer: NSObject {
         guard !Task.isCancelled else { return }
         // A call came while it was loading.
         guard isOpen else { return stop() }
-        p.rate = rate
+        guard let playing else { return }
+        p.rate = rate(playing, isFile: title != nil)
         isPaused = !p.play()
+        showOnLockScreen()
         guard observers.isEmpty else { return }
         func pause(on name: Notification.Name, when isMeant: @escaping @Sendable (Notification) -> Bool) {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
@@ -278,6 +279,27 @@ final class VoicePlayer: NSObject {
         player.pause()
         isPaused = true
         SoundSession.release(by: self)
+        showOnLockScreen()
+    }
+
+    /// The phone was locked or another app opened. A song or a long recording goes on, everything else ends.
+    func leftScreen() {
+        if title == nil || isPaused || isLoading { stop() }
+    }
+
+    private func showOnLockScreen() {
+        guard let title, let player, let id = playing else { return NowPlaying.clear() }
+        NowPlaying.show(.init(title: title, seconds: player.duration, at: player.currentTime, rate: isPaused ? 0 : player.rate), .init(
+            play: { [weak self] in self?.goOn() },
+            pause: { [weak self] in self?.pause() },
+            seek: { [weak self] at in if let self, let player = self.player, playing == id { seek(id, to: at / max(player.duration, 0.1), of: player.duration) } }))
+    }
+
+    private func goOn() {
+        guard let player, isPaused, !SoundSession.isInCall() else { return }
+        // The button answers at once; the sound takes a moment.
+        isPaused = false
+        loading = Task { await play(player) }
     }
 
     func isPlaying(_ id: String) -> Bool { playing == id && !isPaused && !isLoading }
@@ -295,11 +317,17 @@ final class VoicePlayer: NSObject {
         // At its very end the player would begin anew without a word.
         if playing == id, let player { player.currentTime = min(at, player.duration - 0.05) }
         places[id] = at
+        if playing == id { showOnLockScreen() }
     }
 
-    func nextRate() {
-        rate = Self.rates[((Self.rates.firstIndex(of: rate) ?? 0) + 1) % Self.rates.count]
-        if let player, player.isPlaying { player.rate = rate }
+    func rate(_ id: String, isFile: Bool) -> Float { isFile ? fileRates[id] ?? 1 : voiceRate }
+
+    func nextRate(_ id: String, isFile: Bool) {
+        let next = Self.rates[((Self.rates.firstIndex(of: rate(id, isFile: isFile)) ?? 0) + 1) % Self.rates.count]
+        if isFile { fileRates[id] = next } else { voiceRate = next }
+        guard let player, player.isPlaying, let playing else { return }
+        player.rate = rate(playing, isFile: title != nil)
+        showOnLockScreen()
     }
 
     func stop() {
@@ -310,7 +338,9 @@ final class VoicePlayer: NSObject {
         if player != nil { SoundSession.release(by: self) }
         player = nil
         playing = nil
+        title = nil
         isPaused = false
+        NowPlaying.clear()
     }
 }
 

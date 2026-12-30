@@ -1,0 +1,279 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { activityText, Doing, THINKING, type Activity } from '../hooks/activity'
+import { Live } from '../hooks/live'
+import { Reporter } from '../hooks/reporter'
+import { Clock, settled } from './clock'
+
+describe('the grey line', () => {
+  const rows: [text: string, tools: string[]][] = [
+    ['Dosyalara bakıyor', ['Read', 'Grep', 'Glob', 'LSP']],
+    ['Dosyaları düzenliyor', ['Edit', 'Write', 'NotebookEdit']],
+    ['İnternette araştırıyor', ['WebSearch', 'WebFetch', 'mcp__Claude_Browser__navigate', 'mcp__claude-in-chrome__computer', 'mcp__playwright__click']],
+    ['Yardımcıları çalışıyor', ['Agent']],
+    ['Komut çalıştırıyor', ['Bash']],
+    ['Bir araç kullanıyor', ['TodoWrite', 'mcp__callme__send_files', 'mcp__slack__send']],
+  ]
+  for (const [text, names] of rows) for (const name of names) test(name, () => expect(activityText([{ name, input: {} }])).toEqual({ text, tool: name }))
+  test('no tool', () => expect(activityText([])).toEqual({ text: THINKING }))
+
+  const says = (description: unknown, name = 'Bash') => activityText([{ name, input: { command: 'npm run build', description } }]).text
+  test('Claude\'s own words', () => {
+    expect(says('Testleri çalıştır')).toBe('Şu an: Testleri çalıştır')
+    expect(says('  Bağımlılıkları\n kur. ')).toBe('Şu an: Bağımlılıkları kur')
+    expect(says('Testler', 'Agent')).toBe('Şu an: Testler')
+  })
+  test('a long one ends at a word', () => {
+    const text = says('Uygulamanın bütün ekranlarını tek tek açıp her birinin görüntüsünü al ve karşılaştır')
+    expect(text).toBe('Şu an: Uygulamanın bütün ekranlarını tek tek açıp her birinin…')
+    expect(text.length).toBeLessThan(7 + 61)
+  })
+  test('of several tools the first with words, else the first', () => {
+    expect(activityText([{ name: 'Read' }, { name: 'Bash', input: { description: 'Sunucuyu başlat' } }])).toEqual({ text: 'Şu an: Sunucuyu başlat', tool: 'Bash' })
+    expect(activityText([{ name: 'Read' }, { name: 'Bash', input: { description: 'Run the tests' } }])).toEqual({ text: 'Dosyalara bakıyor', tool: 'Read' })
+  })
+
+  const refused = [
+    'src/index.ts dosyasını aç', 'C:\\Users klasörünü aç', '~ altını listele', 'cat $HOME çalıştır', '`ls` çalıştır', 'a=b yap', 'çıktı | süz', 'x > y yaz', '{a} gör', 'biri@ornek.com adresine yaz',
+    'https://ornek.com sayfasını aç', 'ornek.com sayfasını aç', 'localhost sunucusunu aç', '192.168.1.20 cihazına bağlan', 'sunucuyu :8080 ile aç',
+    'sk-ant-api03-abcdefghijklmnop anahtarını dene', 'ghp_16C7e42F292c6912E7 anahtarını dene', 'çokuzunbirkelimeçokuzunbirkelime yaz',
+    'Run the tests', 'Install dependencies', 'Show git status', 'List files', 'Check types and lint', '', '...', 42, undefined,
+  ]
+  for (const description of refused) test(`never on the phone: ${String(description)}`, () => expect(says(description)).toBe('Komut çalıştırıyor'))
+})
+
+test('of several things that are true the most important one shows, and nothing stays when all are over', () => {
+  const clock = new Clock()
+  const doing = new Doing(() => undefined, clock.now)
+  expect(doing.now().phase).toBe('idle')
+  doing.begin('working', { text: THINKING })
+  doing.begin('writing')
+  doing.begin('waitingAtMac', { cause: 'permission' })
+  doing.begin('waitingForYou')
+  const shown = []
+  for (const phase of ['waitingForYou', 'waitingAtMac', 'writing', 'working'] as const) {
+    shown.push(doing.now().phase)
+    doing.end(phase)
+  }
+  expect(shown).toEqual(['waitingForYou', 'waitingAtMac', 'writing', 'working'])
+  clock.time += 5_000
+  expect(doing.now()).toEqual({ phase: 'idle', since: clock.time - 5_000 })
+})
+
+test('a limit is over by itself, and the same step keeps its beginning', () => {
+  const clock = new Clock()
+  const doing = new Doing(() => undefined, clock.now)
+  doing.begin('limited', { until: clock.time + 10 })
+  expect(doing.now().phase).toBe('limited')
+  clock.time += 11
+  expect(doing.now().phase).toBe('idle')
+  doing.begin('working', { text: THINKING })
+  const { since } = doing.now()
+  clock.time += 5
+  doing.begin('working', { text: THINKING })
+  expect(doing.now().since).toBe(since)
+})
+
+/** What the service got, with the seconds since the start. */
+function reporting(takes: () => boolean | Promise<boolean> = () => true) {
+  const clock = new Clock()
+  const begin = clock.time
+  const sent: [second: number, what: string][] = []
+  let activity: Activity = { phase: 'idle', since: 0 }
+  const reporter = new Reporter(() => activity, async a => {
+    sent.push([(clock.time - begin) / 1_000, a.text ?? a.phase])
+    return takes()
+  }, clock.now)
+  const now = (phase: Activity['phase'], text?: string) => {
+    activity = { phase, since: clock.time, ...(text && { text }) }
+    reporter.look()
+  }
+  return { clock, sent, reporter, now, start: () => reporter.start(clock.after) }
+}
+
+describe('reports to the service', () => {
+  test('one at the start, also when nothing goes on, and no more while idle', async () => {
+    const { clock, sent, start } = reporting()
+    start()
+    await clock.pass(600_000)
+    expect(sent).toEqual([[0, 'idle']])
+  })
+
+  test('at most one in a second and a half, and the newest one wins', async () => {
+    const { clock, sent, start, now } = reporting()
+    start()
+    await clock.pass(100)
+    now('working', 'a')
+    now('writing')
+    await clock.pass(200)
+    now('idle')
+    await clock.pass(5_000)
+    expect(sent).toEqual([[0, 'idle'], [1.5, 'idle']])
+  })
+
+  test('a step that is over in a moment does not change the line', async () => {
+    const { clock, sent, start, now } = reporting()
+    now('working', 'Düşünüyor')
+    start()
+    await clock.pass(10_000)
+    now('working', 'Dosyalara bakıyor')
+    await clock.pass(1_000)
+    now('working', 'Düşünüyor')
+    await clock.pass(1_000)
+    now('working', 'Komut çalıştırıyor')
+    await clock.pass(5_000)
+    expect(sent.map(s => s[1])).toEqual(['Düşünüyor', 'Komut çalıştırıyor'])
+    expect(sent[1]![0]).toBe(13.5)
+  })
+
+  test('a turn right after another one shows no rest between them', async () => {
+    const { clock, sent, start, now } = reporting()
+    now('working', 'Komut çalıştırıyor')
+    start()
+    await clock.pass(10_000)
+    now('idle')
+    await clock.pass(50)
+    now('working', 'Düşünüyor')
+    await clock.pass(5_000)
+    expect(sent.map(s => s[1])).toEqual(['Komut çalıştırıyor', 'Düşünüyor'])
+  })
+
+  test('many short steps do not freeze the line', async () => {
+    const { clock, sent, start, now } = reporting()
+    now('working', 'Düşünüyor')
+    start()
+    await clock.pass(10_000)
+    for (let i = 0; i < 12; i++) {
+      now('working', `adım ${i}`)
+      await clock.pass(1_000)
+    }
+    expect(sent.length).toBeGreaterThan(1)
+  })
+
+  test('renewed each minute while something goes on', async () => {
+    const { clock, sent, start, now } = reporting()
+    now('working', 'Düşünüyor')
+    start()
+    await clock.pass(185_000)
+    expect(sent.map(s => s[0])).toEqual([0, 60, 120, 180])
+    now('idle')
+    await clock.pass(200_000)
+    expect(sent.at(-1)).toEqual([185.3, 'idle'])
+  })
+
+  test('the end is told again until the service has it', async () => {
+    let fails = 7
+    const { clock, sent, start, now } = reporting(() => fails-- <= 0)
+    now('working', 'Düşünüyor')
+    start()
+    await clock.pass(500)
+    now('idle')
+    await clock.pass(200_000)
+    expect(sent.map(s => s[0])).toEqual([0, 1, 3, 8, 18, 38, 58, 78])
+    expect(sent.at(-1)![1]).toBe('idle')
+  })
+
+  test('a service that forgot everything hears it again, also while a report is under way', async () => {
+    let finish: ((isTaken: boolean) => void) | undefined
+    const { clock, sent, start, reporter } = reporting(() => new Promise<boolean>(resolve => (finish = resolve)))
+    start()
+    await settled()
+    reporter.again()
+    finish!(true)
+    await clock.pass(2_000)
+    expect(sent.length).toBe(2)
+  })
+})
+
+describe('the three dots', () => {
+  function writing() {
+    const clock = new Clock()
+    let outbox: Promise<unknown> = Promise.resolve()
+    const live = new Live(async () => true, () => outbox, clock.now)
+    live.bind(clock.after)
+    const phase = () => live.doing.now().phase
+    return { clock, live, phase, hold: () => { let free!: () => void; outbox = new Promise<void>(r => (free = r)); return free } }
+  }
+  const text = { kind: 'text', text: 'Merhaba', index: 0 } as const
+
+  test('from the first word until the last bubble is out', async () => {
+    const { live, phase, hold } = writing()
+    live.turnStarted()
+    live.stepStarted()
+    expect(phase()).toBe('working')
+    live.chunk({ kind: 'text', text: ' ', index: 0 }, true)
+    expect(phase()).toBe('working')
+    live.chunk(text, true)
+    expect(phase()).toBe('writing')
+    const free = hold()
+    live.stepEnded([])
+    void live.turnEnded(false, () => true)
+    await settled()
+    expect(phase()).toBe('writing')
+    free()
+    await settled()
+    expect(phase()).toBe('idle')
+  })
+
+  test('not for the Mac', () => {
+    const { live, phase } = writing()
+    live.turnStarted()
+    live.stepStarted()
+    live.chunk(text, false)
+    expect(phase()).toBe('working')
+  })
+
+  test('a tool ends them', async () => {
+    const { live, phase } = writing()
+    live.turnStarted()
+    live.stepStarted()
+    live.chunk(text, true)
+    live.stepEnded([{ name: 'Read', input: {} }])
+    await settled()
+    expect(live.doing.now()).toMatchObject({ phase: 'working', text: 'Dosyalara bakıyor' })
+    live.toolsEnded()
+    expect(live.doing.now().text).toBe(THINKING)
+    expect(phase()).toBe('working')
+  })
+
+  test('a service that is away holds them for twenty seconds only', async () => {
+    const { clock, live, phase, hold } = writing()
+    live.turnStarted()
+    live.stepStarted()
+    live.chunk(text, true)
+    hold()
+    live.stepEnded([])
+    void live.turnEnded(false, () => true)
+    await clock.pass(21_000)
+    expect(phase()).toBe('idle')
+  })
+
+  test('silence ends them, and a word brings them back', async () => {
+    const { clock, live, phase } = writing()
+    live.turnStarted()
+    live.stepStarted()
+    await clock.pass(5_000)
+    live.chunk(text, true)
+    await clock.pass(14_000)
+    expect(phase()).toBe('writing')
+    await clock.pass(8_000)
+    expect(live.doing.now()).toEqual({ phase: 'waitingForModel', since: clock.time - 22_000 })
+    live.chunk(text, true)
+    expect(phase()).toBe('writing')
+  })
+
+  test('a next turn keeps its own state when the end of the last one is late', async () => {
+    const { live, phase, hold } = writing()
+    live.turnStarted()
+    live.stepStarted()
+    live.chunk(text, true)
+    const free = hold()
+    let isOver = true
+    void live.turnEnded(false, () => isOver)
+    isOver = false
+    live.turnStarted()
+    free()
+    await settled()
+    expect(phase()).toBe('working')
+  })
+})

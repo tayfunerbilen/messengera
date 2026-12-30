@@ -26,6 +26,10 @@ public enum RelayEvent: Sendable {
     /// The other device opened or closed its connection to the relay.
     case peer(online: Bool)
     case message(Message)
+    /// The relay has the envelope with this id, so it has left this device. Not repeated, and an answer that got lost on the way brings it later.
+    case stored(id: String)
+    /// This envelope will never arrive. `reason`: `too_large`, `bad_request` or `wrong_role` from the relay, `expired` when its time ran out before it could leave.
+    case refused(id: String, reason: String)
     /// The relay refused our token: the pairing was replaced or revoked.
     case unauthorized
 }
@@ -188,7 +192,9 @@ public actor RelayClient {
             yield.yield(.peer(online: isPeerOnline))
             let now = Millis.now
             // Older versions queued envelopes that the relay answers by closing the connection.
-            state.outbox.removeAll { $0.expiresAt <= now || $0.box.utf8.count > Self.maxBox }
+            let hopeless = state.outbox.filter { $0.expiresAt <= now || $0.box.utf8.count > Self.maxBox }
+            state.outbox.removeAll { e in hopeless.contains { $0.id == e.id } }
+            for e in hopeless { yield.yield(.refused(id: e.id, reason: e.expiresAt <= now ? "expired" : "too_large")) }
             inFlight = []
             await flush()
         case "peer":
@@ -199,8 +205,9 @@ public actor RelayClient {
                 let refused = Array(state.outbox[..<i])
                 state.outbox.removeSubrange(...i)
                 renumber(refused)
+                save()
+                yield.yield(.stored(id: f.id ?? ""))
             }
-            save()
             inFlight.removeAll { $0 == f.id }
             if state.outbox.isEmpty { isCrowded = false }
             await flush()
@@ -234,15 +241,18 @@ public actor RelayClient {
 
     /// Queues the message; it is sent now or after the next reconnect, until `ttl` seconds have passed.
     /// Throws `RelayError.http(413)` when it is too large for the relay.
-    public func send(_ message: Message, ttl: TimeInterval = 7 * 86_400) async throws {
+    /// Returns the id of the envelope, which `stored` and `refused` name later. They may come before this returns: who needs to know it by then gives the id.
+    @discardableResult
+    public func send(_ message: Message, ttl: TimeInterval = 7 * 86_400, id: String = UUID().uuidString.lowercased()) async throws -> String {
         // The clock keeps the numbers rising even when the state file was lost or restored from a backup.
         let seq = max(state.outSeq + 1, .now)
-        let e = try channel.seal(message, seq: seq, ttl: ttl)
+        let e = try channel.seal(message, seq: seq, ttl: ttl, id: id)
         guard e.box.utf8.count <= Self.maxBox else { throw RelayError.http(413) }
         state.outSeq = seq
         state.outbox.append(e)
         save()
         await flush()
+        return id
     }
 
     /// True once the relay has stored everything that was sent, false when that takes longer.
@@ -284,6 +294,7 @@ public actor RelayClient {
             state.outbox.removeAll { $0.id == id }
             save()
             inFlight.removeAll { $0 == id }
+            yield.yield(.refused(id: id, reason: code ?? ""))
             await flush()
         default:
             // The relay is full; the same envelope goes out again.

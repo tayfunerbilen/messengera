@@ -274,6 +274,8 @@ public enum Message: Sendable, Hashable {
     case callSpeech(CallSpeech)
     case callHint(CallHint)
     case receipt(DecisionReceipt)
+    /// What a session does now.
+    case activity(SessionActivity)
     // Phone to Mac
     case hello(PhoneHello)
     case callRequest(CallRequest)
@@ -284,6 +286,7 @@ public enum Message: Sendable, Hashable {
     case decision(Decision)
     case syncRequest
     case chatChange(ChatChange)
+    case chatUrgent(ChatUrgent)
     // Both ways
     case chat(ChatMessage)
     /// From the Mac: stop ringing or hang up. From the phone: declined, missed or hung up. Never a decision.
@@ -293,8 +296,8 @@ public enum Message: Sendable, Hashable {
 extension Message: Codable {
     private enum Key: String, CodingKey { case type, body }
     private enum Kind: String, Codable {
-        case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt
-        case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chat, callEnd
+        case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt, activity
+        case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
     }
 
     public init(from decoder: Decoder) throws {
@@ -309,6 +312,7 @@ extension Message: Codable {
         case .callSpeech: self = .callSpeech(try body(CallSpeech.self))
         case .callHint: self = .callHint(try body(CallHint.self))
         case .receipt: self = .receipt(try body(DecisionReceipt.self))
+        case .activity: self = .activity(try body(SessionActivity.self))
         case .hello: self = .hello(try body(PhoneHello.self))
         case .callRequest: self = .callRequest(try body(CallRequest.self))
         case .callAnswer: self = .callAnswer(try body(CallRef.self))
@@ -318,6 +322,7 @@ extension Message: Codable {
         case .decision: self = .decision(try body(Decision.self))
         case .syncRequest: self = .syncRequest
         case .chatChange: self = .chatChange(try body(ChatChange.self))
+        case .chatUrgent: self = .chatUrgent(try body(ChatUrgent.self))
         case .chat: self = .chat(try body(ChatMessage.self))
         case .callEnd: self = .callEnd(try body(CallEnd.self))
         }
@@ -337,6 +342,7 @@ extension Message: Codable {
         case .callSpeech(let b): try put(.callSpeech, b)
         case .callHint(let b): try put(.callHint, b)
         case .receipt(let b): try put(.receipt, b)
+        case .activity(let b): try put(.activity, b)
         case .hello(let b): try put(.hello, b)
         case .callRequest(let b): try put(.callRequest, b)
         case .callAnswer(let b): try put(.callAnswer, b)
@@ -346,6 +352,7 @@ extension Message: Codable {
         case .decision(let b): try put(.decision, b)
         case .syncRequest: try c.encode(Kind.syncRequest, forKey: .type)
         case .chatChange(let b): try put(.chatChange, b)
+        case .chatUrgent(let b): try put(.chatUrgent, b)
         case .chat(let b): try put(.chat, b)
         case .callEnd(let b): try put(.callEnd, b)
         }

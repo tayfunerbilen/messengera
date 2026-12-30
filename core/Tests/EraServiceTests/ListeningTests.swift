@@ -110,7 +110,7 @@ private extension Service {
         #expect(received.seq == 3 && received.take == 1)
         // About 0.6 s at 16 kHz, 16 bits, as a WAV file.
         #expect(await c.sizes.allSatisfy { (15_000...20_000).contains($0) })
-        #expect(try temp(b).isEmpty)
+        _ = try await eventually("no recording is left") { try temp(b).isEmpty ? true : nil }
     }
 
     @Test func whoGoesOnIsHeardToTheEnd() async throws {
@@ -122,7 +122,7 @@ private extension Service {
         _ = try await b.say(2)
         #expect(await c.log == ["guess", "dropped", "hear"])
         #expect(await c.sizes[1] > c.sizes[0] * 2)
-        #expect(try temp(b).isEmpty)
+        _ = try await eventually("no recording is left") { try temp(b).isEmpty ? true : nil }
     }
 
     /// A cough: nothing counts, and the next take is a new answer to the same text.
@@ -192,6 +192,29 @@ private extension Service {
         await b.speak(r, turn: 1)
         _ = try await b.say(2)
         #expect(await c.log == ["guess", "dropped", "hear"])
+    }
+
+    /// Hanging up right behind the last word does not lose the answer.
+    @Test func lastWordsCount() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece()); b.link.phone(v.piece(isLast: true))
+        _ = try await hint(b) { $0.isReceived == true }
+        try await b.hangUp(r.callId)
+        _ = try await eventually("decision") { await b.service.state.requests.first?.request.status == .decided ? true : nil }
+        #expect(await c.log == ["hear"])
+    }
+
+    /// Hanging up in the middle: half an answer is none.
+    @Test func halfAnAnswerIsNoneWhenTheCallEnds() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece(isPause: true))
+        _ = try await hint(b) { $0.isComplete != nil }
+        try await b.hangUp(r.callId)
+        try await b.settle()
+        #expect(await b.service.state.requests.first?.request.status == .open)
+        #expect(await b.service.heardSoFar == nil)
     }
 
     /// The first piece gives the full time for an answer again.

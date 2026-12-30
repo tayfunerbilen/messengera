@@ -75,6 +75,29 @@ def dumped(s):
     return json.dumps(s.api_requests()[-1]["messages"], ensure_ascii=False)
 
 
+def acks(s):
+    return [(r["in"]["messageId"], r["in"]["delivered"]) for r in s.log("ack")]
+
+
+def note(s, n=1, seconds=25):
+    """The nth line about the session in the chat."""
+    return s.until(lambda: [r["in"]["text"] for r in s.log("message") if r["in"].get("isNote")][n - 1:], seconds, f"{n} note(s) in the chat")[0]
+
+
+def phases(s):
+    """What the phone was told, without repeats."""
+    rows = [r["in"]["phase"] for r in s.log("activity")]
+    return [p for i, p in enumerate(rows) if i == 0 or rows[i - 1] != p]
+
+
+def phase(s, name, seconds=15, **more):
+    """Waits until the last report says so."""
+    def is_now():
+        rows = s.log("activity")
+        return rows and rows[-1]["in"]["phase"] == name and all(rows[-1]["in"].get(k) == v for k, v in more.items()) and rows[-1]["in"]
+    return s.until(is_now, seconds, f"{name} {more}")
+
+
 def bare(message):
     content = message["content"]
     blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
@@ -528,12 +551,11 @@ def case_on_twice_keeps_one_reader(s):
 
 def case_an_api_error_is_reported(s):
     on(s)
-    s.type(mock([{"fail": "kullanim siniri"}]))
-    note = s.until(lambda: next((r["in"] for r in s.log("message") if r["in"].get("isNote")), None), 25, "the note in the chat")
-    assert note["text"] in ("Claude bir hatadan dolayı durdu.", "Kullanım sınırına ulaşıldı."), note
+    s.chat("m1", mock([{"fail": "olmadi"}]))
+    assert note(s) == "Bir hata oldu, iş yarım kaldı. “devam et” yazabilirsin."
     s.pump(3)
     assert not s.requests() and len(s.log("message")) == 1, s.log("message")
-    s.chat("m1", "SAY devam et")
+    s.chat("m2", "SAY devam et")
     s.until(lambda: "SAY devam et" in dumped(s), 15, "the answer as a prompt")
 
 
@@ -541,9 +563,10 @@ def case_an_api_error_leaves_the_last_copy(s, args=BYPASS):
     on(s)
     s.type(mock([in_background(7, 14, 21), {"text": "Formu göndereyim mi?"}, {"text": "Bir bitti."}, {"text": "İki bitti."}, {"fail": "kullanim siniri"}]))
     last = third_copy(s)
-    s.until(lambda: [r for r in s.log("message") if r["in"].get("isNote")], 25, "the note in the chat")
-    s.pump(3)
+    s.until(lambda: len(s.api_requests()) >= 5, 25, "the failed turn")
+    s.pump(4)
     assert status(s, last) == "open", "the question was taken back"
+    assert not s.log("message"), "a line about a turn of the Mac"
 
 
 def case_a_prompt_here_drops_the_question(s):
@@ -615,8 +638,7 @@ def arrives_while_written(s):
     assert [" ".join(t.split()) for t in said(s)] == [" ".join(t.split()) for t in [LONG[0], LONG[1], LONG[2] + "\n\n" + LONG[3]]], said(s)
     s.pump(4)
     assert len(said(s)) == 3
-    working = [r["in"]["working"] for r in s.log("session")]
-    assert working[-2:] == [True, False], working
+    assert phases(s) in (["idle", "writing", "idle"], ["idle", "working", "writing", "idle"]), phases(s)
 
 
 def case_bubbles_arrive_while_claude_writes(s):
@@ -728,13 +750,39 @@ def case_writing_from_the_phone_during_an_answer(s):
     assert said(s)[0] == LONG[0], "the beginning of the answer is missing: " + str(said(s))
 
 
-def case_two_phone_chats_get_two_answers(s):
+def case_two_phone_chats_at_once(s):
     on(s)
     s.chat("m1", mock([{"text": "Birinci cevap."}]))
     s.chat("m2", mock([{"text": "İkinci cevap."}]))
-    s.until(lambda: len(said(s)) == 2, 20, "two answers")
+    s.until(lambda: said(s) and len(acks(s)) == 2, 20, "the answer")
     s.pump(4)
-    assert said(s) == ["Birinci cevap.", "İkinci cevap."], said(s)
+    # Both may be read in one turn, which answers once.
+    assert said(s) in (["Birinci cevap.", "İkinci cevap."], ["Birinci cevap."], ["İkinci cevap."]), said(s)
+    assert 0 < dumped(s).index("Birinci cevap") < dumped(s).index("İkinci cevap")
+    assert sorted(acks(s)) == [("m1", True), ("m2", True)], acks(s)
+
+
+def case_desktop_two_phone_chats_at_once(s, desktop=True):
+    case_two_phone_chats_at_once(s)
+
+
+def case_two_phone_chats_during_one_tool(s, args=BYPASS):
+    on(s)
+    s.type(mock([bash("sleep 5"), {"text": "bitti"}]))
+    s.until(s.api_requests, 15, "the first request")
+    s.chat("m1", "ilk mesaj")
+    s.pump(1)
+    s.chat("m2", "sonraki mesaj")
+    s.until(lambda: len(acks(s)) == 2, 20, "two acks")
+    s.pump(3)
+    assert sorted(acks(s)) == [("m1", True), ("m2", True)], acks(s)
+    first = json.dumps(s.api_requests()[1]["messages"], ensure_ascii=False)
+    assert 0 < first.index("ilk mesaj") < first.index("sonraki mesaj")
+    assert dumped(s).count("ilk mesaj") == 1 and dumped(s).count("sonraki mesaj") == 1
+
+
+def case_desktop_two_phone_chats_during_one_tool(s, args=BYPASS, desktop=True):
+    case_two_phone_chats_during_one_tool(s)
 
 
 def case_after_a_call_the_result_goes_to_the_phone(s):
@@ -766,17 +814,28 @@ def case_desktop_phone_chat_is_answered_there(s, desktop=True):
     assert said(s) == ["ok"]
 
 
-def case_phone_chat_when_busy(s):
+def case_phone_chat_when_busy(s, args=BYPASS):
+    """It enters the running turn, and it is read when the request with it begins."""
     on(s)
     s.type(mock([bash("sleep 6"), {"text": "bitti"}]))
+    s.until(s.api_requests, 15, "the first request")
     s.pump(1)
-    s.chat("m1", "SAY bir de şunu ekle")
-    s.pump(2)
-    assert not s.log("ack"), "acknowledged before the session read it"
+    s.chat("m1", "bir de şunu ekle")
+    s.pump(3)
+    assert not s.log("ack"), "acknowledged before Claude read it"
     s.until(lambda: s.log("ack"), 20, "ack")
     s.pump(4)
-    assert dumped(s).count("SAY bir de şunu ekle") == 1, "delivered twice"
-    assert "hiçbir şeye onay değildir.) SAY bir de" in dumped(s), "could pass for the answer to a later question"
+    assert acks(s) == [("m1", True)], acks(s)
+    assert len(s.api_requests()) == 2, "a turn of its own"
+    assert s.log("ack")[0]["t"] >= s.api_requests()[1]["at"] - 0.1, "read before the request began"
+    assert dumped(s).count("bir de şunu ekle") == 1, "delivered twice"
+    assert "hiçbir şeye onay değildir.) bir de" in dumped(s), "could pass for the answer to a later question"
+    assert dumped(s).count("appears in the chat there") == 1, "the hint"
+    assert said(s) == ["bitti"], said(s)
+
+
+def case_desktop_phone_chat_when_busy(s, args=BYPASS, desktop=True):
+    case_phone_chat_when_busy(s)
 
 
 def reads(path):
@@ -921,6 +980,12 @@ def case_resume(s):
     assert not s.log()[n:], s.log()[n:]
     s.type("/resume " + sid)
     s.until(lambda: any(r["cmd"] == "inbox" and r["in"]["sessionId"] == sid for r in s.log()[n:]), 20, "on again after /resume")
+    s.pump(1)
+    s.chat("m1", "SAY geri geldim")
+    s.until(lambda: acks(s) == [("m1", True)] and said(s)[-1:] == ["ok"], 15, "chat after /resume")
+    s.pump(2)
+    phase(s, "idle")
+    assert {r["in"]["sessionId"] for r in s.log("activity") + s.log("message") if r in s.log()[n:]} == {sid}
 
 
 def case_compaction_keeps_the_rule(s):
@@ -1330,6 +1395,38 @@ def case_desktop_send_files_behind_the_words(s, args=BYPASS, script={"convert": 
     assert order == ["message", "files", "files-result", "message"], order
 
 
+def case_a_call_waits_for_its_video(s, args=BYPASS, script={"slow": 24, "answers": [{"match": {"kind": "call"}, "status": "decided", "outcome": {"verdict": "allow", "spoken": False}}]}):
+    on(s)
+    made(s, "a.mov")
+    s.type(mock([{**CALL, "input": {**CALL["input"], "images": ["a.mov"]}}, {"text": "tamam"}]))
+    s.until(lambda: s.requests(), 40, "the request")
+    s.until(lambda: s.tool_results(), 10, "the answer")
+    assert "not reachable" not in s.tool_results()[0], s.tool_results()
+
+
+def case_typed_while_the_video_of_a_call_is_prepared(s, args=BYPASS, script={"slow": 8}):
+    on(s)
+    made(s, "a.mov")
+    s.type(mock([{**CALL, "input": {**CALL["input"], "images": ["a.mov"]}}, {"text": "tamam"}]))
+    s.until(lambda: s.log("request"), 15, "the request to be made")
+    s.type(mock([{"text": "peki"}]))
+    result(s, "typed a message instead", 5)
+    s.pump(9)
+    assert not s.requests(), "the phone rings for nobody"
+
+
+def case_esc_while_the_video_of_a_call_is_prepared(s, args=BYPASS, script={"slow": 8}):
+    on(s)
+    made(s, "a.mov")
+    s.type(mock([{**CALL, "input": {**CALL["input"], "images": ["a.mov"]}}, {"text": "tamam"}]))
+    s.until(lambda: s.log("request"), 15, "the request to be made")
+    s.pump(1)
+    s.keys("\x1b")
+    s.pump(9)
+    assert not s.requests(), "the phone rings for nobody"
+    assert "hata verdi" not in s.screen, s.screen
+
+
 def case_send_files_without_the_service(s):
     on(s)
     made(s, "a.mp3")
@@ -1542,6 +1639,379 @@ def case_engine_a_killed_session_forgets_waiting_messages(s, args=BYPASS, probe=
     s.until(lambda: holding(s, "SAY devam"), 15, "the continued session")
     s.pump(3)
     assert not holding(s, "kapanmadan once")
+
+
+# ---- What the session does, on the phone
+
+def case_what_the_session_does(s, args=BYPASS):
+    """A turn typed on the Mac: the steps, but never the three dots, and rest at the end."""
+    on(s)
+    phase(s, "idle")
+    s.type(mock([{"tool": "Bash", "input": {"command": "sleep 4", "description": "Testleri çalıştır"}}, {**bash("sleep 4")}, {"text": " ".join(LONG), "slow": 3}]))
+    phase(s, "working", text="Şu an: Testleri çalıştır", tool="Bash")
+    phase(s, "working", text="Komut çalıştırıyor")
+    phase(s, "idle", 20)
+    assert phases(s) == ["idle", "working", "idle"], phases(s)
+    rows = s.log("activity")
+    assert all(b["t"] - a["t"] >= 1.4 for a, b in zip(rows, rows[1:])), "too many reports"
+    assert "sleep" not in json.dumps([r["in"] for r in rows]), "a command on the phone"
+
+
+def case_desktop_what_the_session_does(s, args=BYPASS, desktop=True):
+    case_what_the_session_does(s)
+
+
+def case_the_dots_show_while_an_answer_is_written(s, args=BYPASS):
+    on(s)
+    s.chat("m1", mock([[{"text": LONG[0], "slow": 4}, bash("sleep 4")], {"text": LONG[1], "slow": 4}]))
+    phase(s, "writing")
+    phase(s, "working")
+    phase(s, "writing")
+    phase(s, "idle")
+    # Every bubble is there before the dots end.
+    last = s.log("activity")[-1]["t"]
+    assert len(said(s)) == 2 and all(r["t"] <= last for r in s.log("message"))
+    assert [p for p in phases(s) if p != "working"] == ["idle", "writing", "writing", "idle"], phases(s)
+
+
+def case_desktop_the_dots_show_while_an_answer_is_written(s, args=BYPASS, desktop=True):
+    case_the_dots_show_while_an_answer_is_written(s)
+
+
+def case_a_silent_model(s):
+    on(s)
+    s.chat("m1", mock([{"text": "Geldim.", "silent": 25}]))
+    assert phase(s, "waitingForModel", 28)["since"] < time.time() * 1000 - 18_000
+    phase(s, "idle", 15)
+
+
+def case_waiting_for_the_user(s):
+    """On the phone it is their turn; a window of the Mac says so."""
+    on(s)
+    s.type(mock([CALL, {"text": "tamam"}]))
+    rid = request(s, kind="call")[0][0]
+    phase(s, "waitingForYou")
+    s.answer(rid, {"verdict": "allow"})
+    phase(s, "idle")
+    s.script({"refuse": "olmaz"})
+    s.type(mock([bash("touch a.txt")]))
+    phase(s, "waitingAtMac", cause="permission")
+    s.keys("\r")
+    phase(s, "idle")
+
+
+def case_compaction_shows(s):
+    on(s)
+    s.type(mock([{"text": "merhaba"}]))
+    s.until(s.api_requests, 15)
+    s.pump(3)
+    s.type("/compact")
+    s.until(lambda: "compacting" in phases(s), 20, "compacting")
+    phase(s, "idle", 20)
+
+
+def case_background_work_shows(s, args=BYPASS):
+    on(s)
+    s.type(mock([in_background(8), {"text": "Arkada çalışıyor."}, {"text": "Bitti."}]))
+    phase(s, "background")
+    phase(s, "idle", 20)
+
+
+def case_desktop_background_work_shows(s, args=BYPASS, desktop=True):
+    case_background_work_shows(s)
+
+
+def case_rest_is_never_lost(s, args=BYPASS):
+    on(s)
+    phase(s, "idle")
+    s.type(mock([bash("sleep 4"), {"text": "bitti"}]))
+    phase(s, "working")
+    s.script({"fails": {"activity": 3}})
+    s.pump(4)
+    s.until(lambda: len([r for r in s.log("activity") if r["in"]["phase"] == "idle"]) >= 5, 25, "told until the service has it")
+    count = len(s.log("activity"))
+    s.pump(4)
+    assert len(s.log("activity")) == count and phases(s)[-1] == "idle"
+
+
+def case_a_reload_knows_the_running_turn(s, args=BYPASS, copy=True):
+    on(s)
+    s.chat("m1", mock([bash("sleep 8"), {"text": "Bitti."}]))
+    phase(s, "working")
+    open(s.plugin + "/hooks/words.ts", "a").write("\n// changed\n")
+    s.pump(3)
+    phase(s, "working")
+    phase(s, "idle", 20)
+    s.until(lambda: said(s) == ["Bitti."] * len(said(s)), 10, "the answer")
+    assert len({r["in"]["messageId"] for r in s.log("message")}) == 1, "two bubbles"
+
+
+def case_a_service_that_knows_no_activity(s, args=BYPASS, script={"old": True}):
+    on(s)
+    s.chat("m1", mock([bash("sleep 3"), {"text": "Bitti."}]))
+    s.until(lambda: [r["in"].get("working") for r in s.log("session")][-1:] == [True], 15, "a turn runs")
+    s.until(lambda: said(s) == ["Bitti."], 15, "the answer")
+    s.until(lambda: [r["in"].get("working") for r in s.log("session")][-1:] == [False], 15, "no turn runs")
+    s.pump(3)
+    assert len(s.log("activity")) == 1, "asked again and again"
+
+
+def case_goodbye(s):
+    on(s)
+    s.type("/exit")
+    bye = s.until(lambda: next((r["in"] for r in s.log("session") if not r["in"]["online"]), None), 15, "the goodbye")
+    assert bye["endReason"] == "closed" and bye["enabled"], bye
+    assert not s.log("cancel")
+
+
+# ---- Messages while Claude does something else
+
+def case_read_it_now(s, args=BYPASS):
+    """The command goes on, but Claude reads at once."""
+    on(s)
+    s.chat("m0", mock([bash("sleep 20; touch b.txt"), {"text": "bitti"}]))
+    s.until(s.api_requests, 15, "the first request")
+    phase(s, "working")
+    s.chat("m1", "SAY dur bir dakika")
+    s.pump(1.5)
+    assert acks(s) == [("m0", True)], acks(s)
+    s.chat("m1", "SAY dur bir dakika", urgent=True)
+    assert reached(s, "SAY dur bir dakika", 5) < 5
+    s.until(lambda: ("m1", True) in acks(s), 5, "read")
+    s.until(lambda: "ok" in said(s), 10, "the answer")
+    s.pump(4)
+    assert acks(s) == [("m0", True), ("m1", True)], acks(s)
+    assert not [r for r in s.log("message") if r["in"].get("isNote")], "a line about a stop"
+    assert dumped(s).count("SAY dur bir dakika") == 1
+
+
+def case_desktop_read_it_now(s, args=BYPASS, desktop=True):
+    case_read_it_now(s)
+
+
+def case_a_stop_at_the_mac_keeps_messages(s, args=BYPASS):
+    on(s)
+    s.chat("m0", mock([bash("sleep 30"), {"text": "bitti"}]))
+    phase(s, "working")
+    s.pump(1)
+    s.chat("m1", "SAY önce")
+    s.pump(2)
+    s.stop()
+    phase(s, "stopped")
+    assert note(s) == "Mac'te durduruldu."
+    s.chat("m2", "SAY sonra")
+    s.pump(4)
+    assert acks(s) == [("m0", True)] and phases(s)[-1] == "stopped", (acks(s), phases(s))
+    s.type("SAY buradayım")
+    s.until(lambda: len(acks(s)) == 3, 20, "both are read")
+    s.pump(3)
+    assert sorted(acks(s)) == [("m0", True), ("m1", True), ("m2", True)], acks(s)
+    assert dumped(s).count("SAY önce") == 1 and dumped(s).count("SAY sonra") == 1
+    assert dumped(s).index("SAY önce") < dumped(s).index("SAY sonra")
+    phase(s, "idle")
+
+
+def case_desktop_a_stop_at_the_mac_keeps_messages(s, args=BYPASS, desktop=True):
+    case_a_stop_at_the_mac_keeps_messages(s)
+
+
+def case_an_answer_after_a_stop_is_not_lost(s, args=BYPASS):
+    on(s)
+    s.type(mock([{"text": "Formu göndereyim mi?"}]))
+    rid = request(s, kind="stopped")[0][0]
+    s.stop()
+    s.pump(0.5)
+    s.stop()
+    s.pump(1)
+    s.answer(rid, {"verdict": "instruct", "text": "SAY yarın gönder"})
+    s.pump(3)
+    s.type("SAY buradayım")
+    reached(s, "SAY yarın gönder", 15)
+    s.pump(2)
+    assert dumped(s).count("SAY yarın gönder") == 1
+
+
+def case_desktop_an_answer_after_a_stop_is_not_lost(s, args=BYPASS, desktop=True):
+    case_an_answer_after_a_stop_is_not_lost(s)
+
+
+def case_a_slash_command_lifts_a_stop(s, args=BYPASS):
+    on(s)
+    s.type(mock([bash("sleep 30")]))
+    phase(s, "working")
+    s.pump(1)
+    s.stop()
+    s.pump(1)
+    s.chat("m1", "SAY yeniden")
+    phase(s, "stopped")
+    s.type("/cost")
+    s.pump(1.5)
+    s.keys("\x1b")
+    s.until(lambda: acks(s) == [("m1", True)], 20, "read after the command")
+
+
+def case_desktop_a_command_lifts_a_stop(s, args=BYPASS, desktop=True):
+    """Nothing tells of it, so the plugin tries once a minute."""
+    on(s)
+    s.type(mock([bash("sleep 30")]))
+    phase(s, "working")
+    s.pump(1)
+    s.stop()
+    s.pump(1)
+    s.chat("m1", "SAY yeniden")
+    phase(s, "stopped")
+    s.type("/cost")
+    s.until(lambda: acks(s) == [("m1", True)], 75, "read after the command")
+
+
+def case_a_killed_session_brings_messages_back(s, args=BYPASS):
+    on(s)
+    s.type(mock([bash("sleep 30")]))
+    phase(s, "working")
+    s.chat("m1", "SAY unutma beni")
+    s.pump(2)
+    s.kill()
+    s.start((*BYPASS, "--continue"))
+    s.ready()
+    s.until(lambda: acks(s) == [("m1", True)], 25, "read by the next process")
+    assert dumped(s).count("SAY unutma beni") == 1
+
+
+def case_desktop_a_killed_session_brings_messages_back(s, args=BYPASS, desktop=True):
+    case_a_killed_session_brings_messages_back(s)
+
+
+def case_a_reload_keeps_waiting_messages(s, args=BYPASS, copy=True):
+    on(s)
+    s.type(mock([bash("sleep 8"), {"text": "bitti"}]))
+    phase(s, "working")
+    s.chat("m1", "bir de şunu ekle")
+    s.pump(1)
+    open(s.plugin + "/hooks/words.ts", "a").write("\n// changed\n")
+    s.until(lambda: s.log("ack"), 30, "ack")
+    s.pump(5)
+    assert set(acks(s)) == {("m1", True)}, acks(s)
+    assert dumped(s).count("bir de şunu ekle") == 1, "delivered twice"
+
+
+def case_typing_during_a_turn_of_the_phone(s, args=BYPASS):
+    """That turn still answers on the phone, the next one does not."""
+    on(s)
+    s.chat("m1", mock([bash("sleep 5"), {"text": "Telefona cevap."}]))
+    phase(s, "working")
+    s.type("ben de buradayım")
+    s.until(lambda: said(s) == ["Telefona cevap."], 20, "the answer on the phone")
+    s.pump(2)
+    s.type(mock([{"text": "Yalnız Mac'te."}]))
+    s.pump(4)
+    assert said(s) == ["Telefona cevap."], said(s)
+
+
+def case_desktop_typing_during_a_turn_of_the_phone(s, args=BYPASS, desktop=True):
+    case_typing_during_a_turn_of_the_phone(s)
+
+
+def case_a_lost_reply_doubles_nothing(s):
+    on(s)
+    s.script({"breaks": {"message": 1, "request": 1, "ack": 1}})
+    s.chat("m1", mock([{"text": "Formu doldurdum."}]))
+    s.until(lambda: len(s.log("message")) >= 2, 20, "sent again")
+    assert len({r["in"]["messageId"] for r in s.log("message")}) == 1, "two bubbles"
+    s.type(mock([CALL, {"text": "tamam"}]))
+    s.until(lambda: len(s.log("request")) >= 2, 20, "asked again")
+    s.pump(1)
+    assert len(s.requests()) == 1, "it rings twice"
+    s.answer(s.requests()[0][0], {"verdict": "allow"})
+    result(s, "APPROVED")
+
+
+# ---- The end of a turn
+
+ONCE = {"CLAUDE_CODE_MAX_RETRIES": "0"}
+
+
+def ends_with(s, step, line):
+    on(s)
+    s.chat("m1", mock([[{"text": "Başlıyorum."}, bash("true")], step]))
+    assert note(s) == line, note(s)
+    s.pump(2)
+    rows = [r["in"]["text"] for r in s.log("message")]
+    assert rows[0] == "Başlıyorum." and rows[-1] == line and rows.count(line) == 1, rows
+
+
+def case_ends_with_a_limit(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"fail": "This request would exceed your account's rate limit. Please try again later.", "status": 429, "type": "rate_limit_error"}, "Kullanım sınırı doldu. Açılınca yeniden yaz.")
+    phase(s, "limited")
+    s.chat("m2", "SAY yeniden")
+    phase(s, "idle")
+
+
+def case_desktop_ends_with_a_limit(s, args=BYPASS, env=ONCE, desktop=True):
+    case_ends_with_a_limit(s)
+
+
+def case_ends_with_an_overload(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"fail": "Overloaded", "status": 529, "type": "overloaded_error"}, "Claude şu an yanıt veremiyor, iş yarım kaldı. Biraz sonra “devam et” yaz.")
+
+
+def case_ends_with_a_server_error(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"fail": "Internal server error", "status": 500, "type": "api_error"}, "Claude şu an yanıt veremiyor, iş yarım kaldı. Biraz sonra “devam et” yaz.")
+
+
+def case_ends_without_a_sign_in(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"fail": "invalid x-api-key", "status": 401, "type": "authentication_error"}, "Claude'un Mac'te yeniden giriş yapmana ihtiyacı var.")
+
+
+def case_ends_without_money(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"fail": "Your credit balance is too low to access the Anthropic API.", "status": 400}, "Claude hesabında bir sorun var. Mac'te hesabına bak.")
+
+
+def case_ends_without_the_model(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"fail": "model: claude-x", "status": 404, "type": "not_found_error"}, "Seçili model kullanılamıyor. Mac'te başka bir model seç.")
+
+
+def case_ends_with_a_refusal(s, args=BYPASS, env=ONCE):
+    ends_with(s, {"text": "", "stop": "refusal"}, "Claude buna cevap vermedi. Başka türlü yazabilirsin.")
+
+
+def case_ends_without_words(s, args=BYPASS):
+    ends_with(s, {"text": ""}, "İş bitti.")
+
+
+def case_a_stop_brings_what_was_written(s, args=BYPASS):
+    on(s)
+    s.chat("m1", mock([{"text": LONG[0], "slow": 8}]))
+    phase(s, "writing")
+    s.pump(1)
+    s.stop()
+    assert note(s) == "Mac'te durduruldu."
+    s.pump(2)
+    rows = [r["in"]["text"] for r in s.log("message")]
+    assert len(rows) == 2 and LONG[0].startswith(rows[0]) and len(rows[0]) > 10, rows
+    phase(s, "idle")
+
+
+def case_desktop_a_stop_brings_what_was_written(s, args=BYPASS, desktop=True):
+    case_a_stop_brings_what_was_written(s)
+
+
+def case_messages_wait_for_the_end_of_a_limit(s, args=BYPASS, env=ONCE, copy=True):
+    """Held through a reload, too."""
+    on(s)
+    # Claude Code words the time in minutes; the plugin adds one.
+    end = time.localtime(time.time() + 60)
+    words = "Claude AI usage limit reached|" + str(int(time.mktime(end)) - 50)
+    s.chat("m1", mock([{"fail": words, "status": 429, "type": "rate_limit_error"}, {"text": "Yeniden buradayım."}]))
+    assert "açılacak. Yazdıklarını o zaman okur." in note(s), note(s)
+    phase(s, "limited")
+    s.chat("m2", "SAY sınırdan sonra")
+    s.pump(3)
+    open(s.plugin + "/hooks/words.ts", "a").write("\n// changed\n")
+    s.pump(8)
+    assert acks(s) == [("m1", True)], "submitted although it can only fail"
+    assert "sınırdan sonra" not in dumped(s)
+    s.until(lambda: ("m2", True) in acks(s), 90, "read after the limit")
+    assert dumped(s).count("SAY sınırdan sonra") == 1
 
 
 def run(root, name):

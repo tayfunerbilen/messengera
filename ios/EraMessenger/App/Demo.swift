@@ -101,7 +101,7 @@ enum Demo {
         case "draft": m.store.update { $0.setDraft("Hafta sonu yerine her gece çalışsın", in: done) }
         case "composer-text", "composer-quote-photos", "composer-problem", "recording", "recording-locked", "recording-stopped", "recording-quote", "voice-note", "photos", "photos-single", "viewer-caption":
             compose(screen, m, in: done)
-        case "files-video", "files-sound", "files-document", "files-mix", "files-many", "files-states", "files-question", "files-list", "viewer-video": openFiles(screen, in: m)
+        case "files-video", "files-tall", "files-short", "files-sound", "files-document", "files-mix", "files-many", "files-states", "files-question", "files-list", "viewer-video": openFiles(screen, in: m)
         case "no-microphone": m.needsMicrophone = true
         case "call": call(form, .listening)
         case "call-connecting", "call-ringing": call(form, .connecting)
