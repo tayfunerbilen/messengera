@@ -1,9 +1,9 @@
-# Üçüncü taraf kod ve araçlar
+# Third-party code and tools
 
-## Projeye alınan kod
+## Code that is part of this project
 
-**CallMeClaude**, MIT Lisansı.
-`ios/EraMessenger/Platform/CallAudio.swift` dosyasındaki ses motoru kurulumu ve ses yolu değişince yeniden kurulması, bu projenin `AudioIO.swift` dosyasını izler.
+**[CallMeClaude](https://github.com/wutlu/callmeclaude)**, MIT License.
+In `ios/EraMessenger/Platform/CallAudio.swift`, the set-up of the audio engine and the way it is rebuilt when the audio route changes follow `AudioIO.swift` of that project.
 
 ```
 MIT License
@@ -29,17 +29,27 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Çalışırken kullanılan araçlar
+## Sound that is part of this project
 
-Bunlar projeyle dağıtılmaz; bilgisayarına ayrıca kurulur.
+The app has a few ready-made sentences in `ios/EraMessenger/Resources/Speech`. They were made with the voice models in the table below.
 
-| Araç | Ne için | Lisans |
+## Tools that are used at run time
+
+These are not distributed with the project. They are installed on your computer separately.
+
+| Tool | What it is for | Licence |
 |---|---|---|
-| whisper.cpp (`whisper-cli`) | Konuşmanı Mac'te yazıya döker | MIT |
-| Whisper large-v3-turbo modeli | `era setup` indirir | MIT |
-| yazgı-tts-1 (Erkam Kavak) | Aramalardaki doğal sesler; `era voice install` indirir. Uygulamadaki hazır cümleler (`Resources/Speech`) bu modelle üretildi | Apache 2.0 |
-| PyTorch, NumPy, soundfile, normalizer-tr | yazgı-tts-1 bunlarla çalışır | kendi açık kaynak lisansları |
-| Bun | Aktarıcıyı çalıştırır | MIT (içindeki parçaların kendi lisansları vardır) |
-| Claude Code | Oturumlar ve cevapların yorumlanması | Anthropic'in ticari koşulları |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli`, `whisper-server`) | Turns your speech into text on the Mac | MIT |
+| Whisper large-v3-turbo model | Downloaded by `era setup` | MIT |
+| [yazgı-tts-1](https://huggingface.co/erkamk/yazgi-tts-1) (Erkam Kavak) | Natural Turkish voices in calls; downloaded by `era voice install` | Apache 2.0 |
+| [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (hexgrad) | Natural English voices in calls; downloaded by `era voice install` | Apache 2.0 |
+| PyTorch, NumPy, soundfile, normalizer-tr | yazgı-tts-1 runs with them | their own open source licences |
+| [tinyasr](https://github.com/dkaraush/tinyasr) (optional) | The second speech recogniser for Turkish; built by `core/Tools/ear/build.sh` | Apache 2.0 |
+| [Silero VAD](https://github.com/snakers4/silero-vad) (optional) | Finds speech for the second recogniser | MIT |
+| FFmpeg (optional) | Reads videos and sounds that macOS cannot read | LGPL or GPL, depending on the build |
+| uv (optional) | Installs the Python packages of the voices | MIT or Apache 2.0 |
+| XcodeGen | Makes the Xcode project | MIT |
+| Bun | Runs the relay | MIT (its parts have licences of their own) |
+| Claude Code | The sessions, and the interpretation of your answers | Anthropic's commercial terms |
 
-Swift paketinde, aktarıcıda, eklentide ve iPhone uygulamasında başka bir üçüncü taraf paket yoktur.
+There are no other third-party packages in the Swift package, the relay, the plugin or the iPhone app.

@@ -47,7 +47,7 @@ struct EndToEndTests {
         let code = PairingCode(relay: relay, room: room.room, code: room.code, key: key, macName: "Test Mac")
         #expect(await model.pair(code) == nil)
         let hello = try await mac.first { if case .hello(let h) = $0 { h } else { nil } }
-        #expect(hello.bundleId == "com.tayfunerbilen.eramessenger" && hello.pushEnvironment == .sandbox)
+        #expect(hello.bundleId == Bundle.main.bundleIdentifier && hello.pushEnvironment == .sandbox)
         #expect(await model.pair(code)?.contains("süresi dolmuş") == true, "a code works once")
 
         // Snapshot, chat and a picture

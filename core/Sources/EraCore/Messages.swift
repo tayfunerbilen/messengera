@@ -75,7 +75,9 @@ public struct MacVoice: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var isFemale: Bool
-    public init(id: String, name: String, isFemale: Bool) { self.id = id; self.name = name; self.isFemale = isFemale }
+    /// Nil: Turkish, from a Mac that knew nothing else.
+    public var language: Language?
+    public init(id: String, name: String, isFemale: Bool, language: Language? = nil) { self.id = id; self.name = name; self.isFemale = isFemale; self.language = language }
 }
 
 public struct CallUtterance: Codable, Sendable, Hashable {
@@ -210,11 +212,13 @@ public struct PhoneHello: Codable, Sendable, Hashable {
     public var biometricKey: String
     /// The `MacVoice` the user chose. Nil: the phone speaks with a voice of its own.
     public var voice: String?
+    /// Everything that the Mac says and writes for this phone is in this language. Nil: an app from before 2027, which only knew Turkish.
+    public var language: Language?
     public init(deviceName: String, appVersion: String, bundleId: String, voipToken: String?, alertToken: String?,
-                pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil) {
+                pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil, language: Language? = nil) {
         self.deviceName = deviceName; self.appVersion = appVersion; self.bundleId = bundleId
         self.voipToken = voipToken; self.alertToken = alertToken; self.pushEnvironment = pushEnvironment
-        self.tapKey = tapKey; self.biometricKey = biometricKey; self.voice = voice
+        self.tapKey = tapKey; self.biometricKey = biometricKey; self.voice = voice; self.language = language
     }
 }
 

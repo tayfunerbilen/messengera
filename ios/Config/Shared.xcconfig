@@ -1,0 +1,6 @@
+// Everything that names the app comes from here: the notification extension, the app group, the keychain group and the topic of the pushes.
+// Do not change this file. Copy Local.xcconfig.example to Local.xcconfig, which Git ignores.
+APP_ID = com.example.messengera
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

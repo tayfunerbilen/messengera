@@ -1,0 +1,5 @@
+// Copy this file to Local.xcconfig and fill it in.
+// The ten characters under Membership details at developer.apple.com/account
+DEVELOPMENT_TEAM = ABCDE12345
+// Any name that nobody else uses, usually your domain backwards
+APP_ID = com.yourname.messengera

@@ -1,23 +1,23 @@
-# Messengera aktarıcısı
+# Messengera relay
 
-Mac'teki `era` servisi ile iPhone uygulaması arasındaki küçük sunucu. İki cihaz farklı ağlardayken mesajları ve dosyaları taşır; karşı taraf çevrimdışıysa en fazla 7 gün saklar. İçerik uçtan uca şifrelidir: aktarıcı yalnızca zarfları görür, okuyamaz.
+The small server between the `era` service on the Mac and the iPhone app. It carries messages and files while the two devices are on different networks, and keeps them for at most 7 days when the other side is offline. The content is end to end encrypted: the relay sees envelopes and cannot read them.
 
-Tek bir Bun sürecidir. Veriler SQLite'ta ve bir dosya klasöründe durur; başka servis veya paket gerekmez. Sözleşme: `../docs/PROTOCOL.md`, bölüm 1.
+It is a single Bun process. The data lives in SQLite and a folder of files; no other service or package is needed. The contract is in [docs/PROTOCOL.md](../docs/PROTOCOL.md), section 1.
 
-## Ayarlar
+## Settings
 
-| Değişken | Zorunlu | Varsayılan | Açıklama |
+| Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `ERA_RELAY_SECRET` | evet | | Yeni eşleşme açmak için gereken parola, en az 24 karakter. |
-| `PORT` | hayır | `8787` | Dinlenen port. |
-| `ERA_DATA_DIR` | hayır | `./data` | Kalıcı veri klasörü. |
-| `ERA_TRUST_PROXY` | hayır | kapalı | `1` ise istemci adresi `X-Forwarded-For` başlığının son değerinden alınır. |
+| `ERA_RELAY_SECRET` | yes | | The password for starting a new pairing, at least 24 characters. |
+| `PORT` | no | `8787` | The port to listen on. |
+| `ERA_DATA_DIR` | no | `./data` | The folder for permanent data. |
+| `ERA_TRUST_PROXY` | no | off | With `1` the client address is taken from the last value of the `X-Forwarded-For` header. |
 
-Parola üretmek için: `openssl rand -base64 32`
+To make a password: `openssl rand -base64 32`
 
-## Bilgisayarında çalıştırma
+## Run it on your computer
 
-Bun 1.3 veya üstü gerekir. Kurulacak paket yoktur.
+You need Bun 1.3 or newer. There are no packages to install.
 
 ```sh
 ERA_RELAY_SECRET="$(openssl rand -base64 32)" bun start
@@ -25,9 +25,9 @@ curl http://127.0.0.1:8787/healthz     # {"ok":true}
 bun test
 ```
 
-Port doluysa `PORT=8788` gibi başka bir değer ver.
+If the port is taken, set another one, such as `PORT=8788`.
 
-## Sunucuda çalıştırma
+## Run it on a server
 
 ```sh
 docker build -t era-relay .
@@ -36,17 +36,17 @@ docker run -d --name era-relay --restart unless-stopped \
   --env-file era-relay.env era-relay
 ```
 
-`era-relay.env` dosyasında `ERA_RELAY_SECRET=…` ve `ERA_TRUST_PROXY=1` bulunsun; dosyayı yalnızca sen okuyabil.
+The file `era-relay.env` holds `ERA_RELAY_SECRET=…` and `ERA_TRUST_PROXY=1`. Only you should be able to read it (`chmod 600 era-relay.env`).
 
-Aktarıcı düz HTTP konuşur, **TLS'i önündeki sunucu sağlamalıdır**. Caddy ile bu kadarı yeter:
+The relay speaks plain HTTP. **The server in front of it has to provide TLS.** With Caddy this is enough:
 
 ```
-era.ornek.com {
+relay.example.com {
 	reverse_proxy 127.0.0.1:8787
 }
 ```
 
-nginx kullanıyorsan:
+With nginx:
 
 ```nginx
 location / {
@@ -60,17 +60,17 @@ location / {
 }
 ```
 
-Kapsayıcı çalıştıran hazır platformlar da uygundur. Dikkat edilecekler:
+Platforms that run containers for you work as well. Mind these points:
 
-- **Tek kopya çalıştır.** Bağlantılar sürecin belleğindedir. Aynı veri klasörünü açan ikinci süreç başlamaz; platformda kopya sayısını 1 yap ve kesintisiz (üst üste binen) dağıtımı kapat.
-- **`/data` kalıcı bir disk olmalı.** Silinirse telefonu yeniden eşleştirmen gerekir. SQLite nedeniyle ağ diski (NFS, SMB) kullanma.
-- **Yazma izni:** Kapsayıcı root değil, `bun` (uid 1000) kullanıcısıyla çalışır. Kendi klasörünü bağlıyorsan `chown 1000 klasör` yap. Diski root adına bağlayan platformlarda kapsayıcıyı uid 0 ile çalıştırman gerekebilir.
-- **`ERA_TRUST_PROXY=1` yalnızca önünde bir ara sunucu varsa** açılmalı; yoksa herkes adresini uydurabilir. Ara sunucu varken kapalı kalırsa tüm istemciler tek adres sayılır ve sınırları paylaşır.
-- **İstek gövdesi uzunluğuyla gelmeli.** `Content-Length` taşımayan (chunked) yüklemeler 400 ile reddedilir; ara sunucu gövdeyi parçalı biçime çevirmemeli.
+- **Run one copy only.** The connections live in the memory of the process. A second process that opens the same data folder does not start. Set the number of copies to 1 and switch off deployments that overlap (zero downtime).
+- **`/data` has to be a permanent disk.** If it is lost, you have to pair the phone again. Do not use a network disk (NFS, SMB), because of SQLite.
+- **Write permission:** the container runs as the user `bun` (uid 1000), not as root. If you mount a folder of your own, run `chown 1000 folder`. On platforms that mount the disk for root you may have to run the container with uid 0.
+- **Set `ERA_TRUST_PROXY=1` only when a proxy is in front of it.** Without one, everybody could make up their address. If there is a proxy and the setting is off, all clients count as one address and share its limits.
+- **Request bodies need a length.** Uploads without `Content-Length` (chunked) are refused with 400, so the proxy must not turn bodies into chunked ones.
 
-## Bilmekte fayda var
+## Good to know
 
-- Yeniden başlatma güvenlidir: anahtar özetleri, kuyruk, sıra ve dosyalar disktedir. `SIGTERM` gelince süren istekler en fazla 5 saniye beklenir.
-- Süresi dolan her şey 10 dakikada bir silinir.
-- Kayıtlarda içerik, parola, anahtar veya tam oda kimliği bulunmaz.
-- Yedek almak için süreci durdurup `/data` klasörünü kopyala. Çalışırken `sqlite3` ile açılamaz, dosya kilitlidir.
+- A restart is safe: the hashes of the tokens, the queue, its order and the files are on disk. After `SIGTERM` running requests get up to 5 seconds to finish.
+- Everything that has expired is deleted every 10 minutes.
+- The log holds no content, passwords, tokens or complete room ids.
+- For a backup, stop the process and copy the `/data` folder. While it runs, `sqlite3` cannot open the database, because the file is locked.

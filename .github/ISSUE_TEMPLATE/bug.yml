@@ -1,0 +1,58 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please run `era doctor` first. It often names the reason.
+        Security problems do not belong here: use "Report a vulnerability" in the Security tab.
+        You can write in English or Turkish.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where
+      options:
+        - Calls
+        - Chats
+        - Notifications
+        - iPhone app, something else
+        - Service on the Mac or the era command
+        - Claude Code plugin
+        - Relay
+        - Installation
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of era doctor
+      description: Remove the address of your relay and other private things.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The lines of `era logs` from that time. The log holds no message text, but look through it before you post it.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: macOS, iOS, iPhone model, `claude --version`, and the commit of Messengera (`git rev-parse --short HEAD`)
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language of the iPhone
+      options:
+        - English
+        - Turkish
+        - Another one

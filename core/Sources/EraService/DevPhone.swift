@@ -90,7 +90,7 @@ actor DevPhone {
         else {
             let tap = P256.Signing.PrivateKey(), bio = P256.Signing.PrivateKey()
             saved = Saved(relay: nil, tapKey: tap.rawRepresentation, biometricKey: bio.rawRepresentation,
-                          hello: PhoneHello(deviceName: "Test iPhone", appVersion: "dev", bundleId: "com.tayfunerbilen.eramessenger", voipToken: nil,
+                          hello: PhoneHello(deviceName: "Test iPhone", appVersion: "dev", bundleId: "com.example.messengera", voipToken: nil,
                                             alertToken: nil, pushEnvironment: .sandbox, tapKey: tap.publicKey.x963Representation.base64EncodedString(),
                                             biometricKey: bio.publicKey.x963Representation.base64EncodedString()))
         }

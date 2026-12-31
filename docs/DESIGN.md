@@ -1,73 +1,75 @@
-# iPhone uygulaması: tasarım
+# iPhone app: design
 
-Hedef: WhatsApp ya da Telegram kullanan herkes, hiçbir şey okumadan kullanabilsin. Her Claude oturumu bir **kişi**, her istek bir **mesaj**, her karar o mesaja verilen bir **cevap**.
+Goal: everybody who uses WhatsApp or Telegram can use this app without reading anything. Every Claude session is a **contact**, every request is a **message**, and every decision is an **answer** to that message.
 
-## Kurallar
+The app speaks English and Turkish and follows the language of the iPhone. This file quotes the English texts.
 
-1. Ekranda bir seferde tek iş vardır. Bir düğmenin ne yapacağı üstünde yazar: "Evet, gönder", "Hayır".
-2. Sistem bileşenleri ve sistem yazı tipi kullanılır. Yalnızca balonlar, ses dalgaları ve arama ekranı elle çizilir. Dynamic Type, VoiceOver, koyu görünüm, Kontrastı Artır, Saydamlığı Azalt ve Hareketi Azalt desteklenir. Dokunma alanı en az 44 pt.
-3. Ekranda geçmeyen sözcükler: aktarıcı, servis, oturum, istek, karar, risk, relay, session. Yerine: Mac, sohbet, soru, cevap.
-4. **Gereksiz hiçbir şey yok.** İpucu, dipnot, "başarıyla gönderildi" gibi bildirimler ve aynı bilginin ikinci kez yazılması yasaktır.
-5. **Alışılmış olan kazanır.** WhatsApp, Telegram, Mesajlar ve Telefon bir işi nasıl yapıyorsa öyle yapılır. Hareketle yapılan her iş bir düğmeden ya da menüden de yapılabilir.
-6. Bir sorun, olduğu yerde ve kısa bir cümleyle gösterilir. Rengin tek başına anlattığı bir şey yoktur, yanında simge ya da yazı durur.
+## Rules
 
-## Görünüm
+1. There is one thing to do on the screen at a time. A button says what it does: "Yes, send", "No".
+2. System components and the system font are used. Only the bubbles, the waveforms and the call screen are drawn by hand. Dynamic Type, VoiceOver, dark mode, Increase Contrast, Reduce Transparency and Reduce Motion are supported. A touch target is at least 44 pt.
+3. Words that never appear on the screen: relay, service, session, request, decision, risk. Instead: Mac, chat, question, answer.
+4. **Nothing that is not needed.** Hints, footnotes, notices such as "sent successfully" and the same information a second time are forbidden.
+5. **What people are used to wins.** Things work as they do in WhatsApp, Telegram, Messages and Phone. Whatever a gesture does can also be done with a button or from a menu.
+6. A problem is shown where it is, in one short sentence. Nothing is told by colour alone: there is always a symbol or a word beside it.
 
-Sakin ve hafif: içerik ekranın kenarına kadar gider, denetimler onun üstünde yüzen cam parçalardır. Çubuk ve ayırıcı çizgi yoktur; içerik üstte ve altta yumuşakça bulanır. iOS 26'dan önce aynı parçalar düz kart olur, Saydamlığı Azalt açıkken de öyledir.
+## Look
 
-| | Açık | Koyu |
+Calm and light: the content runs to the edge of the screen, and the controls are pieces of glass that float above it. There are no bars and no separator lines; the content blurs softly at the top and at the bottom. Before iOS 26 the same pieces are plain cards, and so they are when Reduce Transparency is on.
+
+| | Light | Dark |
 | --- | --- | --- |
-| Vurgu | `0866FF` | `6AAEFF` |
-| Küçük vurgu yazısı | `0550D0` | `6AAEFF` |
-| Zemin | `F4F6FA` | `0C0E12` |
-| Gelen balon ve kart | `FFFFFF` | `23262C` |
-| Giden balon | `DCEAFF` | `173F75` |
-| Okundu tiki | `0866FF` | `7CC7FF` |
-| Saat ve ikincil yazı | `58616E` | `B4BCC8` |
+| Accent | `0866FF` | `6AAEFF` |
+| Small accent text | `0550D0` | `6AAEFF` |
+| Background | `F4F6FA` | `0C0E12` |
+| Incoming bubble and card | `FFFFFF` | `23262C` |
+| Outgoing bubble | `DCEAFF` | `173F75` |
+| Read tick | `0866FF` | `7CC7FF` |
+| Time and secondary text | `58616E` | `B4BCC8` |
 
-- Mavi yalnızca dokunulabilen, okunmamış ve bize ait olan içindir. Yeşil aramayı açmak ve çevrimiçi, kırmızı kapatmak, silmek ve gönderilememek içindir.
-- Yazı zemininden en az 4,5:1, simge ve tik en az 3:1 ayrılır. Vurgu rengi küçük yazıda zeminde yetmez; orada `AccentText` kullanılır.
-- Balonların ince bir kenarı vardır; Kontrastı Artır açıkken belirginleşir.
-- Simgeler çizgilidir ve aynı kalınlıktadır. Dolu olanlar yalnızca oynat, kapat gibi tek işlik düğmeler ve hata işaretidir.
+- Blue is only for what can be tapped, what is unread and what is the user's own. Green is for answering a call and for online, red for hanging up, deleting and what could not be sent.
+- Text has a contrast of at least 4.5:1 to its background, symbols and ticks at least 3:1. The accent colour is not enough for small text on the background; `AccentText` is used there.
+- Bubbles have a thin border, which becomes clearer with Increase Contrast.
+- Symbols are outlines of the same weight. Filled ones are only buttons with a single job, such as play and close, and the error mark.
 
-Renkler `ios/EraMessenger/Resources/Assets.xcassets` içinde, ölçüler, yazılar ve hareketler `ios/EraMessenger/Views/Shared/Theme.swift` içindedir. Başka yerde tanımlanmaz.
+The colours are in `ios/EraMessenger/Resources/Assets.xcassets`; sizes, fonts and animations are in `ios/EraMessenger/Views/Shared/Theme.swift`. They are defined nowhere else.
 
-## Sekmeler
+## Tabs
 
-- **Sohbetler:** kişi listesi ve arama. Büyük resim, kalın ad, iki satır önizleme; her satır aynı yüksekliktedir. Claude çalışıyorsa ikinci satır bunu söyler. Sekiz sohbetten sonra üstte süzgeçler çıkar: Tümü, Okunmamış, Çevrimiçi. Sabitlenenler üstte, sonra en son hareket. Bekleyen soru önizlemede soru simgesiyle görünür. Satır kaydırınca okundu, sabitle, sessize al ve sil çıkar. Sekmenin rozeti okunmamış sohbetleri sayar.
-- **Aramalar:** iPhone'daki Son Aramalar gibi. Satıra dokunmak arar, yandaki "i" sohbetin bilgisini açar, sağ üstteki düğme "Yeni arama"yı açar.
-- **Ayarlar:** Mac, ses ve yalnızca eksik olan izinler. "Mac'i kaldır" Mac'in kendi sayfasındadır.
+- **Chats:** the list of contacts, and search. A large picture, a bold name, two lines of preview; all rows have the same height. When Claude is working, the second line says so. From eight chats on, filters appear at the top: All, Unread, Online. Pinned chats come first, then the latest activity. A waiting question shows in the preview with a question symbol. Swiping a row offers read, pin, mute and delete. The badge of the tab counts the unread chats.
+- **Calls:** like Recents on the iPhone. A tap on a row calls, the "i" beside it opens the info of the chat, and the button at the top right opens "New call".
+- **Settings:** the Mac, how much of the limits is used, the voice, and only those permissions that are missing. "Remove Mac" is on the page of the Mac.
 
-## Sohbet
+## Chat
 
-Üstte solda resim, ad ve durum tek bir cam parçada, sağda telefon düğmesi durur; mesajlar altlarından geçer. Sabitlenen mesaj hemen altlarında yüzer. Altta artı, mesaj alanı, kamera ve mikrofon ayrı parçalardır; yazı varken kamera çekilir, mikrofonun yerine gönder gelir. Kaydırırken üstte okunan günün adı belirir, durunca kaybolur. Sondan uzaklaşınca aşağı düğmesi yeni mesaj sayısıyla görünür. Mesaja basılı tutunca menüsü açılır, sağa kaydırınca yanıtlanır.
+At the top, the picture, the name and the status stand in one piece of glass on the left, and the phone button on the right; the messages pass below them. The pinned message floats right under them. At the bottom, plus, the message field, camera and microphone are separate pieces; while there is text the camera withdraws and send takes the place of the microphone. While scrolling, the name of the day that is being read appears at the top, and it disappears when the scrolling stops. Away from the end, the down button appears with the number of new messages. Holding a message opens its menu, swiping it to the right replies to it.
 
-**Bilgi** ada dokununca açılır: büyük resim (dokununca değişir), ad, altında proje ve durum, yuvarlak düğmeler Ara ve Bul. Bul bu sohbetin mesajlarında arar, sonuca dokunmak o mesaja götürür. Altta üç kart vardır: sayılarıyla "Medya ve dosyalar" ve sabitlenen mesajlar; bildirimler ve aramalar; başa sabitleme ve silme.
+**Info** opens with a tap on the name: a large picture (a tap changes it), the name, project and status below it, and the round buttons Call and Search. Search looks through the messages of this chat, and a tap on a result goes to that message. Below are three cards: "Media and files" with their numbers and the pinned messages; notifications and calls; pinning the chat and deleting it.
 
-**Durum** yalnızca bilineni söyler. Üç nokta ancak cevap yazılırken görünür, yeni balon gelince onun yerini alır. Claude çalışırken son mesajın altında ne yaptığı tek satırda durur. Bağlantı kurulup Mac her şeyi yeniden anlatana kadar "bağlanıyor…" yazar, haberi kesilen durum kendiliğinden biter.
+**The status** says only what is known. The three dots appear only while an answer is being written, and the new bubble takes their place. While Claude is working, one line below the last message says what it does. Until the connection stands and the Mac has told everything again it says "connecting…", and a status without news ends by itself.
 
-**Tikler:** saat, mesaj hâlâ telefonda; tek tik, telefondan çıktı; iki tik, Mac'te; iki mavi tik, Claude okudu. Bekleyen mesajın neden beklediği altında yazar. Claude uzun bir adımdaysa "Hemen okusun" onay alıp o adımı durdurur. Gönderilemeyen mesaj nedenini söyler ve yalnızca işe yarayacaksa "Yeniden gönder" der.
+**Ticks:** a clock, the message is still on the phone; one tick, it has left the phone; two ticks, it is on the Mac; two blue ticks, Claude has read it. Below a waiting message stands what it waits for. When Claude is in a long step, "Read it now" asks for confirmation and then interrupts that step. A message that could not be sent says why, and offers "Send again" only when that would help.
 
-**Soru** sıradan bir gelen balondur, düğmeleri hemen altındadır. Evet/hayır yan yana, seçenekler alt alta durur; birden çok soru anket gibi işaretlenir ve tek "Gönder" ile gider. Cevap verilince düğmeler kaybolur, cevap sağda kendi balonun olur. Başka bir şey söylemek için mesaj alanı kullanılır.
+**A question** is an ordinary incoming bubble with its buttons right below. Yes and no stand side by side, options one below the other; several questions are ticked like a poll and go out with a single "Send". Once it is answered the buttons disappear and the answer becomes the user's own bubble on the right. To say something else, the user writes in the message field.
 
-**Claude'un gönderdiği dosyalar** tek balonda durur: üstte fotoğraf ve videolar, altında sesler, altında belgeler, en altta yazı. Her tür kendi adıyla anılır: fotoğraf, video, ses kaydı, dosya.
+**The files that Claude sends** stand in one bubble: photos and videos at the top, then sounds, then documents, and the text at the bottom. Each kind has its own name: photo, video, audio recording, file.
 
-- **Video** ızgarada oynat simgesi ve süresiyle durur, fotoğraflarla aynı tam ekranda açılır ve hemen oynar. Düğmeler oynarken üç saniye sonra çekilir, dokununca ya da durunca geri gelir. Denetimler bizimdir, çünkü sisteminkiler ikinci bir kapatma düğmesi getirir. Sessiz modda da ses verir; başka sayfaya geçince, kapatınca ve arama gelince durur. Telefon yan çevrilince fotoğraf ve video da döner, kapatınca sohbet yine diktir.
-- **Ses** sesli mesaj gibi çalınır, üstünde dosyanın adı yazar. Telefon kilitlenince ya da başka uygulamaya geçince sürer ve kilit ekranından duraklatılır; sesli mesaj durur. Hızı kendine aittir ve 1x başlar, çünkü konuşma için seçilen hız müziği bozar.
-- **Belge** satırında simge, ad, tür ve boyut vardır; dokununca sistemin önizlemesi açılır.
-- İnerken simgenin yerinde bekleme işareti döner. İnmeyen dosyaya dokunmak yeniden dener, süresi dolan soluk kalır ve "Süresi dolmuş" yazar.
-- Kaydetme ve paylaşma basılı tutma menüsündedir, fotoğraf ve videoda tam ekranda da vardır: "Fotoğraflar'a kaydet", "Dosyalar'a kaydet".
+- **A video** stands in the grid with a play symbol and its length, opens in the same full screen as the photos and starts at once. While it plays, the controls withdraw after three seconds; they come back with a tap or when it stops. The controls are our own, because those of the system bring a second close button. It has sound in silent mode too, and it stops when the user goes to another page, closes it or gets a call. When the phone is turned on its side, photo and video turn as well; after closing, the chat is upright again.
+- **A sound** plays like a voice message, with the name of the file above it. It goes on when the phone is locked or another app is opened, and it can be paused from the lock screen; a voice message stops. It has a speed of its own that begins at 1x, because a speed chosen for speech spoils music.
+- **A document** has a row with a symbol, name, kind and size; a tap opens the preview of the system.
+- While a file is loading, a spinner stands in the place of the symbol. A tap on a file that did not load tries again; one that has expired is pale and says "Expired".
+- Saving and sharing are in the menu that opens on hold, and for photos and videos also in full screen: "Save to Photos", "Save to Files".
 
-**Tehlikeli iş:** balonda ne olacağı, komutun tamamı ve "Bu geri alınamaz." yazar. "Onayla" düğmesi Face ID ya da Touch ID simgesi taşır, kırmızı yazılıdır ve öne çıkmaz; onay ister. Diğer sorularda uzun ayrıntı kısalır, "Tamamını gör" ile açılır.
+**Something dangerous:** the bubble says what will happen, shows the whole command and "This cannot be undone." The "Approve" button carries the symbol of Face ID or Touch ID, has red text and does not stand out; it asks for confirmation. In other questions long details are shortened, and "Show all" opens them.
 
-## Arama ekranı
+## Call screen
 
-iPhone'un arama ekranı örnek alınır, her zaman koyudur: süre, ad, resim, altta Hoparlör, Mesaj, Sessiz ve kırmızı Bitir. İşi ses yapar. Soru ekrana yalnızca seçenekler varken, ses işe yaramadığında ya da Mac ekrandan cevap istediğinde gelir. Fotoğraflar görüntülü aramadaki gibi ekranı kaplar.
+It follows the call screen of the iPhone and is always dark: duration, name, picture, and at the bottom Speaker, Message, Mute and a red End. The voice does the work. The question comes to the screen only when there are options, when the voice did not help or when the Mac asks for an answer on the screen. Photos fill the screen as in a video call.
 
-"Mesaj" aramayı kesmeden sohbeti açar, üstteki yeşil "Aramaya dön" şeridi geri getirir. Ulaşılamayan aramada "Vazgeç" ve "Tekrar ara" kalır.
+"Message" opens the chat without interrupting the call, and the green "Return to call" bar at the top leads back. When a call cannot be connected, "Cancel" and "Call again" remain.
 
-Bir bildirime ya da "Mesaj"a dokunmak her zaman sohbetin kendisine götürür; üstünde açık kalan sayfa kapanır.
+A tap on a notification or on "Message" always leads to the chat itself; a page that was open above it closes.
 
 ## iPhone Duo
 
-Düzen cihazın adına değil, pencerenin genişliğine bakar. Kapalıyken saat, geri düğmesi ve sekmeler yandaki şerittedir; sohbetin üst parçaları şeride taşınmaz. Dar pencerede tek sütun, geniş pencerede solda liste, sağda sohbet, bilgi ya da ayar sayfası vardır. Açıp kapatınca sohbet, yazılan metin ve süren arama korunur. Yarı açıkken katlanma çizgisinin üstüne hiçbir şey konmaz.
+The layout goes by the width of the window, not by the name of the device. When it is closed, the time, the back button and the tabs are in the strip at the side; the top pieces of the chat do not move into that strip. A narrow window has one column; a wide one has the list on the left and the chat, info or settings page on the right. Opening and closing the phone keeps the chat, the text that was typed and the running call. When it is half open, nothing is placed on the fold.

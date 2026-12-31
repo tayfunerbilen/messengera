@@ -14,3 +14,4 @@ DerivedData/
 .claude/settings.local.json
 ios/build/
 __pycache__/
+ios/Config/Local.xcconfig

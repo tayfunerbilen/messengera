@@ -1,0 +1,28 @@
+name: Idea
+description: Something that could be better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is difficult or missing today
+      description: Tell the situation, not only the solution. You can write in English or Turkish.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+    validations:
+      required: true
+  - type: textarea
+    id: others
+    attributes:
+      label: How other apps do it
+      description: Messengera tries to work the way people know from WhatsApp, Telegram and Phone.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I would like to work on this myself

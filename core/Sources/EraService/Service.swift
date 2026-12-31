@@ -194,6 +194,7 @@ public actor Service {
         // Sessions get time to come back after a restart of the service.
         for i in state.sessions.indices where state.sessions[i].offlineSince != nil { state.sessions[i].offlineSince = now }
         for i in state.requests.indices where state.requests[i].needsWaiter { state.requests[i].waiterGoneSince = now }
+        followLanguage()
         if state.phone != nil { sendSnapshot() }
         resumeBackground()
         log.write("service started, \(state.requests.filter { $0.request.status.isOpen }.count) open requests")
@@ -386,9 +387,17 @@ public actor Service {
             state.phone = PairedPhone(hello: h, pairedAt: now, lastSeenAt: now)
             log.write("phone paired")
         }
+        followLanguage()
         callFound()
         sendSnapshot()
         changed()
+    }
+
+    /// The phone has the say. Without one it is the language of this Mac.
+    private func followLanguage() {
+        // Tests give their own.
+        guard Language.override == nil else { return }
+        Language.process = state.phone.map { $0.hello.language ?? .tr } ?? .system
     }
 
     /// The relay takes 256 KB per envelope and base64 adds a third.

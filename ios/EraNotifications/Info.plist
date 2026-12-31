@@ -21,9 +21,9 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>EraAppGroup</key>
-	<string>group.com.tayfunerbilen.eramessenger</string>
+	<string>group.$(APP_ID)</string>
 	<key>EraKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)com.tayfunerbilen.eramessenger.shared</string>
+	<string>$(AppIdentifierPrefix)$(APP_ID).shared</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
