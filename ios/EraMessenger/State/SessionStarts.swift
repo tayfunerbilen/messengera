@@ -26,10 +26,27 @@ final class SessionStarts {
     /// Kept for the next time.
     var app: String? { didSet { defaults.set(app, forKey: Self.appKey) } }
 
-    /// Kept for the next time, and always on the screen before a chat begins.
+    /// Kept for the next time, and always on the screen before a chat begins. The user wants it to begin without questions unless chosen otherwise.
     var permissions: PermissionMode { didSet { defaults.set(permissions.rawValue, forKey: Self.permissionsKey) } }
     /// The Claude app has its own way for the chats that begin in it.
     var canChoosePermissions: Bool { currentApp?.needsMac != true }
+
+    /// What was chosen for this chat alone. The strongest model comes first again each time, and with a new one that is the new one.
+    var tuning = Tuning()
+    var models: ModelOptions? { options?.models }
+    /// How the chat will begin.
+    var chosenTuning: Tuning? {
+        guard let models else { return nil }
+        let model = tuning.model ?? Tuning.best, levels = models.choice(model)?.efforts ?? []
+        // One that was not chosen stays with Claude Code, which knows what the user has set there.
+        return Tuning(model: model, effort: tuning.effort.flatMap { levels.contains($0) ? $0 : nil }, ultracode: models.hasUltracode && !levels.isEmpty ? tuning.ultracode ?? false : nil)
+    }
+
+    /// The effort with which it will begin, also when none was chosen. Nil: only Claude Code knows.
+    var shownEffort: String? {
+        guard let t = chosenTuning, let models, let choice = models.choice(t.model ?? Tuning.best), !choice.efforts.isEmpty else { return nil }
+        return t.effort ?? (choice.model == models.best ? models.effort : nil)
+    }
 
     /// The message as it was written, for another try.
     @ObservationIgnored private var original: (message: ChatMessage, files: [File])?
@@ -41,7 +58,7 @@ final class SessionStarts {
     @ObservationIgnored private let send: (Message, TimeInterval) -> Void
     /// Brings the files to the relay and returns the message with their new names.
     @ObservationIgnored private let upload: (ChatMessage, [File]) async throws -> ChatMessage
-    private static let settingsKey = "starts.automatic", appKey = "starts.app", permissionsKey = "starts.permissions"
+    private static let settingsKey = "starts.automatic", appKey = "starts.app", permissionsKey = "starts.permissions.chosen"
     /// Older than this it would surprise: the user has long done something else.
     private static let life: TimeInterval = 60
 
@@ -51,7 +68,7 @@ final class SessionStarts {
         self.defaults = defaults
         self.upload = upload
         self.send = send
-        permissions = defaults.string(forKey: Self.permissionsKey).flatMap(PermissionMode.init) ?? .ask
+        permissions = defaults.string(forKey: Self.permissionsKey).flatMap(PermissionMode.init) ?? .bypass
         settings = (defaults.object(forKey: Self.settingsKey) as? Bool).map(StartSettings.init)
         app = defaults.string(forKey: Self.appKey)
     }
@@ -71,13 +88,6 @@ final class SessionStarts {
         let all = options?.projects ?? [], byId = Dictionary(all.map { ($0.id, $0) }) { a, _ in a }
         let used = (currentApp?.projects ?? []).compactMap { byId[$0] }, known = Set(used.map(\.id))
         return (used, all.filter { !known.contains($0.id) })
-    }
-
-    /// Those that can be chosen without the whole list.
-    var nearProjects: [StartProject] {
-        let (used, others) = projects, near = Array((used.isEmpty ? others : used).prefix(3))
-        guard let chosen = chosenProject, !near.contains(chosen) else { return near }
-        return [chosen] + near.prefix(2)
     }
 
     func setAutomatic(_ on: Bool) {
@@ -101,7 +111,7 @@ final class SessionStarts {
             message = ready
             ask(for: StartRequest(id: m.id, projectId: chosenProject?.id, projectName: name, appId: currentApp?.id, text: ready.text,
                                   attachments: ready.attachments.isEmpty ? nil : ready.attachments, voice: ready.voice,
-                                  permissions: canChoosePermissions ? permissions : nil))
+                                  permissions: canChoosePermissions ? permissions : nil, tuning: chosenTuning))
         }
     }
 
@@ -120,7 +130,7 @@ final class SessionStarts {
     func tryAgain() {
         guard progress?.isRunning == false, let original else { return }
         // The Mac may have got the last one after all: with the same id it cannot become two chats.
-        if let r = request, isUnheard, (r.projectId, r.projectName, r.appId) == (chosenProject?.id, name, currentApp?.id), r.permissions == (canChoosePermissions ? permissions : nil) { return ask(for: r) }
+        if let r = request, isUnheard, (r.projectId, r.projectName, r.appId) == (chosenProject?.id, name, currentApp?.id), r.permissions == (canChoosePermissions ? permissions : nil), r.tuning == chosenTuning { return ask(for: r) }
         // Refused for good, and its files may be gone from the relay.
         var m = original.message, names: [String: String] = [:]
         m.id = UUID().uuidString.lowercased()
@@ -170,7 +180,7 @@ final class SessionStarts {
             wait(180)
         case .started:
             end(nil)
-            (original, message, project, projectName) = (nil, nil, nil, "")
+            (original, message, project, projectName, tuning) = (nil, nil, nil, "", Tuning())
             started = s.id
         case .failed: end(.failed(Self.words(s.failure)))
         }
@@ -207,7 +217,7 @@ final class SessionStarts {
     func reset() {
         patience?.cancel()
         (settings, options, progress, started, project, app, request, isUnheard) = (nil, nil, nil, nil, nil, nil, nil, false)
-        (original, message, projectName) = (nil, nil, "")
+        (original, message, projectName, tuning) = (nil, nil, "", Tuning())
     }
 
     #if DEBUG
@@ -217,9 +227,9 @@ final class SessionStarts {
         let names = ["demir-tasarim-web", "fatura-api", "kargo-bot", "basvuru-otomasyonu", "rapor-araci", "yedek"]
         let personal = ClaudeApp(id: "a", name: "ayse@ornek.com", chats: [], projects: ["kargo-bot", "basvuru-otomasyonu"])
         let work = ClaudeApp(id: "b", name: "ayse@demirtasarim.com", chats: [], projects: ["demir-tasarim-web", "fatura-api", "rapor-araci", "yedek"], needsMac: true)
-        options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: "~/Projeler") }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents")
+        options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: "~/Projeler") }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents", models: Demo.models)
         app = "b"
-        if screen == "new-chat-project" { (project, app, permissions) = ("kargo-bot", "a", .bypass) }
+        if screen == "new-chat-project" { (project, app, permissions, tuning) = ("kargo-bot", "a", .bypass, Tuning(effort: "high", ultracode: true)) }
         guard ["new-chat-opening", "new-chat-mac", "new-chat-failed"].contains(screen) else { return }
         message = ChatMessage(sessionId: "demo", author: .user, text: "Müşterilerin randevu alabildiği basit bir site yap. Taslağı fotoğrafta.",
                               attachments: [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: "taslak.png", mime: "image/png", size: 240_000, width: 1200, height: 900)], delivery: .sending)

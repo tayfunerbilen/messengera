@@ -10,6 +10,11 @@ extension Service {
     private struct WaitArgs: Decodable { var requestId: String; var timeoutMs: Millis? }
     private struct CancelArgs: Decodable { var requestId, sessionId, by: String?; var reason: RequestStatus? }
     private struct InboxArgs: Decodable { var sessionId: String; var timeoutMs: Millis?; var pid: Int32? }
+    private struct UsageArgs: Decodable {
+        struct Limit: Decodable { var kind: String; var percentUsed: Double; var resetsAt: String? }
+        var sessionId: String; var account: String?; var limits: [Limit]; var isOld: Bool?
+    }
+    private struct TuningArgs: Decodable { var sessionId: String; var model, effort: String?; var ultracode: Bool?; var done, problem: String? }
     private struct ReloadArgs: Decodable { var sessionId: String }
     private struct AckArgs: Decodable { var messageId: String; var delivered: Bool; var reason: String? }
     private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [HandedFile]; var text: String?; var isHere: Bool? }
@@ -50,13 +55,24 @@ extension Service {
             guard !hasEnded(a.sessionId) else { throw EraFailure(Self.hasEnded) }
             let found = await readInbox(a.sessionId, timeoutMs: min(a.timeoutMs ?? 0, Self.maxPluginWait), pid: a.pid)
             return SocketReply(try JSONValue(encoding: found)) { sent in
-                if !sent { await self.returnToInbox(found.messages.map(\.id), urgent: found.urgent ?? []) }
+                if !sent {
+                    await self.returnTuning(found.tuning, of: a.sessionId)
+                    await self.returnToInbox(found.messages.map(\.id), urgent: found.urgent ?? [])
+                }
             }
         case "plugin.ack":
             let a = try args.decode(AckArgs.self)
             acknowledge(messageId: a.messageId, delivered: a.delivered)
             return SocketReply()
 
+        case "plugin.tuning":
+            let a = try args.decode(TuningArgs.self)
+            learnTuning(Tuning(model: a.model, effort: a.effort, ultracode: a.ultracode), of: a.sessionId, done: a.done, problem: a.problem)
+            return SocketReply()
+        case "plugin.usage":
+            let a = try args.decode(UsageArgs.self)
+            learnUsage(a.limits.map { UsageLimit(id: $0.kind, percent: $0.percentUsed, resetsAt: $0.resetsAt.flatMap(UsageReader.date)) }, account: a.account, of: a.sessionId, isOld: a.isOld == true)
+            return SocketReply()
         case "plugin.reload":
             // Only a session that this service runs. The others belong to the Claude app or a terminal.
             let id = try args.decode(ReloadArgs.self).sessionId

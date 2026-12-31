@@ -216,6 +216,10 @@ final class ThreadModel: Identifiable {
     fileprivate(set) var isInBackground = false
     /// As the Mac says it, never what was only asked for.
     fileprivate(set) var permissions = PermissionMode.ask
+    /// What Claude works with here. Nil: the session has not said it.
+    fileprivate(set) var tuning: Tuning?
+    /// What was chosen since and does not count yet.
+    fileprivate(set) var nextTuning: Tuning?
     fileprivate(set) var isMuted = false
     /// The one pinned last at the end.
     fileprivate(set) var pinned: [PinnedMessage] = []
@@ -530,6 +534,9 @@ final class ChatStore {
         if settings.isPinned != t.isPinned { t.isPinned = settings.isPinned }
         let isInBackground = state.sessions[t.id]?.isInBackground == true, permissions = state.sessions[t.id]?.permissions ?? .ask
         if permissions != t.permissions { t.permissions = permissions }
+        let tuning = state.sessions[t.id]?.tuning, nextTuning = state.sessions[t.id]?.nextTuning
+        if tuning != t.tuning { t.tuning = tuning }
+        if nextTuning != t.nextTuning { t.nextTuning = nextTuning }
         if isInBackground != t.isInBackground { t.isInBackground = isInBackground }
         if isMuted != t.isMuted { t.isMuted = isMuted }
         if canCall != t.canCall { t.canCall = canCall }

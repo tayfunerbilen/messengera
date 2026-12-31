@@ -1,4 +1,4 @@
-import type { EngineInterface, PluginState, Register, SessionState, TurnCompleteInput } from 'claude-code'
+import type { EngineInterface, PluginState, Register, SessionRateLimit, SessionState, TurnCompleteInput } from 'claude-code'
 
 import type { Activity } from './activity'
 import { Bubbles, StepText } from './bubbles'
@@ -9,6 +9,7 @@ import { cancelRequest, era, isOpen, newId, rest, runLong, sendFiles, sendMessag
 import { Live } from './live'
 import { Prompts } from './prompts'
 import { sessionOf, type Session } from './session'
+import { carryOut, changeIn, ultracodeIn, type Tuning, type TuningOrder } from './tuning'
 import { absolutePaths, callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
 import {
   answerTo,
@@ -31,6 +32,7 @@ import {
   RULE_OFF,
   SEND_FILES,
   TYPED_INSTEAD,
+  ULTRACODE,
   wroteInstead,
   wroteUnclear,
   wroteWhileBusy,
@@ -141,6 +143,15 @@ const hurried = new Set<string>()
 let isHurrying = false
 let saidUnreachable = false
 let isPhonePaired: boolean | undefined
+/** What Claude works with, and what the service was told of it last. */
+let tuning: Tuning = {}
+let toldTuning = ''
+let toldUsage = { limits: '', at: 0 }
+/** Choices from the phone are carried out one after the other, and what is told goes in line too: the newest has to arrive last. */
+let tunings: Promise<void> = Promise.resolve()
+let telling: Promise<unknown> = Promise.resolve()
+/** The service hands a choice out again when it is not sure that it arrived. */
+const orders = new Map<string, { isDone: boolean; problem?: string }>()
 /** Ends the loop that reads the phone's messages for this session. */
 let listening: { sessionId: string; loop: AbortController } | undefined
 /** What Claude can use while calls are on; undefined while they are off. */
@@ -276,6 +287,12 @@ async function start($: EngineInterface) {
   service.isOld = false
   const reply = await announce($, { enabled: true, online: true })
   if (isNew && session) {
+    // What this copy has seen before calls were switched on goes before what the last one kept.
+    if (Object.keys(tuning).length === 0) tuning = (await session.tuning().catch(() => undefined)) ?? {}
+    toldTuning = ''
+    learnTuning({ model: await session.model().catch(() => tuning.model) })
+    tellTuning()
+    void $.session.usage().then(({ rateLimits }) => tellUsage($, rateLimits, true)).catch(() => undefined)
     await restoreLimit()
     await prompts.restore(session)
     lookForOrphans()
@@ -387,6 +404,79 @@ async function outboxSent($: EngineInterface) {
   for (let tries = 0; !isSent && tries < 50; tries++) await runLong($, ['/bin/sleep', '0.2']).catch(() => undefined)
 }
 
+// ---- The model, how hard it works, and Ultracode
+
+function learnTuning(more: Tuning) {
+  const { model, effort, ultracode } = { ...tuning, ...more }
+  if (model === tuning.model && effort === tuning.effort && ultracode === tuning.ultracode) return
+  tuning = { model, effort, ultracode }
+  void session?.keepTuning(tuning)
+  tellTuning()
+}
+
+/** With an order it always tells: the phone waits for that. */
+function tellTuning(done?: string, problem?: string) {
+  const now = JSON.stringify(tuning)
+  // A choice is confirmed also when calls were switched off meanwhile.
+  if (!session || (done === undefined && (tools === undefined || now === toldTuning || now === '{}'))) return
+  toldTuning = now
+  const at = session, state = tuning
+  telling = telling.then(async () => {
+    const { failure } = await at.tellTuning(state, done, problem)
+    if (failure && toldTuning === now) toldTuning = ''
+  }).catch(() => undefined)
+}
+
+async function takeTuning(order: TuningOrder) {
+  const at = session
+  if (!at) return
+  const known = orders.get(order.id)
+  if (known?.isDone) tellTuning(order.id, known.problem)
+  if (known) return
+  orders.set(order.id, { isDone: false })
+  const work = tunings.then(() => new Promise<void>(done => {
+    // Inside a hook Claude Code refuses it. While Claude works it waits by itself.
+    at.after(0, () => {
+      void carryOut(order, async (command, args) => (await at.run({ command, args })).text, at.model, at.sleep)
+        .then(async ({ changed, problem }) => {
+          learnTuning({ ...changed, model: await at.model().catch(() => tuning.model) })
+          orders.set(order.id, { isDone: true, problem })
+          tellTuning(order.id, problem)
+        })
+        .catch(() => undefined)
+        .then(done)
+    })
+  }))
+  tunings = work
+  if (!isTurnRunning) await Promise.race([work, new Promise<void>(done => at.after(10_000, done))])
+}
+
+/** Somebody has typed `/model` or `/effort`. */
+async function learnFrom(command: string, args: string | undefined, text: string | undefined) {
+  const change = changeIn(command, args, text)
+  const at = session
+  if (!change || !at) return
+  const read = () => at.model().catch(() => tuning.model)
+  let model = await read()
+  // The session names it a moment later.
+  for (let tries = 0; command === 'model' && model === tuning.model && tries < 10; tries++) {
+    await at.sleep(100)
+    model = await read()
+  }
+  learnTuning({ ...change, model })
+}
+
+// ---- The limits of the account
+
+async function tellUsage($: EngineInterface, limits: SessionRateLimit[], isOld?: true) {
+  const now = JSON.stringify(limits)
+  // Again after a while, so that the phone knows how old it is.
+  if (tools === undefined || limits.length === 0 || (now === toldUsage.limits && Date.now() - toldUsage.at < 60_000)) return
+  toldUsage = { limits: now, at: Date.now() }
+  const account = await $.env.get('CLAUDE_CODE_USER_EMAIL')
+  await era($, 'usage', { sessionId: await $.session.id(), ...(account && { account }), limits: limits.map(({ kind, percentUsed, resetsAt }) => ({ kind, percentUsed, ...(resetsAt && { resetsAt }) })), ...(isOld && { isOld }) })
+}
+
 // ---- Messages from the phone
 
 async function listen($: EngineInterface) {
@@ -415,10 +505,15 @@ async function listen($: EngineInterface) {
         } while ((await announce($, { enabled: true, online: true }, sessionId)).failure !== undefined)
         saidUnreachable = false
         live.reporter.again()
+        // It may be a newer one, which wants to know this too.
+        toldTuning = ''
+        tellTuning()
         continue
       }
       try {
         let isNew = false
+        // The messages that came with it shall be answered that way already.
+        if (value.tuning) await takeTuning(value.tuning)
         for (const message of value.messages) isNew = (await receive($, message, signal)) || isNew
         readNow(value.urgent)
         pause = 2_000
@@ -537,6 +632,7 @@ async function runCommand(at: NonNullable<typeof session>, id: string, name: str
   }
   try {
     const { text } = await at.run({ command: name, args })
+    void learnFrom(name, args, text)
     const isRefusedThere = isOnlyAtMac(text)
     void at.acknowledge(id, !isRefusedThere)
     const output = isRefusedThere ? { text: commandOnlyAtMac(name), isNote: true as const } : outputOf(text)
@@ -1026,6 +1122,23 @@ export const register: Register = on => {
     }
   })
 
+  on('command.run', { command: /^(model|effort)$/ }, async ($, e, next) => {
+    const ran = await next(e)
+    void learnFrom(e.command, e.args, ran.text)
+    return ran
+  })
+
+  on('session.measure', async ($, e, next) => {
+    void tellUsage($, e.rateLimits).catch(() => undefined)
+    return next(e)
+  })
+
+  on('prompt.attachment', async ($, e, next) => {
+    const isUltracode = e.agentId === undefined ? ultracodeIn(e.type) : undefined
+    if (isUltracode !== undefined) learnTuning({ ultracode: isUltracode })
+    return next(e)
+  })
+
   on('classic.SessionStart', { source: 'compact' }, async ($, e, next) => {
     const beneath = await next(e)
     if (!(await isOn($))) return beneath
@@ -1322,7 +1435,7 @@ export const register: Register = on => {
     isUnanswered = true
     await nowOnPhone($)
     isToldAboutPhone = true
-    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), fromPhone(e.prompt)] }
+    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), fromPhone(e.prompt), ...(tuning.ultracode ? [ULTRACODE] : [])] }
   })
 
   on('classic.Interrupt', async ($, e, next) => {
@@ -1367,6 +1480,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return yield* pieces
     isTurnRunning = hasSeenTurn = true
     turnId = e.turnId
+    learnTuning({ model: e.model, effort: typeof e.effort === 'string' ? e.effort : undefined })
     live.stepStarted()
     showWaiting()
     written = []

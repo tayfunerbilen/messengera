@@ -82,7 +82,12 @@ final class AppModel {
     @ObservationIgnored private var deciding: Set<String> = []
     @ObservationIgnored private var flushing: Task<Void, Never>?
 
-    private static let alertTokenKey = "push.alertToken", placeKey = "place"
+    /// How much the Claude accounts have used, as the Mac said it last.
+    private(set) var usage: UsageReport? { didSet { if usage != oldValue { defaults.set(try? JSONEncoder().encode(usage), forKey: Self.usageKey) } } }
+    /// As the Mac named them last. Kept, so that the choices are there at once.
+    private(set) var models: ModelOptions? { didSet { if models != oldValue { defaults.set(try? JSONEncoder().encode(models), forKey: Self.modelsKey) } } }
+
+    private static let alertTokenKey = "push.alertToken", placeKey = "place", modelsKey = "models", usageKey = "usage"
 
     var isPaired: Bool { pairing != nil }
 
@@ -98,6 +103,8 @@ final class AppModel {
         self.defaults = defaults
         self.secrets = secrets
         self.permissions = permissions
+        usage = defaults.data(forKey: Self.usageKey).flatMap { try? JSONDecoder().decode(UsageReport.self, from: $0) }
+        models = defaults.data(forKey: Self.modelsKey).flatMap { try? JSONDecoder().decode(ModelOptions.self, from: $0) }
         isLive = demo == nil
         let link = demo == nil ? RelayLink() : RelayLink(status: demoStatus, isMacOnline: demoStatus == .connected && demoIsMacOnline, hasNetwork: demoHasNetwork)
         self.link = link
@@ -295,8 +302,11 @@ final class AppModel {
             if stepDetails.count > 20 { stepDetails = [:] }
             stepDetails[d.toolUse] = d
         case .gitReport(let g): store.setGit(g.git, of: g.sessionId)
+        case .modelOptions(let o): models = o
+        case .usageReport(let u): usage = u
         case .startOptions, .startState, .startSettings:
             starts.receive(m)
+            if case .startOptions(let o) = m, let new = o.models { models = new }
             if let new = starts.started {
                 starts.started = nil
                 // Whoever is busy elsewhere finds it at the top of the list.
@@ -557,6 +567,10 @@ final class AppModel {
     func showDemoGit(_ chat: String, _ path: String) { stepDetails[GitQuery(sessionId: chat, path: path).detailId] = Demo.stepDetail }
     func showDemoPreview(_ data: Data, _ toolUse: String) { previews.keep(data, as: toolUse) }
     #endif
+    #if DEBUG
+    func showDemoModels() { models = Demo.models }
+    func showDemoUsage(_ u: UsageReport) { usage = u }
+    #endif
     func askGit(_ q: GitQuery) { link.send(.gitQuery(q), ttl: 15) }
     func askStep(_ toolUse: String, in session: String) { link.send(.stepQuery(StepQuery(sessionId: session, toolUse: toolUse)), ttl: 15) }
 
@@ -564,6 +578,11 @@ final class AppModel {
     func openOnMac(_ session: String) { link.send(.openOnMac(SessionRef(sessionId: session)), ttl: 60) }
 
     func setPermissions(_ mode: PermissionMode, of session: String) { link.send(.setPermissions(PermissionChange(sessionId: session, permissions: mode)), ttl: 60) }
+
+    /// The Mac asks Claude Code each time, so that a new model is there without an update of this app.
+    func askUsage() { link.send(.usageQuery, ttl: 10) }
+    func askModels() { link.send(.modelQuery, ttl: 15) }
+    func tune(_ wish: Tuning, of session: String) { link.send(.setTuning(TuningChange(sessionId: session, tuning: wish)), ttl: 60) }
 
     static let tooLong = "Mesaj çok uzun"
     static let closed = "Mesaj gönderilemedi"

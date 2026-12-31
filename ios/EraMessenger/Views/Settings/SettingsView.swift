@@ -1,7 +1,7 @@
 import EraCore
 import SwiftUI
 
-enum SettingsPage: Hashable { case mac, voice, betterVoice }
+enum SettingsPage: Hashable { case mac, usage, voice, betterVoice }
 
 /// One column, or the list with the chosen page beside it when the window is wide.
 struct SettingsView: View {
@@ -30,6 +30,7 @@ struct SettingsView: View {
             switch Demo.screen {
             case "mac", "mac-remove", "mac-away": path = [.mac]
             case "voice", "voice-phone": path = [.voice]
+            case "usage", "usage-high": path = [.usage]
             case "better-voice": path = [.voice, .betterVoice]
             default: break
             }
@@ -40,6 +41,7 @@ struct SettingsView: View {
     @ViewBuilder private func page(_ p: SettingsPage) -> some View {
         switch p {
         case .mac: MacView()
+        case .usage: UsageView()
         case .voice: VoiceView()
         case .betterVoice: BetterVoiceView()
         }
@@ -61,6 +63,7 @@ private struct SettingsList: View {
         List(selection: selection) {
             Section {
                 NavigationLink(value: SettingsPage.mac) { SettingsRow(title: model.macName, symbol: "laptopcomputer", value: model.link.macState) }.listRowBackground(card(.mac))
+                NavigationLink(value: SettingsPage.usage) { SettingsRow(title: "Kullanım", symbol: "gauge.with.dots.needle.33percent", value: usage) }.listRowBackground(card(.usage))
                 if model.link.problem == .refused { ReconnectButton().listRowBackground(card(nil)) }
             }
             Section {
@@ -81,6 +84,12 @@ private struct SettingsList: View {
         .scrollsToTop(.settings)
         .tabTitle("Ayarlar")
         .task { if Demo.isOff { await model.permissions.refresh() } }
+    }
+
+    /// The account that is nearest to its limit.
+    private var usage: String {
+        let now = Millis.now
+        return (model.usage?.accounts ?? []).flatMap(\.limits).filter { $0.model == nil }.map { $0.percent(at: now) }.max().map(UsageLimit.words) ?? ""
     }
 
     /// Beside a page the system makes them grey, all but the chosen one. Nil: as the system has them.

@@ -37,7 +37,11 @@ public struct StartOptions: Codable, Sendable, Hashable {
     public var apps: [ClaudeApp]
     /// Where a new project gets its folder, such as `~/Documents`. Nil: this Mac cannot make one.
     public var newPlace: String?
-    public init(projects: [StartProject], apps: [ClaudeApp], newPlace: String? = nil) { self.projects = projects; self.apps = apps; self.newPlace = newPlace }
+    /// Nil: this Mac cannot choose between them, or does not know them yet.
+    public var models: ModelOptions?
+    public init(projects: [StartProject], apps: [ClaudeApp], newPlace: String? = nil, models: ModelOptions? = nil) {
+        self.projects = projects; self.apps = apps; self.newPlace = newPlace; self.models = models
+    }
 }
 
 public struct StartRequest: Codable, Sendable, Hashable, Identifiable {
@@ -55,10 +59,12 @@ public struct StartRequest: Codable, Sendable, Hashable, Identifiable {
     public var voice: VoiceNote?
     /// Nil: `.ask`.
     public var permissions: PermissionMode?
+    /// Nil: what Claude Code takes by itself.
+    public var tuning: Tuning?
     public init(id: String = UUID().uuidString.lowercased(), projectId: String?, projectName: String? = nil, appId: String? = nil, text: String,
-                attachments: [Attachment]? = nil, voice: VoiceNote? = nil, permissions: PermissionMode? = nil) {
+                attachments: [Attachment]? = nil, voice: VoiceNote? = nil, permissions: PermissionMode? = nil, tuning: Tuning? = nil) {
         self.id = id; self.projectId = projectId; self.projectName = projectName; self.appId = appId; self.text = text
-        self.attachments = attachments; self.voice = voice; self.permissions = permissions
+        self.attachments = attachments; self.voice = voice; self.permissions = permissions; self.tuning = tuning
     }
 }
 

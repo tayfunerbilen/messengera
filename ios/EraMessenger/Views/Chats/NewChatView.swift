@@ -49,50 +49,48 @@ struct NewChatView: View {
 private struct Choices: View {
     @Environment(AppModel.self) private var model
     @State private var showsAll = false
+    @State private var showsTuning = false
 
     var body: some View {
         @Bindable var starts = model.starts
-        let near = starts.nearProjects, chosen = starts.chosenProject, count = starts.options?.projects.count ?? 0
+        let chosen = starts.chosenProject, place = starts.options?.newPlace
         ScrollView {
             VStack(alignment: .leading, spacing: Space.xxl) {
-                if let app = starts.chosenApp, let apps = starts.options?.apps {
-                    ChoiceCard(title: "Hesap") {
-                        ForEach(apps) { a in
-                            ChoiceRow(symbol: "person.crop.circle", title: a.name, isChosen: a == app, isFirst: a == apps.first) { starts.app = a.id }
-                        }
+                ChoiceCard {
+                    if let app = starts.chosenApp, let apps = starts.options?.apps {
+                        AppMenu(apps: apps, app: app) { starts.app = $0.id }
                     }
-                    if app.needsMac == true {
-                        ChoiceNote(text: String(localized: "Bu hesapta Claude, ancak Mac'inde sohbete bir kez yazınca cevap vermeye başlar."))
+                    if let options = starts.models, let tuning = starts.chosenTuning {
+                        Button { showsTuning = true } label: { TuningLine(options: options, tuning: tuning, effort: starts.shownEffort) }
+                            .buttonStyle(.plain)
+                            .overlay(alignment: .top) { if starts.chosenApp != nil { ChoiceLine() } }
                     }
-                }
-                ChoiceCard(title: "Proje") {
-                    if let place = starts.options?.newPlace {
-                        ChoiceRow(symbol: "folder.badge.plus", title: String(localized: "Yeni proje"), isChosen: chosen == nil, isFirst: true) { starts.project = nil }
-                        if chosen == nil { NewProjectName(name: $starts.projectName, place: place) }
-                    }
-                    ForEach(near) { p in
-                        ChoiceRow(symbol: "folder", title: p.name, isChosen: p == chosen, isFirst: p == near.first && starts.options?.newPlace == nil) { starts.project = p.id }
-                    }
-                    if count > near.count {
-                        ChoiceRow(symbol: "magnifyingglass", title: String(localized: "Tüm projeler"), opensMore: true) { showsAll = true }
-                    }
-                }
-                if starts.canChoosePermissions {
-                    ChoiceCard(title: "İzinler") {
+                    if starts.canChoosePermissions {
                         PermissionMenu(mode: starts.permissions) { starts.permissions = $0 } row: {
-                            HStack(spacing: Space.l) {
-                                Image(systemName: starts.permissions.symbol).foregroundStyle(Color.accentColor).frame(width: ChoiceLine.icon)
-                                Text(verbatim: starts.permissions.title).foregroundStyle(Color(.label))
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Color.meta)
-                            }
-                            .padding(.horizontal, Space.xl)
-                            .frame(minHeight: Hit.button)
-                            .contentShape(.rect)
+                            ChoiceMenuRow(symbol: starts.permissions.symbol, title: starts.permissions.title)
                         }
                         .buttonStyle(.plain)
+                        .overlay(alignment: .top) { if starts.chosenApp != nil || starts.models != nil { ChoiceLine() } }
+                    } else {
+                        // It cannot be chosen here: the Claude app begins this chat in its own way.
+                        ChoiceMenuRow(symbol: "hand.raised", title: String(localized: "İzinler Mac'indeki Claude'dan"), isFixed: true)
+                            .overlay(alignment: .top) { if starts.chosenApp != nil || starts.models != nil { ChoiceLine() } }
                     }
+                }
+                if !starts.canChoosePermissions {
+                    ChoiceNote(text: String(localized: "Bu hesapta Claude, ancak Mac'inde sohbete bir kez yazınca cevap vermeye başlar."))
+                } else if starts.permissions != .ask {
                     ChoiceNote(text: starts.permissions.meaning)
+                }
+                ChoiceCard(title: "Proje") {
+                    if let chosen { ChoiceRow(symbol: "folder", title: chosen.name, isChosen: true, isFirst: true) { showsAll = true } }
+                    if let place {
+                        ChoiceRow(symbol: "folder.badge.plus", title: String(localized: "Yeni proje"), isChosen: chosen == nil, isFirst: chosen == nil) { starts.project = nil }
+                        if chosen == nil { NewProjectName(name: $starts.projectName, place: place) }
+                    }
+                    if starts.options?.projects.isEmpty == false {
+                        ChoiceRow(symbol: "magnifyingglass", title: String(localized: "Projelere bak"), opensMore: true) { showsAll = true }
+                    }
                 }
             }
             .frame(maxWidth: 520)
@@ -101,20 +99,100 @@ private struct Choices: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showsAll) { ProjectList() }
-        .onChange(of: model.chatRequests) { showsAll = false }
+        .sheet(isPresented: $showsTuning) { TuningSheet() }
+        .onChange(of: model.chatRequests) { (showsAll, showsTuning) = (false, false) }
         #if DEBUG
-        .onAppear { if Demo.screen == "new-chat-projects" { showsAll = true } }
+        .onAppear { (showsAll, showsTuning) = (Demo.screen == "new-chat-projects", Demo.screen == "new-chat-model") }
         #endif
     }
 }
 
+private struct AppMenu: View {
+    let apps: [ClaudeApp]
+    let app: ClaudeApp
+    let choose: (ClaudeApp) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(apps) { a in
+                Toggle(isOn: Binding { a == app } set: { _ in if a != app { choose(a) } }) { Text(verbatim: a.name) }
+            }
+        } label: {
+            ChoiceMenuRow(symbol: "person.crop.circle", title: app.name)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Hesap: \(app.name)")
+    }
+}
+
+/// "Opus 5.6 · Orta", and Ultracode when it is on.
+private struct TuningLine: View {
+    let options: ModelOptions
+    let tuning: Tuning
+    let effort: String?
+
+    var body: some View {
+        let name = tuning.model ?? Tuning.best
+        let title = [Tuning.title(ofModel: name == Tuning.best ? options.best : name, in: options), effort.map(Tuning.title(ofEffort:))].compactMap(\.self).joined(separator: " · ")
+        let isUltracode = tuning.ultracode == true
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.l) {
+                icon
+                Text(verbatim: title).foregroundStyle(Color(.label)).fixedSize()
+                Spacer(minLength: Space.s)
+                if isUltracode { ultracode.fixedSize() }
+                chevron
+            }
+            HStack(spacing: Space.l) {
+                icon
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(verbatim: title).foregroundStyle(Color(.label))
+                    if isUltracode { ultracode }
+                }
+                .padding(.vertical, Space.m)
+                Spacer(minLength: 0)
+                chevron
+            }
+        }
+        .padding(.horizontal, Space.xl)
+        .frame(minHeight: Hit.button)
+        .contentShape(.rect)
+    }
+
+    private var ultracode: some View { Text(verbatim: "Ultracode").font(.rowText.weight(.semibold)).foregroundStyle(Color.ultracode) }
+    private var icon: some View { Image(systemName: "cpu").foregroundStyle(Color.accentColor).frame(width: ChoiceLine.icon) }
+    private var chevron: some View { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.meta) }
+}
+
+private struct TuningSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let starts = model.starts
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.xxl) {
+                    if let options = starts.models, let tuning = starts.chosenTuning { TuningCard(options: options, tuning: tuning, effort: starts.shownEffort) { starts.tuning = starts.tuning.with($0) } }
+                }
+                .padding(.horizontal, Space.xl).padding(.vertical, Space.l)
+            }
+            .background(Color.canvas)
+            .navigationTitle("Model")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Bitti") { dismiss() } } }
+        }
+        .presentationDetents([.height(340), .large])
+    }
+}
+
 private struct ChoiceCard<Rows: View>: View {
-    let title: LocalizedStringKey
+    var title: LocalizedStringKey?
     @ViewBuilder let rows: Rows
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            Text(title).font(.dayLabel).foregroundStyle(Color.meta).padding(.leading, Space.xl).accessibilityAddTraits(.isHeader)
+            if let title { Text(title).font(.dayLabel).foregroundStyle(Color.meta).padding(.leading, Space.xl).accessibilityAddTraits(.isHeader) }
             VStack(spacing: 0) { rows }
                 .background(Color.card)
                 .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
@@ -157,6 +235,65 @@ private struct ChoiceRow: View {
         .buttonStyle(.plain)
         .overlay(alignment: .top) { if !isFirst { ChoiceLine() } }
         .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}
+
+/// Opens a menu. `value`: what is chosen, when the title does not say it.
+private struct ChoiceMenuRow: View {
+    let symbol: String
+    let title: String
+    var value: String?
+    var isFixed = false
+
+    var body: some View {
+        HStack(spacing: Space.l) {
+            Image(systemName: symbol).foregroundStyle(isFixed ? Color.meta : .accentColor).frame(width: ChoiceLine.icon)
+            Text(verbatim: title).foregroundStyle(isFixed ? Color.meta : Color(.label)).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let value { Text(verbatim: value).foregroundStyle(Color.meta) }
+            if !isFixed { Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Color.meta) }
+        }
+        .padding(.horizontal, Space.xl)
+        .frame(minHeight: Hit.button)
+        .contentShape(.rect)
+    }
+}
+
+/// With which model the chat begins. All of it can be changed later in the chat.
+private struct TuningCard: View {
+    let options: ModelOptions
+    let tuning: Tuning
+    let effort: String?
+    let choose: (Tuning) -> Void
+
+    var body: some View {
+        let name = tuning.model ?? Tuning.best, levels = options.choice(name)?.efforts ?? [], isUltracode = tuning.ultracode == true
+        ChoiceCard {
+            ModelMenu(options: options, model: name) { choose(Tuning(model: $0.id)) } row: {
+                ChoiceMenuRow(symbol: "cpu", title: Tuning.title(ofModel: name == Tuning.best ? options.best : name, in: options))
+            }
+            .buttonStyle(.plain)
+            if !levels.isEmpty {
+                EffortMenu(levels: levels, effort: effort) { choose(Tuning(effort: $0)) } row: {
+                    ChoiceMenuRow(symbol: "gauge.with.dots.needle.67percent", title: String(localized: "Efor"), value: effort.map(Tuning.title(ofEffort:)) ?? String(localized: "Varsayılan"))
+                }
+                .buttonStyle(.plain)
+                .overlay(alignment: .top) { ChoiceLine() }
+            }
+            if tuning.ultracode != nil {
+                Toggle(isOn: Binding { isUltracode } set: { choose(Tuning(ultracode: $0)) }) {
+                    HStack(spacing: Space.l) {
+                        Image(systemName: "sparkles").foregroundStyle(isUltracode ? Color.ultracode : .accentColor).frame(width: ChoiceLine.icon)
+                        Text("Ultracode")
+                    }
+                }
+                .tint(Color.ultracode)
+                .padding(.horizontal, Space.xl)
+                .frame(minHeight: Hit.button)
+                .overlay(alignment: .top) { ChoiceLine() }
+            }
+        }
+        if isUltracode { ChoiceNote(text: Tuning.ultracodeMeaning) }
     }
 }
 

@@ -54,6 +54,47 @@ import Testing
         #expect(next.chosenProject == web && next.chosenApp == nil)
     }
 
+    @Test func beginsWithTheStrongestModelEachTime() async throws {
+        let s = starts(), old = ModelChoice(id: "claude-haiku-4", name: "Haiku 4", model: "claude-haiku-4", efforts: [], isOlder: true)
+        func options(_ best: String) -> StartOptions {
+            StartOptions(projects: [web], apps: [one], newPlace: "~/Documents",
+                         models: ModelOptions(models: [ModelChoice(id: "opus", name: "Opus", model: best, efforts: ["low", "high"]), old], best: best, effort: "high", hasUltracode: true))
+        }
+        s.receive(.startOptions(options("claude-opus-8")))
+        #expect(s.chosenTuning == Tuning(model: "best", ultracode: false) && s.shownEffort == "high")
+        s.tuning = Tuning(model: old.id, ultracode: true)
+        // It has neither.
+        #expect(s.chosenTuning == Tuning(model: old.id) && s.shownEffort == nil)
+        s.tuning = Tuning(effort: "low", ultracode: true)
+        s.start(words("Merhaba"))
+        let r = try await request(1)
+        #expect(r.tuning == Tuning(model: "best", effort: "low", ultracode: true))
+        s.receive(.startState(StartState(id: r.id, phase: .started)))
+        s.receive(.startOptions(options("claude-opus-9")))
+        #expect(s.chosenTuning == Tuning(model: "best", ultracode: false))
+        // An older Mac cannot choose.
+        s.receive(.startOptions(StartOptions(projects: [web], apps: [one])))
+        #expect(s.chosenTuning == nil)
+    }
+
+    @Test func limitsTellHowLongTheyLast() {
+        let day: Millis = 86_400_000, begin: Millis = 1_798_452_000_000
+        func week(_ percent: Double) -> UsageLimit { UsageLimit(id: "seven_day", percent: percent, resetsAt: begin + 7 * day) }
+        let now = begin + 2 * day
+        #expect(week(20).left(at: now) == "5 gün" && week(20).left(at: now + 90 * 60_000) == "4 gün 22 saat" && week(20).left(at: begin + 7 * day - 61 * 60_000) == "1 saat 1 dk")
+        #expect(week(20).outlook(at: now)?.isTight == false && week(50).outlook(at: now)?.isTight == true && week(100).outlook(at: now)?.text == "Limit doldu")
+        #expect(week(1).outlook(at: now) == nil && week(20).outlook(at: begin + 1000) == nil)
+        #expect(week(80).percent(at: begin + 8 * day) == 0 && week(80).left(at: begin + 8 * day) == nil && UsageLimit.words(99.9) == "%99")
+    }
+
+    @Test func modelsHaveANameEvenWhenTheyAreUnknown() {
+        #expect(Tuning.title(ofModel: "claude-opus-5-6[1m]", in: nil) == "Opus 5.6")
+        #expect(Tuning.title(ofModel: "claude-haiku-4-5-20251001", in: nil) == "Haiku 4.5")
+        #expect(Tuning.title(ofModel: "claude-nova-7", in: Demo.models) == "Nova 7")
+        #expect(Tuning.title(ofModel: "best", in: Demo.models) == "Opus 5.6")
+        #expect(Tuning.title(ofEffort: "extreme") == "Extreme")
+    }
+
     @Test func aNewProjectHasANameOrNot() async throws {
         let s = starts()
         s.receive(.startOptions(StartOptions(projects: [web], apps: [one], newPlace: "~/Documents")))
@@ -73,11 +114,8 @@ import Testing
         let app = ClaudeApp(id: "1", name: "bir", chats: [], projects: ["/a", "/4"])
         s.receive(.startOptions(StartOptions(projects: [web, api] + more, apps: [app, two], newPlace: "~/Documents")))
         #expect(s.projects.used.map(\.id) == ["/a", "/4"] && s.projects.others.map(\.id) == ["/w", "/1", "/2", "/3"])
-        #expect(s.nearProjects.map(\.id) == ["/a", "/4"])
-        s.project = "/2"
-        #expect(s.nearProjects.map(\.id) == ["/2", "/a", "/4"])
-        s.app = "2"; s.project = nil
-        #expect(s.projects.used.isEmpty && s.nearProjects.map(\.id) == ["/w", "/a", "/1"])
+        s.app = "2"
+        #expect(s.projects.used.isEmpty)
     }
 
     @Test func anotherTryBringsItsFilesAgain() async throws {

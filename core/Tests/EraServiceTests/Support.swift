@@ -161,12 +161,16 @@ final class FakeStarter: SessionStarter, @unchecked Sendable {
     /// Nil: every session goes to the app.
     let own = Shared<String?>(nil), live = Shared<[String]>([]), onRun = Shared<(@Sendable (String) async throws -> Void)?>(nil)
     func ownAccount(claude: String?) async -> String? { own.value }
-    func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
+    func run(id: String, folder: String, claude: String, permissions: PermissionMode, tuning: Tuning, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
+        tunings.value.append(tuning)
         modes.value.append(permissions)
         live.value.append(id)
         try? await onRun.value?(id)
     }
-    let modes = Shared<[PermissionMode]>([])
+    let modes = Shared<[PermissionMode]>([]), tunings = Shared<[Tuning]>([]), offered = Shared<ModelOptions?>(nil)
+    func models(claude: String) async -> ModelOptions? { offered.value }
+    let used = Shared<AccountUsage?>(nil)
+    func usage(claude: String) async -> AccountUsage? { used.value }
     func reloadPlugins(of id: String) -> Bool { false }
     func setPermissions(_ mode: PermissionMode, of id: String) -> Bool { modes.value.append(mode); return true }
     func isRunning(_ id: String) -> Bool { live.value.contains(id) }

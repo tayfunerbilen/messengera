@@ -10,7 +10,7 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
 answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
-inbox/<messageId>.json   {"text", "requestId"?, "urgent"?}   a chat message from the phone
+inbox/<messageId>.json   {"text", "requestId"?, "urgent"?}   a chat message from the phone, or {"tuning": {...}}: a choice of the model, handed out once
 log.jsonl                every command with its input, written when it starts
 """
 import json, os, sys, time, uuid
@@ -105,6 +105,10 @@ def main():
         fail("Kullanım: era plugin session|request|wait|cancel|inbox|message|ack")
     if command == "activity":
         return {}
+    if command in ("tuning", "usage"):
+        if script().get("old"):
+            fail(f"Bilinmeyen komut: plugin.{command}")
+        return {}
     if command == "starts":
         if script().get("old"):
             fail("Bilinmeyen komut: plugin.starts")
@@ -138,7 +142,11 @@ def main():
                 if names:
                     messages = [{"id": n[:-5], **(read(path("inbox", n)) or {})} for n in names]
                     urgent = [m["id"] for m in messages if m.pop("urgent", False)]
-                    return {"messages": [m for m in messages if "text" in m], **({"urgent": urgent} if urgent else {})}
+                    orders = [m["tuning"] for m in messages if "tuning" in m]
+                    for m in messages:
+                        if "tuning" in m:
+                            os.remove(path("inbox", m["id"] + ".json"))
+                    return {"messages": [m for m in messages if "text" in m], **({"urgent": urgent} if urgent else {}), **({"tuning": orders[-1]} if orders else {})}
             if os.getppid() == 1 or script().get("down"):
                 sys.exit(3)
             time.sleep(0.1)

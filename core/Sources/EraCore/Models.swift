@@ -191,6 +191,10 @@ public struct SessionInfo: Codable, Sendable, Hashable, Identifiable {
     public var isInBackground: Bool?
     /// Only with `isInBackground`. Nil: `.ask`.
     public var permissions: PermissionMode?
+    /// What Claude works with now. Nil: the session has not said it.
+    public var tuning: Tuning?
+    /// What the user has chosen since. It counts once Claude has finished what it does.
+    public var nextTuning: Tuning?
     public init(id: String, name: String, project: String, isEnabled: Bool, isOnline: Bool, isWorking: Bool? = nil, lastActivityAt: Millis = .now, settings: ChatSettings? = nil,
                 absence: SessionAbsence? = nil, activity: SessionActivity? = nil) {
         self.id = id; self.name = name; self.project = project; self.isEnabled = isEnabled

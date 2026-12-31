@@ -51,6 +51,10 @@ export const fromPhone = (prompt: string) =>
 /** The same once the user has decided something on the phone in the middle of a turn. */
 export const NOW_ON_PHONE = `The user just answered on their iPhone and is away from the computer. ${CHAT_STYLE}`
 
+/** Claude Code tells Claude of Ultracode only with what is typed on the Mac, not with what a plugin hands over. */
+export const ULTRACODE =
+  'The user has Ultracode switched on for this chat, and it counts for this message too: they want the most thorough, correct answer and have opted in to multi-agent orchestration. Use the Workflow tool for every substantive task; answer conversation and trivial edits yourself.'
+
 export const RULE_OFF =
   'The user turned calls off for this session with /callme off. Do not use mcp__callme__call_user or mcp__callme__send_files any more; ask in the conversation as usual.'
 

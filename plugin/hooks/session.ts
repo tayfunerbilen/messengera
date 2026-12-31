@@ -1,6 +1,7 @@
 import type { CommandRunArgs, EngineInterface, PromptSubmitArgs, PluginState } from 'claude-code'
 
 import { era, insist } from './era'
+import type { Tuning } from './tuning'
 
 type State = PluginState['callme']
 
@@ -8,6 +9,7 @@ const RECEIVED = { plugin: 'callme', key: 'received' } as const
 const QUEUED = { plugin: 'callme', key: 'queued' } as const
 const TURN = { plugin: 'callme', key: 'turn' } as const
 const COMMAND = { plugin: 'callme', key: 'command' } as const
+const TUNING = { plugin: 'callme', key: 'tuning' } as const
 const LIMIT = { plugin: 'callme', key: 'limit' } as const
 
 /**
@@ -17,6 +19,7 @@ const LIMIT = { plugin: 'callme', key: 'limit' } as const
 export function sessionOf($: EngineInterface) {
   return {
     after: (ms: number, run: () => void) => $.clock.after(ms, run),
+    sleep: (ms: number) => $.clock.sleep(ms),
     abort: (turnId: string) => $.turn.abort({ turnId }),
 
     submit: (args: PromptSubmitArgs) => $.prompt.submit(args),
@@ -29,6 +32,12 @@ export function sessionOf($: EngineInterface) {
     said: async () => (await $.session.messages()).filter(m => m.role === 'user').map(m => m.text),
     acknowledge: (messageId: string, delivered: boolean) =>
       insist($, 'ack', { messageId, delivered, ...(!delivered && { reason: 'refused' as const }) }),
+
+    /** Undefined in a new process. */
+    tuning: async () => (await $.state.get(TUNING)).value ?? undefined,
+    keepTuning: (tuning: State['tuning']) => $.state.set(TUNING, tuning),
+    model: () => $.session.model(),
+    tellTuning: async (tuning: Tuning, done?: string, problem?: string) => insist($, 'tuning', { sessionId: await $.session.id(), ...tuning, ...(done && { done }), ...(problem && { problem }) }),
 
     received: async () => (await $.state.get(RECEIVED)).value ?? [],
     keepReceived: (list: State['received']) => $.state.set(RECEIVED, list, { lasts: 'transcript' }),

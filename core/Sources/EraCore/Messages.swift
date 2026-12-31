@@ -305,6 +305,15 @@ public enum Message: Sendable, Hashable {
     /// Go on in the Claude app.
     case openOnMac(SessionRef)
     case setPermissions(PermissionChange)
+    case setTuning(TuningChange)
+    /// How much have the accounts used? Answered with `usageReport`.
+    case usageQuery
+    /// From the Mac: the answer, and again when something changes while the user looks.
+    case usageReport(UsageReport)
+    /// Which models are there? Answered with `modelOptions`.
+    case modelQuery
+    /// The answer of the Mac.
+    case modelOptions(ModelOptions)
     /// One that is over.
     case steps(StepGroup)
     case stepPreview(StepPreview)
@@ -326,7 +335,8 @@ extension Message: Codable {
     private enum Kind: String, Codable {
         case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
-        case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport
+        case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport,
+             setTuning, modelQuery, modelOptions, usageQuery, usageReport
     }
 
     public init(from decoder: Decoder) throws {
@@ -360,6 +370,11 @@ extension Message: Codable {
         case .start: self = .start(try body(StartRequest.self))
         case .openOnMac: self = .openOnMac(try body(SessionRef.self))
         case .setPermissions: self = .setPermissions(try body(PermissionChange.self))
+        case .setTuning: self = .setTuning(try body(TuningChange.self))
+        case .modelQuery: self = .modelQuery
+        case .usageQuery: self = .usageQuery
+        case .usageReport: self = .usageReport(try body(UsageReport.self))
+        case .modelOptions: self = .modelOptions(try body(ModelOptions.self))
         case .steps: self = .steps(try body(StepGroup.self))
         case .stepPreview: self = .stepPreview(try body(StepPreview.self))
         case .stepQuery: self = .stepQuery(try body(StepQuery.self))
@@ -403,6 +418,11 @@ extension Message: Codable {
         case .start(let b): try put(.start, b)
         case .openOnMac(let b): try put(.openOnMac, b)
         case .setPermissions(let b): try put(.setPermissions, b)
+        case .setTuning(let b): try put(.setTuning, b)
+        case .modelQuery: try c.encode(Kind.modelQuery, forKey: .type)
+        case .usageQuery: try c.encode(Kind.usageQuery, forKey: .type)
+        case .usageReport(let b): try put(.usageReport, b)
+        case .modelOptions(let b): try put(.modelOptions, b)
         case .steps(let b): try put(.steps, b)
         case .stepPreview(let b): try put(.stepPreview, b)
         case .stepQuery(let b): try put(.stepQuery, b)

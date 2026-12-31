@@ -14,6 +14,7 @@ extension Service {
     static let startLife: TimeInterval = 60
 
     func tellStartOptions() async {
+        async let models = currentModels()
         let all = await deps.starter.apps(), projects = await deps.starter.projects(also: state.madeFolders ?? []), offered = Set(projects.map(\.id))
         let own = await deps.starter.ownAccount(claude: Tools.claude(configured: config.claudePath))
         var apps: [ClaudeApp] = []
@@ -23,7 +24,7 @@ extension Service {
             apps.append(ClaudeApp(id: a.folder, name: accountName(a), chats: chats(in: a), projects: await deps.starter.used(in: a).filter(offered.contains),
                                   needsMac: needsMac(a, own) ? true : nil))
         }
-        let options = StartOptions(projects: projects, apps: apps, newPlace: deps.starter.newPlace)
+        let options = StartOptions(projects: projects, apps: apps, newPlace: deps.starter.newPlace, models: await models)
         post(.startOptions(options), ttl: Self.startLife)
     }
 
@@ -102,6 +103,7 @@ extension Service {
         // Claude tells a name only later, if at all. Until then every chat of a project would be called like its folder.
         if !text.isEmpty || !given.isEmpty { updateSession(r.id) { $0.setOwnName(name) } }
         if let made { state.madeFolders = Array(((state.madeFolders ?? []) + [made]).suffix(100)) }
+        if let t = r.tuning { setTuning(t, of: r.id) }
         // From here on it is a chat like any other: the message waits until the session is open.
         if !text.isEmpty || r.attachments?.isEmpty == false {
             receive(ChatMessage(id: r.id, sessionId: r.id, author: .user, text: r.text, attachments: r.attachments ?? [], createdAt: now, voice: r.voice))

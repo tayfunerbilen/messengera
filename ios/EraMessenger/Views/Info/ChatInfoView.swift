@@ -32,6 +32,7 @@ struct ChatInfoView: View {
                     .infoHeader()
                 }
                 if let git = thread.git { GitSection(git: git, session: session) }
+                TuningSection(thread: thread)
                 KeptSection(thread: thread, onOpen: open)
                 SoundSection(thread: thread)
                 if thread.isInBackground { MacSection(session: session, permissions: thread.permissions) }
@@ -253,7 +254,7 @@ private struct PinRow: View {
     }
 }
 
-private struct InfoRow: View {
+struct InfoRow: View {
     let title: LocalizedStringKey
     let symbol: String
     let value: String
@@ -274,13 +275,14 @@ private struct InfoRow: View {
 }
 
 /// Its symbol has the colour of the words. Large letters need its room.
-private struct InfoLabel: View {
+struct InfoLabel: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let title: LocalizedStringKey
     let symbol: String
+    var color: Color?
 
     var body: some View {
-        if typeSize.isAccessibilitySize { Text(title) } else { Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(.foreground) } }
+        if typeSize.isAccessibilitySize { Text(title) } else { Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(color.map(AnyShapeStyle.init) ?? AnyShapeStyle(.foreground)) } }
     }
 }
 

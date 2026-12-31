@@ -6,11 +6,28 @@ import UIKit
 ///
 /// Screens: chats, chats-all, mac-offline, search-all, search-none, loading, empty, thread, long, high, question, form, stopped, answered, viewer, calls, call, call-connecting, call-images, call-high,
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
-/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-projects, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
+/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-projects, new-chat-model, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
 /// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
 enum Demo {
+    static func usage(isHigh: Bool) -> UsageReport {
+        let hour: Millis = 3_600_000, now = Millis.now
+        return UsageReport(accounts: [
+            AccountUsage(id: "ayse@demirtasarim.com", plan: "Claude Max", limits: [
+                UsageLimit(id: "seven_day", percent: isHigh ? 93 : 47.8, resetsAt: now + (isHigh ? 52 : 82) * hour), UsageLimit(id: "five_hour", percent: 23, resetsAt: now + 2 * hour + 1_260_000),
+                UsageLimit(id: "seven_day:Fable", percent: 4, resetsAt: now + (isHigh ? 52 : 82) * hour, model: "Fable")], at: now, isAsked: true),
+            AccountUsage(id: "ayse@ornek.com", plan: nil, limits: [UsageLimit(id: "seven_day", percent: isHigh ? 78 : 12.4, resetsAt: now + 130 * hour), UsageLimit(id: "five_hour", percent: 61, resetsAt: now - hour)], at: now - 14 * 60_000),
+            AccountUsage(id: "atolye@ornek.com", limits: [], at: 0)
+        ])
+    }
+    static let models = ModelOptions(models: [
+        ModelChoice(id: "opus", name: "Opus 5.6", model: "claude-opus-5-6", efforts: ["low", "medium", "high", "xhigh", "max"]),
+        ModelChoice(id: "fable", name: "Fable 5.2", model: "claude-fable-5-2", efforts: ["low", "medium", "high", "xhigh", "max"]),
+        ModelChoice(id: "sonnet", name: "Sonnet 5.6", model: "claude-sonnet-5-6", efforts: ["low", "medium", "high", "xhigh", "max"]),
+        ModelChoice(id: "haiku", name: "Haiku 5.5", model: "claude-haiku-5-5", efforts: ["low", "medium", "high"]),
+        ModelChoice(id: "claude-opus-4-6", name: "Opus 4.6", model: "claude-opus-4-6", efforts: ["low", "medium", "high", "max"], isOlder: true)
+    ], best: "claude-opus-5-6", effort: "medium", hasUltracode: true)
     static let screen: String? = {
         guard let i = CommandLine.arguments.firstIndex(of: "-demo") else { return nil }
         let next = CommandLine.arguments.dropFirst(i + 1).first
@@ -79,11 +96,21 @@ enum Demo {
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls
             if screen == "calls-empty" { m.store.update { s in s.removeCalls(Set(s.calls.map(\.id))) } }
-        case "info", "info-edit", "info-emoji", "info-crop", "info-pins", "info-photos", "info-calls", "info-files", "info-all-files":
+        case "info", "info-tuning", "info-edit", "info-emoji", "info-crop", "info-pins", "info-photos", "info-calls", "info-files", "info-all-files":
             m.chat = site
             if screen != "info-files" { for id in ["m1", "m2", "m4"] { m.setPinned(true, message: id, in: site) } }
             if ["info-pins", "info-photos"].contains(screen) { InfoDemo.fill(m, site) }
             if screen == "info" { m.store.update { if var i = $0.sessions[site] { i.isInBackground = true; $0.apply(.session(i)) } } }
+            if ["info", "info-tuning"].contains(screen) {
+                m.showDemoModels()
+                m.store.update {
+                    guard var i = $0.sessions[site] else { return }
+                    i.tuning = Tuning(model: "claude-opus-5-6", effort: "medium", ultracode: false)
+                    if screen == "info-tuning" { i.nextTuning = Tuning(model: "sonnet", ultracode: true) }
+                    $0.apply(.session(i))
+                }
+                if screen == "info-tuning" { act(site, "working", in: m) }
+            }
             if screen.hasSuffix("files") { fillFiles(m, site) }
             if screen == "info-calls" { m.mute(site, until: .distantFuture) }
         case "git", "git-long", "git-clean", "git-idle", "git-list", "info-git", "info-git-changes", "info-git-file":
@@ -96,6 +123,9 @@ enum Demo {
             if ["git", "git-list", "git-long"].contains(screen) { act(site, "working", in: m) }
             if screen == "git-list" { act(invoice, "steps", in: m) } else { m.chat = site }
         case "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
+        case "usage", "usage-high":
+            m.tab = .settings
+            m.showDemoUsage(usage(isHigh: screen == "usage-high"))
         case "typing", "typing-list":
             m.store.update { $0.apply(.session(SessionInfo(id: done, name: "Yedekleme betiği", project: "yedek", isEnabled: true, isOnline: true))) }
             act(done, "writing", in: m)

@@ -30,7 +30,11 @@ public protocol SessionStarter: Sendable {
     /// The account that `claude` itself uses. Nil: it is not signed in.
     func ownAccount(claude: String?) async -> String?
     /// Runs the session without the app, until `stop`.
-    func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem)
+    func run(id: String, folder: String, claude: String, permissions: PermissionMode, tuning: Tuning, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem)
+    /// Asks Claude Code what there is. Nil: it did not say.
+    func models(claude: String) async -> ModelOptions?
+    /// The limits of the account that `claude` uses.
+    func usage(claude: String) async -> AccountUsage?
     /// False: it does not run, or did not take it.
     func setPermissions(_ mode: PermissionMode, of id: String) -> Bool
     func reloadPlugins(of id: String) -> Bool
@@ -272,9 +276,11 @@ public struct ClaudeDesktop: SessionStarter {
         return s.email ?? ""
     }
 
-    public func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
-        try BackgroundSessions.shared.run(id: id, folder: folder, claude: claude, permissions: permissions, onEnd: onEnd)
+    public func run(id: String, folder: String, claude: String, permissions: PermissionMode, tuning: Tuning, onEnd: @escaping @Sendable (Int32) -> Void) async throws(StartProblem) {
+        try BackgroundSessions.shared.run(id: id, folder: folder, claude: claude, permissions: permissions, tuning: tuning, onEnd: onEnd)
     }
+    public func models(claude: String) async -> ModelOptions? { await ModelList.read(claude: claude) }
+    public func usage(claude: String) async -> AccountUsage? { await UsageReader.read(claude: claude) }
     public func reloadPlugins(of id: String) -> Bool { BackgroundSessions.shared.reloadPlugins(of: id) }
     public func setPermissions(_ mode: PermissionMode, of id: String) -> Bool { BackgroundSessions.shared.setPermissions(mode, of: id) }
     public func isRunning(_ id: String) -> Bool { BackgroundSessions.shared.isRunning(id) }

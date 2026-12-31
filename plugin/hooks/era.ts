@@ -1,6 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { Activity } from './activity'
+import type { Tuning, TuningOrder } from './tuning'
 
 export type Verdict = 'allow' | 'deny' | 'answer' | 'instruct'
 
@@ -63,7 +64,12 @@ export type Commands = {
   /** `by: 'chat'`: a message from the phone's chat was taken as the answer. */
   cancel: [({ requestId: string } | { sessionId: string }) & { reason: 'resolvedLocally' | 'cancelled'; by?: 'chat' }, object]
   /** `urgent`: waiting messages that Claude shall read now, whatever it does. */
-  inbox: [{ sessionId: string; timeoutMs: number }, { messages: InboxMessage[]; urgent?: string[] }]
+  /** `tuning`: what the user has chosen on the phone for this session. An older service never sends it. */
+  inbox: [{ sessionId: string; timeoutMs: number }, { messages: InboxMessage[]; urgent?: string[]; tuning?: TuningOrder }]
+  /** How much of its limits the account has used, by the last answer that the session got. `isOld`: that was before now. An older service does not know it. */
+  usage: [{ sessionId: string; account?: string; limits: { kind: string; percentUsed: number; resetsAt?: string }[]; isOld?: true }, object]
+  /** What the session works with. `done`: the order that it has carried out, `problem`: what of it did not work. An older service does not know it. */
+  tuning: [{ sessionId: string; done?: string; problem?: string } & Tuning, object]
   /**
    * Claude's own words for the chat on the phone. They ask nothing and never ring. `isLast`: the end of a turn.
    * `isNote`: not Claude's words but something about the session, shown between the messages. An older service shows it as a message.
@@ -137,7 +143,7 @@ function refusal(stdout: string): string | undefined {
 }
 
 /** Nothing in a hook waits for these, and a slow service must not keep a finished turn open. */
-const IN_BACKGROUND = ['activity', 'message', 'ack']
+const IN_BACKGROUND = ['activity', 'message', 'ack', 'tuning', 'usage']
 const TIMEOUT_MS = 20_000
 
 /** `runLong` for a command that should be short. */
@@ -211,7 +217,7 @@ export async function cancelRequest($: EngineInterface, requestId: string, reaso
 export const isOpen = ({ failure, reason }: Reply<unknown>) => failure === 'down' || (failure !== undefined && failure !== 'unpaired' && reason === undefined && !service.isOld)
 
 /** Repeats a command that the service knows again by its id until it is taken or refused; bridges a restart for about an hour. */
-export async function insist<C extends 'message' | 'ack'>($: EngineInterface, command: C, input: Commands[C][0]) {
+export async function insist<C extends 'message' | 'ack' | 'tuning'>($: EngineInterface, command: C, input: Commands[C][0]) {
   let reply = await era($, command, input)
   for (let tries = 1; isOpen(reply) && tries < 270; tries++) {
     await rest($, tries)

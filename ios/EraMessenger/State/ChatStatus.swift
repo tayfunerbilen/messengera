@@ -141,6 +141,13 @@ struct ChatStatus: Equatable, Sendable {
         default: false
         }
     }
+    /// A turn goes on, also while it waits for the user.
+    var isInTurn: Bool {
+        switch kind {
+        case .writing, .working, .waitingForModel, .compacting, .waitingForYou, .waitingAtMac: true
+        default: false
+        }
+    }
     var presence: Avatar.Presence { isWorking ? .working : isOnline ? .online : .offline }
     /// Nothing goes on before the user does something. VoiceOver tells it at once.
     var needsUser: Bool {

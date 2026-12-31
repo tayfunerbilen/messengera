@@ -33,16 +33,16 @@ enum Tools {
     struct Output: Sendable { var status: Int32; var out: Data; var err: Data; var timedOut = false }
 
     /// Runs a program without a shell. Never throws: a failed start is status -1. It ends with the task that waits for it.
-    static func run(_ path: String, _ args: [String], env: [String: String] = [:], folder: URL? = nil, timeout: TimeInterval) async -> Output {
+    static func run(_ path: String, _ args: [String], env: [String: String] = [:], folder: URL? = nil, input: Data? = nil, timeout: TimeInterval) async -> Output {
         let isUnwanted = Flag(), running = Box<Process?>(nil), lock = NSLock()
         return await withTaskCancellationHandler { await withCheckedContinuation { done in
             DispatchQueue.global().async {
-                let p = Process(), out = Pipe(), err = Pipe()
+                let p = Process(), out = Pipe(), err = Pipe(), given = input.map { _ in Pipe() }
                 p.executableURL = URL(fileURLWithPath: path)
                 p.arguments = args
                 p.currentDirectoryURL = folder
                 p.environment = environment(for: path).merging(env) { $1 }
-                p.standardInput = FileHandle.nullDevice
+                p.standardInput = given ?? FileHandle.nullDevice
                 p.standardOutput = out
                 p.standardError = err
                 // `waitUntilExit` can miss the end of the child when many processes run at once.
@@ -55,6 +55,12 @@ enum Tools {
                         running.value = p
                     }
                 } catch { return done.resume(returning: Output(status: -1, out: Data(), err: Data())) }
+                if let input, let to = given?.fileHandleForWriting {
+                    // Without it a program that ends early would take this one with it.
+                    _ = fcntl(to.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    try? to.write(contentsOf: input)
+                    try? to.close()
+                }
                 let late = Flag()
                 let timer = DispatchWorkItem { late.set(); p.terminate(); usleep(500_000); if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)

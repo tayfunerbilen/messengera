@@ -171,7 +171,7 @@ public struct CLI: Sendable {
             Terminal.out(String(decoding: (try? EraJSON.encode(["error": message])) ?? Data("{}".utf8), as: UTF8.self))
             return code
         }
-        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack", "reload", "starts"].contains(args[0]) else {
+        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack", "reload", "starts", "tuning", "usage"].contains(args[0]) else {
             return fail("Kullanım: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts", Code.error)
         }
         guard var input = try? EraJSON.decode(JSONValue.self, from: FileHandle.standardInput.readDataToEndOfFile()), case .object = input else {

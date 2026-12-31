@@ -54,6 +54,8 @@ declare module 'claude-code' {
       turn: string | null
       /** A slash command from the phone that waits or runs. `/reload-plugins` ends the copy of this plugin that started it. */
       command: { id: string; name: string } | null
+      /** What Claude works with, as far as it is known. Not kept for a new process: that one begins with its own. */
+      tuning: { model?: string; effort?: string; ultracode?: boolean } | null
       /** A usage limit whose end is known. `isOwed`: it ended a turn before the user's words got an answer. Kept with the conversation. */
       limit: { until: number; since: number; isOwed?: boolean } | null
     }

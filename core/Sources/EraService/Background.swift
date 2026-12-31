@@ -12,13 +12,14 @@ final class BackgroundSessions: @unchecked Sendable {
 
     func isRunning(_ id: String) -> Bool { lock.withLock { children[id]?.process.isRunning == true } }
 
-    func run(id: String, folder: String, claude: String, permissions: PermissionMode, onEnd: @escaping @Sendable (Int32) -> Void) throws(StartProblem) {
+    func run(id: String, folder: String, claude: String, permissions: PermissionMode, tuning: Tuning, onEnd: @escaping @Sendable (Int32) -> Void) throws(StartProblem) {
         let p = Process(), input = Pipe()
         p.executableURL = URL(fileURLWithPath: claude)
         // What needs a permission is asked: by the plugin on the phone. Nobody else answers, so without the phone it waits.
         // The option with "allow" switches nothing off. Without it the user could not choose that later for a running chat.
         p.arguments = ["-p", "--resume", id, "--permission-mode", permissions.name, "--allow-dangerously-skip-permissions", "--permission-prompt-tool", "stdio",
                        "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+            + (tuning.model.map { ["--model", $0] } ?? []) + (tuning.effort.map { ["--effort", $0] } ?? [])
         p.currentDirectoryURL = URL(fileURLWithPath: folder)
         p.environment = Tools.environment(for: claude)
         p.standardInput = input
@@ -103,7 +104,7 @@ extension Service {
         // After a crash of this service the older process may still be finishing its turn. Two would write into one conversation.
         while let p = session(id)?.process, deps.process(p.id) == p { try? await Task.sleep(for: .milliseconds(500)) }
         guard state.background?[id] != nil, !deps.starter.isRunning(id) else { return }
-        try await deps.starter.run(id: id, folder: s.cwd, claude: claude, permissions: session(id)?.info.permissions ?? .ask) { [weak self] status in
+        try await deps.starter.run(id: id, folder: s.cwd, claude: claude, permissions: session(id)?.info.permissions ?? .ask, tuning: beginTuning(id)) { [weak self] status in
             Task { await self?.backgroundEnded(id, status) }
         }
     }

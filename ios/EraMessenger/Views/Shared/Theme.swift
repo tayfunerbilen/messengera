@@ -27,6 +27,8 @@ extension Color {
     /// A session that can be reached.
     static let presence = Color("Presence")
     static let presenceOff = Color("PresenceOff")
+    /// As Claude itself shows it.
+    static let ultracode = Color("Ultracode")
     /// The part of a voice message that was not played yet.
     static let waveOwn = Color("WaveOwn")
     static let waveTheirs = Color("WaveTheirs")

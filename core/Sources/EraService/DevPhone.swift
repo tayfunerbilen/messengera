@@ -21,7 +21,8 @@ actor DevPhone {
       {"cmd":"tap","requestId":"…","verdict":"allow","choiceId":"…","answers":{"q":["a"]},"text":"…","biometric":true}
                                            without requestId: the newest open request; "actionHash" and "decisionId" override
       {"cmd":"chat","sessionId":"…","text":"…","requestId":"…","quote":"<message id>","quoteText":"…","image":"/path.png"}
-      {"cmd":"start","name":"<new project>","text":"…","messageId":"<data folder of the copy of Claude>","verdict":"ask|auto|bypass"}   {"cmd":"openOnMac","sessionId":"…"}
+      {"cmd":"start","name":"<new project>","text":"…","messageId":"<data folder of the copy of Claude>","verdict":"ask|auto|bypass","model":"best","effort":"low","ultracode":true}   {"cmd":"openOnMac","sessionId":"…"}
+      {"cmd":"tune","sessionId":"…","model":"opus","effort":"high","ultracode":false}   {"cmd":"models"}   {"cmd":"usage"}
       {"cmd":"voice","sessionId":"…","wav":"/path.wav"}   or "text": a voice message
       {"cmd":"call","sessionId":"…","requestId":"…"}      the user calls; without requestId just to talk
       {"cmd":"settings","sessionId":"…","name":"…","pinned":true}
@@ -40,8 +41,8 @@ actor DevPhone {
     private struct Command: Decodable {
         var cmd: String
         var id: JSONValue?
-        var url, reason, wav, text, requestId, verdict, choiceId, sessionId, attachmentId, actionHash, decisionId, callId, messageId, quote, quoteText, image, name: String?
-        var pinned, over, live: Bool?
+        var url, reason, wav, text, requestId, verdict, choiceId, sessionId, attachmentId, actionHash, decisionId, callId, messageId, quote, quoteText, image, name, model, effort: String?
+        var pinned, over, live, ultracode: Bool?
         var answers: [String: [String]]?
         var biometric: Bool?
         var turn: Int?
@@ -237,7 +238,8 @@ actor DevPhone {
             return ["messageId": .string(m.id)]
         case "start":
             // "name" is the new project, "messageId" the copy of Claude.
-            let r = StartRequest(projectId: nil, projectName: c.name, appId: c.messageId, text: c.text ?? "", permissions: c.verdict.flatMap(PermissionMode.init))
+            let r = StartRequest(projectId: nil, projectName: c.name, appId: c.messageId, text: c.text ?? "", permissions: c.verdict.flatMap(PermissionMode.init),
+                                 tuning: c.model == nil && c.effort == nil && c.ultracode == nil ? nil : Tuning(model: c.model, effort: c.effort, ultracode: c.ultracode))
             try await send(.startQuery)
             try await send(.start(r))
             return ["sessionId": .string(r.id)]
@@ -252,6 +254,16 @@ actor DevPhone {
         case "git":
             guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
             try await send(.gitQuery(GitQuery(sessionId: s, path: c.name)))
+            return [:]
+        case "usage":
+            try await send(.usageQuery)
+            return [:]
+        case "models":
+            try await send(.modelQuery)
+            return [:]
+        case "tune":
+            guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
+            try await send(.setTuning(TuningChange(sessionId: s, tuning: Tuning(model: c.model, effort: c.effort, ultracode: c.ultracode))))
             return [:]
         case "openOnMac":
             guard let s = c.sessionId else { throw EraFailure("sessionId is required") }

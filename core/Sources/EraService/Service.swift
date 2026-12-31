@@ -18,7 +18,8 @@ public struct InboxReply: Codable, Sendable, Equatable {
     public var messages: [InboxMessage] = []
     /// Messages handed out earlier that the user wants read before the present step is over.
     public var urgent: [String]?
-    var isEmpty: Bool { messages.isEmpty && urgent == nil }
+    public var tuning: TuningOrder?
+    var isEmpty: Bool { messages.isEmpty && urgent == nil && tuning == nil }
 }
 
 /// The one place that owns requests, sessions, chat and calls. Changes happen in synchronous steps on this actor;
@@ -105,6 +106,13 @@ public actor Service {
     var heard: [String: String] = [:]
     /// Messages the user wants read now, until the session has been told.
     private var urgent: Set<String> = []
+    /// Orders that a session has got and not confirmed yet.
+    var givenTunings: [String: String] = [:]
+    var modelsReadAt: Millis?
+    /// When the phone asked last, and when Claude Code answered last.
+    var usageAskedAt, usageReadAt: Millis?
+    var isReadingUsage = false
+    var modelReading: Task<ModelOptions?, Never>?
     /// Requests that are being made, by the id that the caller gave them.
     private var making: [String: (task: Task<String, any Error>, callers: Int)] = [:]
     /// When Claude last wrote to each chat, and when the phone last made a sound for it.
@@ -348,8 +356,11 @@ public actor Service {
         case .openOnMac(let r): openOnMac(r.sessionId)
         case .stepQuery(let q): tellStep(q)
         case .gitQuery(let q): tellGit(q)
+        case .setTuning(let c): setTuning(c.tuning, of: c.sessionId)
+        case .modelQuery: Task { await self.tellModels() }
+        case .usageQuery: Task { await self.tellUsage() }
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .modelOptions, .usageReport: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         }
@@ -914,9 +925,12 @@ public actor Service {
                 // They write on the Mac, or have just asked for calls.
                 if isHere || isOn && !$0.info.isEnabled { $0.putOffUntil = nil }
                 $0.info.isEnabled = isOn
+                if !isOn { $0.info.nextTuning = nil; $0.tuningOrder = nil }
                 $0.setAway(nil, at: now)
                 if let given, !given.isEmpty, !hasName.contains(id) { $0.setOwnName(given) }
             }
+            // A new copy of the plugin does not know what the last one was told.
+            givenTunings[id] = nil
             if isLeaving { goAway(id, .closed) } else if !isOn { rest(id) } else if online { updateWorking(id, working) }
             // The plugin has no time for a second command. After a reload it comes back, and if not, its silence tells.
             if isLeaving, endReason != nil { try cancel(requestId: nil, sessionId: id, reason: .cancelled) }
@@ -1242,7 +1256,7 @@ public actor Service {
         let messages = takeInbox(sessionId)
         let hurried = state.inbox.filter { $0.sessionId == sessionId && $0.handedOutAt != nil && urgent.contains($0.messageId) }.map(\.messageId)
         urgent.subtract(hurried)
-        return InboxReply(messages: messages, urgent: hurried.isEmpty ? nil : hurried)
+        return InboxReply(messages: messages, urgent: hurried.isEmpty ? nil : hurried, tuning: takeTuning(sessionId))
     }
 
     func feedInbox(_ sessionId: String) {

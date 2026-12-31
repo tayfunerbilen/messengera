@@ -92,6 +92,8 @@ struct StoredSession: Codable, Sendable {
     var away: SessionAbsence?
     /// Claude Code itself, for the case that it ends while this service is not running.
     var process: ProcessMark?
+    /// Of `info.nextTuning`: the session says with it that it has done that.
+    var tuningOrder: String?
 
     /// `/callme off` stands above everything else.
     mutating func setAway(_ reason: SessionAbsence.Reason?, at t: Millis) {
@@ -180,6 +182,10 @@ struct ServiceState: Codable, Sendable {
     var madeFolders: [String]?
     /// Sessions that Claude Code runs under this service, with the data folder of the copy of Claude that was chosen for them ("" for none).
     var background: [String: String]?
+    /// As Claude Code named them last.
+    var models: ModelOptions?
+    /// The account of `claude` first.
+    var usage: [AccountUsage]?
 
     static let maxMessages = 400
     static let maxClosed = 40
