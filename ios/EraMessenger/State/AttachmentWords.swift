@@ -17,12 +17,12 @@ extension Attachment {
         let shown = String(String.UnicodeScalarView(last.unicodeScalars.filter {
             $0 == "\u{200D}" || ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)
         })).trimmed
-        return shown.allSatisfy { $0 == "." } ? "Dosya" : shown
+        return shown.allSatisfy { $0 == "." } ? Self.anyWord : shown
     }
 
     /// The name of a copy for players and other apps, which look at the extension.
     var fileName: String {
-        let name = title.hasPrefix(".") ? "Dosya" + title : title
+        let name = title.hasPrefix(".") ? Self.anyWord + title : title
         let parts = name as NSString, fitting = extensions
         var stem = parts.deletingPathExtension, end = parts.pathExtension
         if end.isEmpty || kind != .file && !fitting.contains(end.lowercased()) { end = fitting.first ?? end }
@@ -40,10 +40,10 @@ extension Attachment {
         }
     }
 
-    /// "PDF · 1,2 MB"
+    /// "PDF · 1.2 MB"
     var details: String {
         let end = (fileName as NSString).pathExtension
-        let size = Int64(size).formatted(.byteCount(style: .file).locale(Locale(identifier: "tr_TR")))
+        let size = Int64(size).formatted(.byteCount(style: .file).locale(Language.formats))
         return (1...5).contains(end.count) ? "\(end.uppercased(with: Locale(identifier: "en_US"))) · \(size)" : size
     }
 
@@ -68,31 +68,37 @@ extension Attachment {
 
     var word: String {
         switch kind {
-        case .image: "Fotoğraf"
-        case .video: "Video"
-        case .audio: "Ses kaydı"
-        case .file: "Dosya"
+        case .image: String(localized: "Photo")
+        case .video: String(localized: "Video")
+        case .audio: String(localized: "Audio")
+        case .file: Self.anyWord
         }
     }
+    static var anyWord: String { String(localized: "File") }
 
     /// Why it cannot be shown.
     func text(for failure: ImageStore.Failure) -> String {
-        let (its, it) = switch kind {
-        case .image: ("Fotoğrafın", "Fotoğraf")
-        case .video: ("Videonun", "Video")
-        case .audio: ("Ses kaydının", "Ses kaydı")
-        case .file: ("Dosyanın", "Dosya")
-        }
-        return switch failure {
-        case .gone: "\(its) süresi dolmuş"
-        case .unreadable: "\(it) açılamadı"
-        case .offline: "\(it) indirilemedi"
+        switch (kind, failure) {
+        case (.image, .gone): String(localized: "Photo no longer available")
+        case (.image, .unreadable): String(localized: "Couldn't open the photo")
+        case (.image, .offline): String(localized: "Couldn't download the photo")
+        case (.video, .gone): String(localized: "Video no longer available")
+        case (.video, .unreadable): String(localized: "Couldn't open the video")
+        case (.video, .offline): String(localized: "Couldn't download the video")
+        case (.audio, .gone): String(localized: "Audio no longer available")
+        case (.audio, .unreadable): String(localized: "Couldn't open the audio")
+        case (.audio, .offline): String(localized: "Couldn't download the audio")
+        case (.file, .gone): String(localized: "File no longer available")
+        case (.file, .unreadable): String(localized: "Couldn't open the file")
+        case (.file, .offline): String(localized: "Couldn't download the file")
         }
     }
 
+    static func place(_ word: String, _ number: Int, of count: Int) -> String { String(localized: "\(word) \(number) of \(count)") }
+
     /// In minutes and seconds, for VoiceOver.
     static func spoken(_ seconds: Double) -> String {
-        Duration.seconds(max(1, Int(seconds.rounded()))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(Locale(identifier: "tr_TR")))
+        Duration.seconds(max(1, Int(seconds.rounded()))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(Language.formats))
     }
 }
 
@@ -104,15 +110,15 @@ extension [Attachment] {
         return Set(map(\.kind)).count > 1 ? "paperclip" : first.kind != .file ? first.symbol : count > 1 ? "doc.on.doc" : "doc"
     }
 
-    /// One of several, for VoiceOver: "Video 2 / 3, 42 saniye".
+    /// One of several, for VoiceOver: "Video 2 of 3, 42 seconds".
     func spoken(_ index: Int) -> String {
-        let a = self[index], place = count > 1 ? "\(a.word) \(index + 1) / \(count)" : a.word
+        let a = self[index], place = count > 1 ? Attachment.place(a.word, index + 1, of: count) : a.word
         return a.durationMs == nil ? place : "\(place), \(Attachment.spoken(a.seconds))"
     }
 
     /// One word for all of them, in the middle of a sentence.
     var word: String {
         let kinds = Set(map(\.kind))
-        return (kinds.count == 1 ? self[0].word : "Dosya").lowercased(with: Locale(identifier: "tr_TR"))
+        return (kinds.count == 1 ? self[0].word : Attachment.anyWord).lowercased(with: Language.current.locale)
     }
 }

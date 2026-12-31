@@ -24,11 +24,11 @@ enum Tick: Equatable, Sendable, CaseIterable {
     /// For VoiceOver.
     var spoken: String {
         switch self {
-        case .onPhone: "gönderiliyor"
-        case .sent: "gönderildi"
-        case .onMac: "Mac'e ulaştı"
-        case .read: "okundu"
-        case .failed: "gönderilemedi"
+        case .onPhone: String(localized: "sending")
+        case .sent: String(localized: "sent")
+        case .onMac: String(localized: "delivered to your Mac")
+        case .read: String(localized: "read")
+        case .failed: String(localized: "not sent")
         }
     }
 }

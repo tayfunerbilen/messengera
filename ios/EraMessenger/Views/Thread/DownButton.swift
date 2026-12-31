@@ -15,8 +15,8 @@ struct DownButton: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: unread > 0 ? "En alta git, \(unread) yeni mesaj" : "En alta git"))
-        .accessibilityShowsLargeContentViewer { Label("En alta git", systemImage: "chevron.down") }
+        .accessibilityLabel(Text(verbatim: String(localized: "Scroll to the end") + (unread > 0 ? ", " + String(localized: "\(unread) new messages") : "")))
+        .accessibilityShowsLargeContentViewer { Label("Scroll to the end", systemImage: "chevron.down") }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .overlay(alignment: .top) {
             if unread > 0 { UnreadBadge(count: unread).visualEffect { badge, box in badge.offset(y: -box.size.height / 2) }.allowsHitTesting(false).accessibilityHidden(true) }

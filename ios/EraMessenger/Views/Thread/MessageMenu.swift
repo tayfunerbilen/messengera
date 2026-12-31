@@ -17,29 +17,29 @@ struct MessageMenu: View {
 
     var body: some View {
         if message.isFailed {
-            if MessageFailure(message).canResend, model.store.canSend(message.sessionId) { Button("Yeniden gönder", systemImage: "arrow.clockwise") { model.resend(message) } }
+            if MessageFailure(message).canResend, model.store.canSend(message.sessionId) { Button("Send again", systemImage: "arrow.clockwise") { model.resend(message) } }
             copy
             Divider()
-            Button("Sil", systemImage: "trash", role: .destructive) { model.delete(message) }
+            Button("Delete", systemImage: "trash", role: .destructive) { model.delete(message) }
         } else {
-            Button("Yanıtla", systemImage: "arrowshape.turn.up.left") { model.reply(to: message) }
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { model.reply(to: message) }
             copy
             share
             if message.author != .user { SaveButtons(files: shown) }
             Divider()
             if model.store.thread(message.sessionId).pinned.contains(where: { $0.id == message.id }) {
-                Button("Sabitlemeyi kaldır", systemImage: "pin.slash") { model.setPinned(false, message: message.id, in: message.sessionId) }
+                Button("Unpin message", systemImage: "pin.slash") { model.setPinned(false, message: message.id, in: message.sessionId) }
             } else {
-                Button("Sabitle", systemImage: "pin") { model.setPinned(true, message: message.id, in: message.sessionId) }
+                Button("Pin message", systemImage: "pin") { model.setPinned(true, message: message.id, in: message.sessionId) }
             }
         }
     }
 
     @ViewBuilder private var copy: some View {
         if !photos.isEmpty {
-            Button("Kopyala", systemImage: "doc.on.doc") { Task { await copyPhotos() } }
+            Button("Copy", systemImage: "doc.on.doc") { Task { await copyPhotos() } }
         } else if !text.isEmpty {
-            Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
         }
     }
 
@@ -47,7 +47,7 @@ struct MessageMenu: View {
         if !shown.isEmpty {
             ShareFilesButton(files: shown)
         } else if !text.isEmpty {
-            ShareLink(item: text) { Label("Paylaş", systemImage: "square.and.arrow.up") }
+            ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
         }
     }
 
@@ -69,10 +69,10 @@ struct SaveButtons: View {
     var body: some View {
         let visual = files.filter(\.isVisual), others = files.filter { !$0.isVisual }
         if !visual.isEmpty {
-            Button("Fotoğraflar'a kaydet", systemImage: "square.and.arrow.down") { Task { await Handover.saveToPhotos(visual, from: model.images) } }
+            Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await Handover.saveToPhotos(visual, from: model.images) } }
         }
         if !others.isEmpty {
-            Button("Dosyalar'a kaydet", systemImage: "folder") { Task { await Handover.saveToFiles(others, from: model.images) } }
+            Button("Save to Files", systemImage: "folder") { Task { await Handover.saveToFiles(others, from: model.images) } }
         }
     }
 }
@@ -82,7 +82,7 @@ struct ShareFilesButton: View {
     let files: [Attachment]
 
     var body: some View {
-        Button("Paylaş", systemImage: "square.and.arrow.up") { Task { await Handover.share(files, from: model.images) } }
+        Button("Share", systemImage: "square.and.arrow.up") { Task { await Handover.share(files, from: model.images) } }
     }
 }
 
@@ -95,10 +95,10 @@ struct FailureDialog: ViewModifier {
     func body(content: Content) -> some View {
         let failure = MessageFailure(message)
         content.confirmationDialog(Text(verbatim: failure.title), isPresented: $isPresented, titleVisibility: .visible) {
-            if failure.canResend, model.store.canSend(message.sessionId) { Button("Yeniden gönder") { model.resend(message) } }
-            if !message.text.isEmpty { Button("Kopyala") { UIPasteboard.general.string = message.text } }
-            Button("Sil", role: .destructive) { model.delete(message) }
-            Button("Vazgeç", role: .cancel) {}
+            if failure.canResend, model.store.canSend(message.sessionId) { Button("Send again") { model.resend(message) } }
+            if !message.text.isEmpty { Button("Copy") { UIPasteboard.general.string = message.text } }
+            Button("Delete", role: .destructive) { model.delete(message) }
+            Button("Cancel", role: .cancel) {}
         }
     }
 }

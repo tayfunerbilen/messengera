@@ -10,24 +10,24 @@ struct MacView: View {
     var body: some View {
         List {
             Section {
-                row("Sunucu", model.link.serverState)
+                row("Server", model.link.serverState)
                 row("Mac", model.link.macState)
-                row("Uygulama kapalıyken arama", model.hasVoIPToken ? "Açık" : "Kapalı")
-                row("Sürüm", AppModel.version)
+                row("Calls while the app is closed", model.hasVoIPToken ? String(localized: "On") : String(localized: "Off"))
+                row("Version", AppModel.version)
             }
             Section {
                 Button(role: .destructive) { isAsking = true } label: {
                     HStack {
-                        Text("Mac'i kaldır").foregroundStyle(Color.danger)
+                        Text("Remove Mac").foregroundStyle(Color.danger)
                         Spacer()
                         if isRemoving { ProgressView() }
                     }
                 }
-                .confirmationDialog("Mac kaldırılsın mı?", isPresented: $isAsking, titleVisibility: .visible) {
-                    Button("Kaldır", role: .destructive, action: remove)
-                    Button("Vazgeç", role: .cancel) {}
+                .confirmationDialog("Remove this Mac?", isPresented: $isAsking, titleVisibility: .visible) {
+                    Button("Remove", role: .destructive, action: remove)
+                    Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Sohbetler bu iPhone'dan silinir.")
+                    Text("Your chats will be deleted from this iPhone.")
                 }
             }
         }
@@ -62,12 +62,12 @@ extension AppModel {
 extension RelayLink {
     var macState: String {
         switch problem {
-        case nil: "Bağlı"
-        case .noNetwork: "İnternet yok"
-        case .connecting: "Bağlanıyor…"
-        case .macOffline: "Çevrimdışı"
-        case .refused: "Bağlantı kesildi"
+        case nil: String(localized: "Connected")
+        case .noNetwork: String(localized: "No internet")
+        case .connecting: String(localized: "Connecting…")
+        case .macOffline: String(localized: "Offline")
+        case .refused: String(localized: "Disconnected")
         }
     }
-    var serverState: String { status == .connected && hasNetwork ? "Bağlı" : macState }
+    var serverState: String { status == .connected && hasNetwork ? String(localized: "Connected") : macState }
 }

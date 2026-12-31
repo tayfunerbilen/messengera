@@ -89,7 +89,7 @@ public final class KeepAwake: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if on, id == 0 {
             IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "Messengera: sohbet telefondan ulaşılabilir" as CFString, &id)
+                                        tx("Messengera: a chat can be reached from the phone", tr: "Messengera: sohbet telefondan ulaşılabilir") as CFString, &id)
         } else if !on, id != 0 {
             IOPMAssertionRelease(id)
             id = 0

@@ -96,7 +96,7 @@ struct SoundTrack: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel(Text(verbatim: "\(title.map { "Ses kaydı, \($0)" } ?? "Sesli mesaj"), \(Attachment.spoken(seconds))"))
+        .accessibilityLabel(Text(verbatim: "\(title.map { String(localized: "Audio, \($0)") } ?? String(localized: "Voice message")), \(Attachment.spoken(seconds))"))
         .accessibilityValue(Text(verbatim: failure?.text ?? (isUnderWay ? CallTime.clock(Int(player.position(id))) : "")))
         .accessibilityAddTraits([.isButton, .startsMediaSession])
         .accessibilityAction { player.toggle(id, title: title, load: load) }
@@ -104,7 +104,7 @@ struct SoundTrack: View {
             let step = direction == .increment ? 5.0 : -5
             player.seek(id, to: (player.position(id) + step) / max(seconds, 1), of: seconds)
         }
-        .accessibilityAction(named: Text(verbatim: "Hız: \(SpeedButton.name(player.rate(id, isFile: title != nil)))")) { player.nextRate(id, isFile: title != nil) }
+        .accessibilityAction(named: Text("Speed: \(SpeedButton.name(player.rate(id, isFile: title != nil)))")) { player.nextRate(id, isFile: title != nil) }
     }
 
     private var player: VoicePlayer { model.player }
@@ -139,7 +139,7 @@ struct PlayButton: View {
         .buttonStyle(.plain)
         .disabled(!isUsable)
         .opacity(isUsable ? 1 : 0.4)
-        .accessibilityLabel(player.isPlaying(id) ? "Duraklat" : "Oynat")
+        .accessibilityLabel(player.isPlaying(id) ? "Pause" : "Play")
     }
 
     /// A call has the sound for itself.
@@ -272,7 +272,7 @@ struct SpeedButton: View {
         .buttonStyle(.plain)
     }
 
-    static func name(_ rate: Float) -> String { Double(rate).formatted(.number.locale(Locale(identifier: "tr_TR"))) }
+    static func name(_ rate: Float) -> String { Double(rate).formatted(.number.locale(Language.formats)) }
 }
 
 /// Loudness as bars; the part that was played is coloured.

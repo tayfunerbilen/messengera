@@ -1,10 +1,11 @@
 import EraCore
 
 /// Do words sound finished? Decides how long the phone waits after the last sound, so a wrong "yes" cuts somebody off and a wrong "no" costs half a second.
-/// Turkish helps: a sentence ends with its verb, and what still needs one carries a case ending or joins something on.
+/// Turkish helps (English has its own rules in `English`): a sentence ends with its verb, and what still needs one carries a case ending or joins something on.
 enum Completeness {
     /// Nil when nobody can say.
     static func of(_ text: String, choices: [Choice] = []) -> Bool? {
+        if Lexicon.isEnglish(text) { return English.isComplete(text, choices: choices) }
         let words = Text.words(text)
         guard let last = words.last else { return nil }
         // Whisper writes three dots, a comma or a dash when the voice stays up.
@@ -20,6 +21,7 @@ enum Completeness {
 
     /// Whoever tells something in several sentences pauses behind finished ones. Only a question, an order or a closing word asks for an answer.
     static func handsOver(_ text: String) -> Bool {
+        if Lexicon.isEnglish(text) { return English.handsOver(text) }
         guard Text.words(text).count >= 14, let sentence = Text.sentences(text).last, let last = Text.words(sentence).last else { return true }
         return Text.trimmed(text).hasSuffix("?") || orders.contains(last) || Lexicon.closes(text) || Text.matches(last, "^(m[iu](sin|sun|yim|yum|yiz|yuz|siniz|sunuz|ydi|ydu)?|\\w{2,}(alim|elim|sana|sene)|istiyorum|isterim|lazim|lutfen|tamam|olur|evet|hayir)$")
     }

@@ -353,11 +353,11 @@ enum CardPhase: Equatable, Sendable {
         switch r.status {
         case .open:
             if r.expiresAt <= now {
-                self = .closed(.init(text: "Süresi doldu", symbol: "clock.badge.xmark", tone: .neutral))
+                self = .closed(.init(text: String(localized: "Expired"), symbol: "clock.badge.xmark", tone: .neutral))
             } else if let sent {
                 switch sent.receipt?.result {
                 case nil where sent.isChanging == true:
-                    self = .open(notice: "Önceki cevabın henüz ulaşmadı.")
+                    self = .open(notice: String(localized: "Your last answer hasn't arrived yet."))
                 case nil: self = .sent(sent.verdict, at: sent.sentAt)
                 case .accepted: self = .closed(Self.result(sent.verdict, r.outcome))
                 case .rejected: self = .open(notice: sent.receipt?.message)
@@ -371,18 +371,18 @@ enum CardPhase: Equatable, Sendable {
             self = .closed(Self.result(sent?.receipt?.result == .accepted ? sent?.verdict : nil, r.outcome))
         case .resolvedLocally:
             // The Mac says so when the answer came from somewhere else, such as the chat.
-            self = .closed(.init(text: r.outcome ?? "Mac'te cevaplandı", symbol: r.outcome == nil ? "desktopcomputer" : "text.bubble", tone: .neutral))
-        case .expired: self = .closed(.init(text: "Süresi doldu", symbol: "clock.badge.xmark", tone: .neutral))
-        case .cancelled: self = .closed(.init(text: "Artık cevap beklemiyor", symbol: "xmark.circle", tone: .neutral))
+            self = .closed(.init(text: r.outcome ?? String(localized: "Answered on your Mac"), symbol: r.outcome == nil ? "desktopcomputer" : "text.bubble", tone: .neutral))
+        case .expired: self = .closed(.init(text: String(localized: "Expired"), symbol: "clock.badge.xmark", tone: .neutral))
+        case .cancelled: self = .closed(.init(text: String(localized: "No longer waiting for an answer"), symbol: "xmark.circle", tone: .neutral))
         }
     }
 
     private static func result(_ verdict: Decision.Verdict?, _ outcome: String?) -> Closed {
         let plain = switch verdict {
-        case .allow: "Onayladın"
-        case .deny: "Reddettin"
-        case .answer, .instruct: "Cevapladın"
-        case nil: "Cevaplandı"
+        case .allow: String(localized: "You approved")
+        case .deny: String(localized: "You declined")
+        case .answer, .instruct: String(localized: "You answered")
+        case nil: String(localized: "Answered")
         }
         let text = outcome ?? plain
         return verdict == .deny
@@ -402,16 +402,16 @@ enum Answer: Equatable, Sendable {
 extension EraRequest {
     /// The Mac gives a label only for yes or no questions below high risk; checked again, because the button must not promise less than it does.
     var yesTitle: String {
-        if risk == .high || kind == .plan { return "Onayla" }
+        if risk == .high || kind == .plan { return String(localized: "Approve") }
         if let yesLabel, !yesLabel.isEmpty { return yesLabel }
-        return kind == .permission ? "İzin ver" : "Evet"
+        return kind == .permission ? String(localized: "Allow") : String(localized: "Yes")
     }
 
     /// A decision in the words of the button that made it.
     func words(for d: Decision) -> String {
         switch d.verdict {
-        case .allow: risk == .high || kind == .plan ? "Onaylıyorum" : yesTitle
-        case .deny: d.text ?? "Hayır"
+        case .allow: risk == .high || kind == .plan ? String(localized: "I approve") : yesTitle
+        case .deny: d.text ?? String(localized: "No")
         case .instruct: d.text ?? ""
         case .answer:
             choices.first { $0.id == d.choiceId }?.label
@@ -488,6 +488,6 @@ extension String {
 }
 
 extension EraRequest {
-    /// Whether two buttons can answer this. A session that merely stopped takes words: "Evet" may mean nothing to its last sentence.
+    /// Whether two buttons can answer this. A session that merely stopped takes words: "Yes" may mean nothing to its last sentence.
     var takesYesNo: Bool { choices.isEmpty && questions.isEmpty && kind != .stopped }
 }

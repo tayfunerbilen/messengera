@@ -14,8 +14,10 @@ struct ChangeCount: View {
         .monospacedDigit()
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(added) satır eklendi, \(removed) satır silindi")
+        .accessibilityLabel(Text(verbatim: Self.spoken(added, removed)))
     }
+
+    static func spoken(_ added: Int, _ removed: Int) -> String { String(localized: "\(added) lines added") + ", " + String(localized: "\(removed) lines removed") }
 }
 
 /// Behind the status in the header: the branch, and what is not committed.
@@ -24,8 +26,8 @@ struct GitGlance: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            Text(verbatim: git.branch ?? "dal yok").truncationMode(.middle)
-            if git.added + git.removed > 0 { ChangeCount(added: git.added, removed: git.removed) } else if git.files > 0 { Text("\(git.files) dosya").fixedSize() }
+            Text(verbatim: git.branch ?? String(localized: "no branch")).truncationMode(.middle)
+            if git.added + git.removed > 0 { ChangeCount(added: git.added, removed: git.removed) } else if git.files > 0 { Text("\(git.files) files").fixedSize() }
         }
     }
 }
@@ -39,7 +41,7 @@ struct GitSection: View {
         Section {
             if let page = git.page.flatMap(URL.init) {
                 Link(destination: page) {
-                    row("Depo", "link") {
+                    row("Repository", "link") {
                         HStack(spacing: Space.s) {
                             Text(verbatim: page.path().trimmingPrefix("/").removingPercentEncoding ?? "").truncationMode(.middle)
                             Image(systemName: "arrow.up.right").imageScale(.small).accessibilityHidden(true)
@@ -47,22 +49,22 @@ struct GitSection: View {
                     }
                 }
                 .foregroundStyle(Color(.label))
-                .accessibilityHint("Tarayıcıda açar")
+                .accessibilityHint("Opens in your browser")
             }
-            row("Dal", "arrow.triangle.branch") { Text(verbatim: git.branch ?? "Yok").truncationMode(.middle) }
+            row("Branch", "arrow.triangle.branch") { Text(verbatim: git.branch ?? String(localized: "None")).truncationMode(.middle) }
             if git.files > 0 {
                 NavigationLink { GitChangesView(session: session) } label: {
-                    row("Değişiklikler", "plus.forwardslash.minus") {
+                    row("Changes", "plus.forwardslash.minus") {
                         HStack(spacing: Space.m) {
-                            Text("\(git.files) dosya")
+                            Text("\(git.files) files")
                             ChangeCount(added: git.added, removed: git.removed)
                         }
                     }
                 }
             } else {
-                row("Değişiklikler", "plus.forwardslash.minus") { Text("Yok") }
+                row("Changes", "plus.forwardslash.minus") { Text("None") }
             }
-            if let n = git.unpushed, n > 0 { row("Gönderilmemiş commit", "arrow.up.circle") { Text(verbatim: "\(n)") } }
+            if let n = git.unpushed, n > 0 { row("Unpushed commits", "arrow.up.circle") { Text(verbatim: "\(n)") } }
         }
     }
 
@@ -86,12 +88,12 @@ struct GitChangesView: View {
                     NavigationLink { GitFileView(path: change.path, session: session) } label: { GitChangeRow(change: change) }
                 }
             } footer: {
-                if git.files > git.changes.count { Text("ve \(git.files - git.changes.count) dosya daha").foregroundStyle(Color.meta) }
+                if git.files > git.changes.count { Text("and \(git.files - git.changes.count) more files").foregroundStyle(Color.meta) }
             }
         }
         .onCanvas()
-        .overlay { if git.files == 0 { ContentUnavailableView("Değişiklik yok", systemImage: "checkmark.circle", description: Text("Bütün dosyalar commit edilmiş.")) } }
-        .navigationTitle("Değişiklikler")
+        .overlay { if git.files == 0 { ContentUnavailableView("No changes", systemImage: "checkmark.circle", description: Text("All files are committed.")) } }
+        .navigationTitle("Changes")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -115,10 +117,10 @@ private struct GitChangeRow: View {
 
     private var word: String {
         switch change.kind {
-        case .new: "Yeni"
+        case .new: String(localized: "New")
         case .changed: ""
-        case .deleted: "Silindi"
-        case .renamed: "Adı değişti"
+        case .deleted: String(localized: "Deleted")
+        case .renamed: String(localized: "Renamed")
         }
     }
 }
@@ -136,9 +138,9 @@ struct GitFileView: View {
             if let detail, !detail.parts.isEmpty {
                 ScrollView { StepParts(parts: detail.parts, file: (path as NSString).pathExtension).padding(Space.xl) }
             } else if detail != nil {
-                ContentUnavailableView("Değişiklik yok", systemImage: "checkmark.circle", description: Text("Bu dosyada artık commit edilmemiş bir şey yok."))
+                ContentUnavailableView("No changes", systemImage: "checkmark.circle", description: Text("This file has no uncommitted changes anymore."))
             } else if isLate || !model.link.isMacReachable {
-                ContentUnavailableView { Label("Mac'ten cevap gelmedi", systemImage: "laptopcomputer.slash") } actions: { Button("Yeniden dene") { isLate = false } }
+                ContentUnavailableView { Label("Your Mac didn't answer", systemImage: "laptopcomputer.slash") } actions: { Button("Try again") { isLate = false } }
             } else {
                 ProgressView()
             }
@@ -183,6 +185,6 @@ private struct FollowsGit: ViewModifier {
 extension GitState {
     /// For VoiceOver.
     var spoken: String {
-        [branch.map { "\($0) dalı" }, files > 0 ? "\(files) dosya değişti, \(added) satır eklendi, \(removed) satır silindi" : nil].compactMap(\.self).joined(separator: ", ")
+        ([branch.map { String(localized: "branch \($0)") }] + (files > 0 ? [String(localized: "\(files) files changed"), ChangeCount.spoken(added, removed)] : [])).compactMap(\.self).joined(separator: ", ")
     }
 }

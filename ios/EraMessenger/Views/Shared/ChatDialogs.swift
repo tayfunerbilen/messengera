@@ -2,11 +2,11 @@ import SwiftUI
 
 extension View {
     func deleteChatDialog(_ chat: Binding<ChatRow?>, delete: @escaping (ChatRow) -> Void) -> some View {
-        confirmationDialog("Sohbet silinsin mi?", isPresented: chat.isSet, titleVisibility: .visible, presenting: chat.wrappedValue) { row in
-            Button("Sohbeti sil", role: .destructive) { delete(row) }
-            Button("Vazgeç", role: .cancel) {}
+        confirmationDialog("Delete this chat?", isPresented: chat.isSet, titleVisibility: .visible, presenting: chat.wrappedValue) { row in
+            Button("Delete chat", role: .destructive) { delete(row) }
+            Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Mesajlar bu iPhone'dan silinir.")
+            Text("The messages will be deleted from this iPhone.")
         }
     }
 
@@ -22,10 +22,10 @@ private struct RenameAlert: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: chat?.id, initial: true) { if let chat { name = chat.name } }
-            .alert("Adı değiştir", isPresented: $chat.isSet, presenting: chat) { row in
-                TextField("Ad", text: $name)
-                Button("Vazgeç", role: .cancel) {}
-                Button("Kaydet") { rename(row, name) }
+            .alert("Rename", isPresented: $chat.isSet, presenting: chat) { row in
+                TextField("Name", text: $name)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { rename(row, name) }
             }
     }
 }
@@ -41,9 +41,9 @@ struct MuteMenu: View {
 
     var body: some View {
         if isMuted {
-            Button("Sesi aç", systemImage: "bell") { set(nil) }
+            Button("Unmute", systemImage: "bell") { set(nil) }
         } else {
-            Menu("Sessize al", systemImage: "bell.slash") { MuteChoices(set: set) }
+            Menu("Mute notifications", systemImage: "bell.slash") { MuteChoices(set: set) }
         }
     }
 }
@@ -53,8 +53,8 @@ struct MuteChoices: View {
     let set: (Date) -> Void
 
     var body: some View {
-        Button("1 saat") { set(.now + 3600) }
-        Button("8 saat") { set(.now + 8 * 3600) }
-        Button("Her zaman") { set(.distantFuture) }
+        Button("1 hour") { set(.now + 3600) }
+        Button("8 hours") { set(.now + 8 * 3600) }
+        Button("Always") { set(.distantFuture) }
     }
 }

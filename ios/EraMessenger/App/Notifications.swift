@@ -12,12 +12,12 @@ extension AlertCategory: CaseIterable {
 
     private var actions: [UNNotificationAction] {
         switch self {
-        case .message: [Self.words("Yanıtla", "arrowshape.turn.up.left"), Self.call("Sesli arama"), Self.button(AlertAction.read, "Okundu", "envelope.open", [])]
-        case .question: [Self.words("Cevapla", "arrowshape.turn.up.left"), Self.call("Sesli arama")]
-        case .yes: [Self.call("Sesli arama"), Self.button(AlertAction.yes, "Evet", "checkmark"), Self.button(AlertAction.no, "Hayır", "xmark")]
-        case .allow: [Self.call("Sesli arama"), Self.button(AlertAction.yes, "İzin ver", "checkmark"), Self.button(AlertAction.no, "Hayır", "xmark")]
-        case .decide: [Self.call("Sesli arama")]
-        case .missedCall: [Self.call("Geri ara"), Self.words("Mesaj yaz", "message")]
+        case .message: [Self.words(String(localized: "Reply"), "arrowshape.turn.up.left"), Self.call(String(localized: "Voice call")), Self.button(AlertAction.read, String(localized: "Read"), "envelope.open", [])]
+        case .question: [Self.words(String(localized: "Answer"), "arrowshape.turn.up.left"), Self.call(String(localized: "Voice call"))]
+        case .yes: [Self.call(String(localized: "Voice call")), Self.button(AlertAction.yes, String(localized: "Yes"), "checkmark"), Self.button(AlertAction.no, String(localized: "No"), "xmark")]
+        case .allow: [Self.call(String(localized: "Voice call")), Self.button(AlertAction.yes, String(localized: "Allow"), "checkmark"), Self.button(AlertAction.no, String(localized: "No"), "xmark")]
+        case .decide: [Self.call(String(localized: "Voice call"))]
+        case .missedCall: [Self.call(String(localized: "Call back")), Self.words(String(localized: "Write a message"), "message")]
         }
     }
 
@@ -27,7 +27,7 @@ extension AlertCategory: CaseIterable {
     }
     private static func words(_ title: String, _ symbol: String) -> UNNotificationAction {
         UNTextInputNotificationAction(identifier: AlertAction.reply, title: title, options: .authenticationRequired, icon: UNNotificationActionIcon(systemImageName: symbol),
-                                      textInputButtonTitle: "Gönder", textInputPlaceholder: "Mesaj")
+                                      textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Message"))
     }
 }
 
@@ -53,7 +53,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                 case AlertAction.call: await model.callBack(session, about: alert?.requestId)
                 case AlertAction.read: model.markRead(session, upTo: at)
                 case AlertAction.reply:
-                    if let text, !(await model.answerNotification(text, in: session, about: alert?.requestId)) { model.notify("Mesaj gönderilemedi", in: session) }
+                    if let text, !(await model.answerNotification(text, in: session, about: alert?.requestId)) { model.notify(String(localized: "Message not sent"), in: session) }
                 case AlertAction.yes, AlertAction.no:
                     if let alert, let problem = await model.answerNotification(action == AlertAction.yes, to: alert) { model.notify(problem, in: session, name: alert.title) }
                 case UNNotificationDefaultActionIdentifier: model.show(session)

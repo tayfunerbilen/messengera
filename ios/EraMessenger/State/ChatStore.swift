@@ -96,7 +96,7 @@ struct RequestCardModel: Equatable, Identifiable {
     var id: String { request.id }
     var request: EraRequest
     var phase: CardPhase
-    /// How it ended although the user chose something here: "Süresi doldu", "Mac'te cevaplandı".
+    /// How it ended although the user chose something here: "Expired", "Answered on your Mac".
     var note: String?
 }
 
@@ -116,9 +116,9 @@ struct SentAnswer: Equatable {
         requestId = r.id
         at = sent.sentAt
         let old = switch sent.verdict {
-        case .allow: "Evet"
-        case .deny: "Hayır"
-        case .answer, .instruct: r.outcome ?? "Cevapladın"
+        case .allow: String(localized: "Yes")
+        case .deny: String(localized: "No")
+        case .answer, .instruct: r.outcome ?? String(localized: "You answered")
         }
         text = sent.text ?? old
         delivery = switch (sent.receipt?.result, r.status) {
@@ -398,7 +398,7 @@ final class ChatStore {
     /// Only in one chat, where the name says who wrote it.
     func search(_ text: String, in chat: String) async -> [SearchHit] {
         let q = text.trimmed
-        return q.isEmpty ? [] : await Self.hits(for: q, in: state.messages[chat] ?? [], names: [chat: name(chat)], own: "Sen")
+        return q.isEmpty ? [] : await Self.hits(for: q, in: state.messages[chat] ?? [], names: [chat: name(chat)], own: String(localized: "You"))
     }
     nonisolated static let maxHits = 50
 
@@ -458,7 +458,7 @@ final class ChatStore {
 
     private func name(_ id: String) -> String {
         state.settings(id).name ?? state.sessions[id]?.name ?? state.requests.values.first { $0.sessionId == id }?.sessionName
-            ?? state.calls.last { $0.sessionId == id }?.name ?? "Kapanmış sohbet"
+            ?? state.calls.last { $0.sessionId == id }?.name ?? String(localized: "Closed chat")
     }
 
     private func row(_ id: String, _ requests: [EraRequest], _ call: CallRecord?, _ question: EraRequest?) -> ChatRow {
@@ -474,7 +474,7 @@ final class ChatStore {
         } else if let answered, answered.at == at {
             ChatPreview(kind: answered.delivery == .failed ? .failed : .own(answered.tick), text: answered.text.oneLine)
         } else if let call, call.at == at {
-            ChatPreview(kind: call.isMissed ? .missedCall : .call, text: call.isMissed ? call.title : "Sesli arama")
+            ChatPreview(kind: call.isMissed ? .missedCall : .call, text: call.isMissed ? call.title : String(localized: "Voice call"))
         } else {
             message.map { ChatPreview($0, hasLeft: state.leftPhone.contains($0.id)) } ?? ChatPreview(kind: .message, text: "")
         }
@@ -601,7 +601,7 @@ extension ChatMessage {
     /// In one line, for quotes, pinned messages and the search.
     var summary: String {
         let words = (author == .user ? text : AgentText.plain(text)).oneLine
-        return !words.isEmpty ? words : voice != nil ? "Sesli mesaj" : attachments.count == 1 && attachments[0].kind == .file ? attachments[0].title : attachments.summary
+        return !words.isEmpty ? words : voice != nil ? String(localized: "Voice message") : attachments.count == 1 && attachments[0].kind == .file ? attachments[0].title : attachments.summary
     }
 
     /// Those whose name stands in the chat.

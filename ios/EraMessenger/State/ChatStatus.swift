@@ -73,21 +73,21 @@ struct ChatStatus: Equatable, Sendable {
     /// Under the name.
     var header: String {
         switch kind {
-        case .refused: "bağlı değil"
-        case .noNetwork: "internet yok"
-        case .connecting: "bağlanıyor…"
-        case .macOffline: "Mac çevrimdışı"
-        case .off: "kapalı"
-        case .closed: "Mac'te kapalı"
-        case .silent: "yanıt vermiyor"
-        case .away: "çevrimdışı"
-        case .writing: "yazıyor…"
-        case .working, .waitingForModel, .compacting: "çalışıyor"
-        case .waitingForYou: "cevabını bekliyor"
-        case .waitingAtMac(let isPermission): isPermission ? "Mac'te izin bekliyor" : "Mac'te seni bekliyor"
-        case .limited: "sınır doldu"
-        case .background: "arka planda çalışıyor"
-        case .stopped, .idle: "çevrimiçi"
+        case .refused: String(localized: "not connected")
+        case .noNetwork: String(localized: "no internet")
+        case .connecting: String(localized: "connecting…")
+        case .macOffline: String(localized: "Mac offline")
+        case .off: String(localized: "turned off")
+        case .closed: String(localized: "closed on your Mac")
+        case .silent: String(localized: "not responding")
+        case .away: String(localized: "offline")
+        case .writing: String(localized: "typing…")
+        case .working, .waitingForModel, .compacting: String(localized: "working")
+        case .waitingForYou: String(localized: "waiting for your answer")
+        case .waitingAtMac(let isPermission): isPermission ? String(localized: "needs permission on your Mac") : String(localized: "waiting for you on your Mac")
+        case .limited: String(localized: "limit reached")
+        case .background: String(localized: "working in the background")
+        case .stopped, .idle: String(localized: "online")
         }
     }
 
@@ -105,22 +105,22 @@ struct ChatStatus: Equatable, Sendable {
     /// Below the last message.
     func line(now: Millis) -> String? {
         switch kind {
-        case .silent: "Mac'inde bu sohbet yanıt vermiyor. Mac'ine bakman gerekebilir."
-        case .working(let text): text.map { (group == nil ? $0 : String($0.trimmingPrefix("Şu an: "))) + minutes(now) }
-        case .waitingForModel: (lasts(now) < 2 * Self.minute ? "Claude'un cevabı bekleniyor" : "Claude'dan cevap gelmiyor") + minutes(now)
-        case .compacting: "Uzun sohbeti özetliyor" + minutes(now)
-        case .waitingAtMac(true): "Mac'inde bir izin penceresi açık. Onaylanana kadar bekliyor."
-        case .waitingAtMac(false): "Mac'inde bir pencere cevabını bekliyor."
-        case .limited(let until?): "Kullanım sınırı \(When.moment(until, now: now)) açılacak."
-        case .limited(nil): "Kullanım sınırı doldu."
+        case .silent: String(localized: "This chat isn't responding on your Mac. You may need to take a look there.")
+        case .working(let text): text.map { (group == nil ? $0 : Self.withoutNow($0)) + minutes(now) }
+        case .waitingForModel: (lasts(now) < 2 * Self.minute ? String(localized: "Waiting for Claude's answer") : String(localized: "No answer from Claude yet")) + minutes(now)
+        case .compacting: String(localized: "Summarizing the long chat") + minutes(now)
+        case .waitingAtMac(true): String(localized: "A permission window is open on your Mac. Claude is waiting until you approve it.")
+        case .waitingAtMac(false): String(localized: "A window on your Mac is waiting for your answer.")
+        case .limited(let until?): String(localized: "Your usage limit resets \(When.moment(until, now: now)).")
+        case .limited(nil): String(localized: "You've reached your usage limit.")
         default: nil
         }
     }
 
     /// Stands in place of the message field when nothing can be sent.
     var bar: String? {
-        if kind == .refused { return "Mac'in bu iPhone'u artık tanımıyor." }
-        return isOff ? "Bu sohbetin telefon bağlantısı kapalı. Açmak için Mac'te bu sohbete /callme on yaz." : nil
+        if kind == .refused { return String(localized: "Your Mac no longer recognizes this iPhone.") }
+        return isOff ? String(localized: "This chat isn't connected to your phone. To connect it, type /callme on in the chat on your Mac.") : nil
     }
 
     // MARK: Facts
@@ -157,6 +157,12 @@ struct ChatStatus: Equatable, Sendable {
         }
     }
 
+    /// The Mac begins what goes on with "Right now: ". Beside a sign that moves this is needless.
+    static func withoutNow(_ text: String) -> String {
+        for now in ["Right now: ", "Şu an: "] where text.hasPrefix(now) { return String(text.dropFirst(now.count)) }
+        return text
+    }
+
     // MARK: Time
 
     private static let minute: Millis = 60_000
@@ -170,12 +176,12 @@ struct ChatStatus: Equatable, Sendable {
         }
     }
 
-    /// " · 4 dk", from the first minute on.
+    /// " · 4 min", from the first minute on.
     private func minutes(_ now: Millis) -> String {
         let all = lasts(now) / Self.minute
         guard isTimed, all > 0 else { return "" }
         let (h, m) = (all / 60, all % 60)
-        return " · " + [h > 0 ? "\(h) sa" : nil, m > 0 ? "\(m) dk" : nil].compactMap(\.self).joined(separator: " ")
+        return " · " + [h > 0 ? String(localized: "\(h) hr") : nil, m > 0 ? String(localized: "\(m) min") : nil].compactMap(\.self).joined(separator: " ")
     }
 
     /// When the line says something new although nothing happens.

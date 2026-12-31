@@ -20,7 +20,7 @@ struct ChatCallsView: View {
             .accessibilityElement(children: .combine)
         }
         .onCanvas()
-        .navigationTitle("Aramalar")
+        .navigationTitle("Calls")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

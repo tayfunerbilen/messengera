@@ -1,0 +1,54 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Call ${chat} with ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Call ${chat} with ${applicationName}",
+              "Call with ${applicationName}",
+              "Call a ${applicationName} chat"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} ile ${chat} sohbetini ara",
+              "${applicationName} ile ara",
+              "${applicationName} sohbetini ara"
+            ]
+          }
+        }
+      }
+    },
+    "Send a message to ${chat} with ${applicationName}" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "Send a message to ${chat} with ${applicationName}",
+              "Send a message with ${applicationName}"
+            ]
+          }
+        },
+        "tr" : {
+          "stringSet" : {
+            "state" : "translated",
+            "values" : [
+              "${applicationName} ile ${chat} sohbetine mesaj gönder",
+              "${applicationName} ile mesaj gönder"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

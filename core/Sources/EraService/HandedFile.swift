@@ -1,3 +1,4 @@
+import EraCore
 import Foundation
 
 /// A file on its way from a session to the service.
@@ -11,7 +12,7 @@ public struct HandedFile: Codable, Sendable, Equatable {
     public var copy: UUID?
     var sort: Attachments.Sort?
     var isHidden: Bool?
-    /// Turkish.
+    /// A sentence in the language of the user.
     public var refusal: String?
 
     /// `isStrict`: one bad file spoils all, so nothing is copied then.
@@ -27,7 +28,7 @@ public struct HandedFile: Codable, Sendable, Equatable {
                 let id = UUID()
                 try copy(file.url, to: folder(id, home))
                 return HandedFile(name: file.url.lastPathComponent, copy: id, sort: file.sort, isHidden: file.isHidden)
-            } catch { return HandedFile(name: name, refusal: (error as? Attachments.Refusal)?.reason ?? "Dosya okunamıyor.") }
+            } catch { return HandedFile(name: name, refusal: (error as? Attachments.Refusal)?.reason ?? tx("The file can't be read.", tr: "Dosya okunamıyor.")) }
         }
     }
 
@@ -37,7 +38,7 @@ public struct HandedFile: Codable, Sendable, Equatable {
         let to = folder.appendingPathComponent(from.lastPathComponent)
         guard copyfile(from.path, to.path, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0, chmod(to.path, 0o600) == 0 else {
             try? FileManager.default.removeItem(at: folder)
-            throw Attachments.Refusal("Dosya okunamıyor.")
+            throw Attachments.Refusal(tx("The file can't be read.", tr: "Dosya okunamıyor."))
         }
     }
 
@@ -50,11 +51,11 @@ public struct HandedFile: Codable, Sendable, Equatable {
     /// Only ever inside `tmp/`: whatever the caller names, the service opens nothing else.
     func checked(_ home: EraHome) throws -> Attachments.Checked {
         if let refusal { throw Attachments.Refusal(refusal) }
-        guard let copy, let sort, !name.contains("/"), !["", ".", ".."].contains(name) else { throw Attachments.Refusal("Dosya hazırlanamadı.") }
+        guard let copy, let sort, !name.contains("/"), !["", ".", ".."].contains(name) else { throw Attachments.Refusal(tx("The file couldn't be prepared.", tr: "Dosya hazırlanamadı.")) }
         let url = Self.folder(copy, home).appendingPathComponent(name)
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { throw Attachments.Refusal("Dosya bulunamadı.") }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw Attachments.Refusal("Bu bir dosya değil.") }
+        guard lstat(url.path, &info) == 0 else { throw Attachments.Refusal(tx("The file wasn't found.", tr: "Dosya bulunamadı.")) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw Attachments.Refusal(tx("This isn't a file.", tr: "Bu bir dosya değil.")) }
         return Attachments.Checked(url: url, sort: sort, isHidden: isHidden ?? true)
     }
 }

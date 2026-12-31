@@ -18,54 +18,54 @@ struct Doctor {
     func run() async -> [Finding] {
         let settings: (EraConfig, EraSecrets)
         do { settings = try SettingsStore(home: home).load() }
-        catch { return [Finding(mark: .failed, name: "Ayarlar", note: "\(error)")] }
+        catch { return [Finding(mark: .failed, name: tx("Settings", tr: "Ayarlar"), note: "\(error)")] }
         let (config, secrets) = settings
         let status = (try? SocketClient(path: home.socket.path).call("status"))?.decodeStatus()
 
         var out: [Finding] = []
         func add(_ mark: Mark, _ name: String, _ note: String) { out.append(Finding(mark: mark, name: name, note: note)) }
 
-        if let status { add(.ok, "Servis", "çalışıyor (pid \(status.pid))") }
-        else { add(.failed, "Servis", "çalışmıyor. Başlat: era install") }
+        if let status { add(.ok, tx("Service", tr: "Servis"), tx("running (pid \(status.pid))", tr: "çalışıyor (pid \(status.pid))")) }
+        else { add(.failed, tx("Service", tr: "Servis"), tx("not running. Start it: era install", tr: "çalışmıyor. Başlat: era install")) }
         if FileManager.default.fileExists(atPath: home.binary.path) {
-            if Signing.signer(of: home.binary) != nil { add(.ok, "İmza", "kalıcı; macOS izinleri güncellemelerde korunur") }
-            else { add(.warning, "İmza", "geçici; macOS izinleri her güncellemede yeniden sorabilir. Xcode'da Apple hesabınla bir geliştirici sertifikası oluştur, sonra çalıştır: era install") }
+            if Signing.signer(of: home.binary) != nil { add(.ok, tx("Signature", tr: "İmza"), tx("permanent; macOS keeps its permissions across updates", tr: "kalıcı; macOS izinleri güncellemelerde korunur")) }
+            else { add(.warning, tx("Signature", tr: "İmza"), tx("temporary; macOS may ask for permissions again after every update. Create a developer certificate in Xcode with your Apple account, then run: era install", tr: "geçici; macOS izinleri her güncellemede yeniden sorabilir. Xcode'da Apple hesabınla bir geliştirici sertifikası oluştur, sonra çalıştır: era install")) }
         }
 
         if let relay = config.relay {
-            if await Self.isHealthy(relay) { add(.ok, "Aktarıcı", relay) } else { add(.failed, "Aktarıcı", "\(relay) cevap vermiyor") }
+            if await Self.isHealthy(relay) { add(.ok, tx("Relay", tr: "Aktarıcı"), relay) } else { add(.failed, tx("Relay", tr: "Aktarıcı"), tx("\(relay) doesn't answer. Check that the relay is running and the address is right: era setup", tr: "\(relay) cevap vermiyor")) }
             if relay.hasPrefix("http://"), !["localhost", "127.0.0.1"].contains(URL(string: relay)?.host ?? "") {
-                add(.warning, "Aktarıcı", "https kullanmıyor; içerik yine şifreli ama telefonun erişim kodu ağda açık gider")
+                add(.warning, tx("Relay", tr: "Aktarıcı"), tx("doesn't use https; the content is still encrypted, but the phone's access code crosses the network in the clear", tr: "https kullanmıyor; içerik yine şifreli ama telefonun erişim kodu ağda açık gider"))
             }
             switch status?.link {
-            case "refused"?: add(.failed, "Bağlantı", "aktarıcı bu eşleştirmeyi kabul etmiyor. Yeniden eşleştir: era pair")
-            case "offline"?: add(.warning, "Bağlantı", "servis aktarıcıya şu an bağlı değil, yeniden deniyor")
+            case "refused"?: add(.failed, tx("Connection", tr: "Bağlantı"), tx("the relay doesn't accept this pairing. Pair again: era pair", tr: "aktarıcı bu eşleştirmeyi kabul etmiyor. Yeniden eşleştir: era pair"))
+            case "offline"?: add(.warning, tx("Connection", tr: "Bağlantı"), tx("the service isn't connected to the relay right now, it keeps trying", tr: "servis aktarıcıya şu an bağlı değil, yeniden deniyor"))
             default: break
             }
-        } else { add(.failed, "Aktarıcı", "ayarlı değil. Çalıştır: era setup") }
+        } else { add(.failed, tx("Relay", tr: "Aktarıcı"), tx("not set up. Run: era setup", tr: "ayarlı değil. Çalıştır: era setup")) }
 
         if let p = status?.phone {
-            add(.ok, "Telefon", "\(p.name), \(p.online ? "şu an bağlı" : "son görülme \(Terminal.ago(p.lastSeenAt))")")
-        } else { add(status == nil ? .warning : .failed, "Telefon", status == nil ? "servis çalışmadığı için bakılamadı" : "eşleşmemiş. Çalıştır: era pair") }
+            add(.ok, tx("Phone", tr: "Telefon"), "\(p.name), \(p.online ? tx("connected right now", tr: "şu an bağlı") : tx("last seen \(Terminal.ago(p.lastSeenAt))", tr: "son görülme \(Terminal.ago(p.lastSeenAt))"))")
+        } else { add(status == nil ? .warning : .failed, tx("Phone", tr: "Telefon"), status == nil ? tx("can't tell while the service isn't running", tr: "servis çalışmadığı için bakılamadı") : tx("not paired. Run: era pair", tr: "eşleşmemiş. Çalıştır: era pair")) }
 
         if let pem = secrets.apnsKey, config.apnsKeyId != nil, config.apnsTeamId != nil {
-            if (try? APNsClient.parseKey(pem)) == nil { add(.failed, "Bildirim anahtarı", "okunamıyor. Çalıştır: era setup") }
-            else if let problem = status?.problem { add(.warning, "Bildirim anahtarı", "kayıtlı ama son gönderimde sorun oldu: \(problem)") }
-            else if let p = status?.phone, !p.canBePushed { add(.warning, "Bildirim anahtarı", "kayıtlı ama telefon arama adresini henüz bildirmedi; uygulamayı telefonda bir kez aç") }
-            else { add(.ok, "Bildirim anahtarı", "kayıtlı (\(config.apnsKeyId!))") }
-        } else { add(.warning, "Bildirim anahtarı", "yok; telefon yalnızca uygulama açıkken çalar. Eklemek için: era setup") }
+            if (try? APNsClient.parseKey(pem)) == nil { add(.failed, tx("Push key", tr: "Bildirim anahtarı"), tx("can't be read. Run: era setup", tr: "okunamıyor. Çalıştır: era setup")) }
+            else if let problem = status?.problem { add(.warning, tx("Push key", tr: "Bildirim anahtarı"), tx("saved, but the last push had a problem: \(problem)", tr: "kayıtlı ama son gönderimde sorun oldu: \(problem)")) }
+            else if let p = status?.phone, !p.canBePushed { add(.warning, tx("Push key", tr: "Bildirim anahtarı"), tx("saved, but the phone hasn't sent its address for calls yet; open the app on the phone once", tr: "kayıtlı ama telefon arama adresini henüz bildirmedi; uygulamayı telefonda bir kez aç")) }
+            else { add(.ok, tx("Push key", tr: "Bildirim anahtarı"), tx("saved (\(config.apnsKeyId!))", tr: "kayıtlı (\(config.apnsKeyId!))")) }
+        } else { add(.warning, tx("Push key", tr: "Bildirim anahtarı"), tx("missing; the phone only rings while the app is open. Add one: era setup", tr: "yok; telefon yalnızca uygulama açıkken çalar. Eklemek için: era setup")) }
 
         if let w = Tools.whisper(configured: config.whisperPath) { add(.ok, "whisper-cli", w) }
-        else { add(.failed, "whisper-cli", "bulunamadı. Kur: brew install whisper-cpp") }
+        else { add(.failed, "whisper-cli", tx("not found. Install it: brew install whisper-cpp", tr: "bulunamadı. Kur: brew install whisper-cpp")) }
         if let f = Tools.ffmpeg() { add(.ok, "ffmpeg", f) }
-        else { add(.warning, "ffmpeg", "yok; telefona webm, mkv, avi ya da ogg gönderilemez. Kur: brew install ffmpeg") }
+        else { add(.warning, "ffmpeg", tx("missing; webm, mkv, avi and ogg files can't be sent to the phone. Install it: brew install ffmpeg", tr: "yok; telefona webm, mkv, avi ya da ogg gönderilemez. Kur: brew install ffmpeg")) }
 
         let model = config.modelPath.map { URL(fileURLWithPath: $0) } ?? home.model
-        if !FileManager.default.fileExists(atPath: model.path) { add(.failed, "Whisper modeli", "yok. İndir: era setup") }
-        else if (try? WhisperModel.sha256(of: model)) == WhisperModel.checksum { add(.ok, "Whisper modeli", "sağlam") }
-        else { add(.failed, "Whisper modeli", "dosya bozuk ya da farklı bir model: \(model.path)") }
+        if !FileManager.default.fileExists(atPath: model.path) { add(.failed, tx("Whisper model", tr: "Whisper modeli"), tx("missing. Download it: era setup --download-model", tr: "yok. İndir: era setup")) }
+        else if (try? WhisperModel.sha256(of: model)) == WhisperModel.checksum { add(.ok, tx("Whisper model", tr: "Whisper modeli"), tx("intact", tr: "sağlam")) }
+        else { add(.failed, tx("Whisper model", tr: "Whisper modeli"), tx("damaged, or a different model: \(model.path). Download it again: era setup --download-model", tr: "dosya bozuk ya da farklı bir model: \(model.path)")) }
 
-        if let p = status?.voiceProblem { add(.warning, "Sesli cevap", Self.describe(voiceProblem: p)) }
+        if let p = status?.voiceProblem { add(.warning, tx("Spoken answers", tr: "Sesli cevap"), Self.describe(voiceProblem: p)) }
 
         if let c = Tools.claude(configured: config.claudePath) {
             let version = await Tools.run(c, ["--version"], timeout: 10)
@@ -74,26 +74,26 @@ struct Doctor {
             let login = await Tools.run(c, ["auth", "status"], timeout: 15).status
             if login == 0 {
                 switch await Self.canAnswer(claude: c, model: config.voice(home: home).claudeModel) {
-                case true?: add(.ok, "Claude", "\(v), giriş yapılmış")
-                case false?: add(.failed, "Claude", "\(v), soruya cevap veremiyor; aramalarda söylediklerin anlaşılmaz. Girişi yenile: claude auth login")
-                case nil: add(.warning, "Claude", "\(v), giriş yapılmış ama deneme sorusuna zamanında cevap gelmedi")
+                case true?: add(.ok, "Claude", tx("\(v), logged in", tr: "\(v), giriş yapılmış"))
+                case false?: add(.failed, "Claude", tx("\(v), can't answer a question, so what you say in calls won't be understood. Log in again: claude auth login", tr: "\(v), soruya cevap veremiyor; aramalarda söylediklerin anlaşılmaz. Girişi yenile: claude auth login"))
+                case nil: add(.warning, "Claude", tx("\(v), logged in, but a test question got no answer in time", tr: "\(v), giriş yapılmış ama deneme sorusuna zamanında cevap gelmedi"))
                 }
             }
-            else if login == 1 { add(.failed, "Claude", "\(v), giriş yapılmamış. Çalıştır: claude auth login") }
-            else { add(.warning, "Claude", "\(v), giriş durumu okunamadı") }
+            else if login == 1 { add(.failed, "Claude", tx("\(v), not logged in. Run: claude auth login", tr: "\(v), giriş yapılmamış. Çalıştır: claude auth login")) }
+            else { add(.warning, "Claude", tx("\(v), couldn't tell whether it's logged in", tr: "\(v), giriş durumu okunamadı")) }
 
             let list = await Tools.run(c, ["plugin", "list", "--json"], timeout: 15)
-            if list.status != 0 { add(.warning, "Claude eklentisi", "liste okunamadı") }
-            else if Self.hasPlugin(list.out) { add(.ok, "Claude eklentisi", "kurulu") }
-            else { add(.failed, "Claude eklentisi", "kurulu değil. Kur: claude plugin marketplace add <proje klasörü> && claude plugin install callme@era-messenger") }
-        } else { add(.failed, "Claude", "claude komutu bulunamadı") }
+            if list.status != 0 { add(.warning, tx("Claude plugin", tr: "Claude eklentisi"), tx("the list of plugins can't be read. Look at it yourself: claude plugin list", tr: "liste okunamadı")) }
+            else if Self.hasPlugin(list.out) { add(.ok, tx("Claude plugin", tr: "Claude eklentisi"), tx("installed", tr: "kurulu")) }
+            else { add(.failed, tx("Claude plugin", tr: "Claude eklentisi"), tx("not installed. Install it: claude plugin marketplace add <project folder> && claude plugin install callme@era-messenger", tr: "kurulu değil. Kur: claude plugin marketplace add <proje klasörü> && claude plugin install callme@era-messenger")) }
+        } else { add(.failed, "Claude", tx("the claude command wasn't found. Install Claude Code: https://code.claude.com", tr: "claude komutu bulunamadı")) }
         return out
     }
 
     /// `p` comes from the conversation, such as "interpreter: login". The log has it as it is.
     static func describe(voiceProblem p: String) -> String {
-        if p.hasSuffix("login") { return "son aramada söylediğin anlaşılamadı, çünkü Claude girişi geçersiz. Yenile: claude auth login" }
-        return p.hasPrefix("transcriber") ? "son aramada sesin yazıya dökülemedi. Ayrıntı: era logs" : "son aramada söylediğin yorumlanamadı. Ayrıntı: era logs"
+        if p.hasSuffix("login") { return tx("what you said in the last call wasn't understood, because the Claude login is no longer valid. Log in again: claude auth login", tr: "son aramada söylediğin anlaşılamadı, çünkü Claude girişi geçersiz. Yenile: claude auth login") }
+        return p.hasPrefix("transcriber") ? tx("your voice couldn't be transcribed in the last call. For details: era logs", tr: "son aramada sesin yazıya dökülemedi. Ayrıntı: era logs") : tx("what you said in the last call couldn't be understood. For details: era logs", tr: "son aramada söylediğin yorumlanamadı. Ayrıntı: era logs")
     }
 
     /// `auth status` only looks at the stored login, which may have expired. One short turn, with the options that calls use, tells.

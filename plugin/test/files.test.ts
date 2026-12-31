@@ -1,7 +1,8 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { absolutePaths, refusedNote } from '../hooks/requests'
-import { filesResult, fromPhone, noFilesSent, RULE, RULE_FOR_AGENTS, RULE_OFF, SEND_FILES } from '../hooks/words'
+import { filesResult, fromPhone, noFilesSent, rule, ruleForAgents, RULE_OFF, SEND_FILES } from '../hooks/words'
+import { inEnglish } from './speaking'
 
 describe('the paths of files', () => {
   test('are absolute, and one file goes once', () => {
@@ -23,6 +24,10 @@ describe('refused files', () => {
       ]),
     ).toBe('2 dosya gönderilemedi. Dosya bulunamadı: a.pdf. b.key: Gizli bilgi içerebilir.')
   })
+  test('in English', inEnglish(() => {
+    expect(refusedNote([{ file: 'film.mov', reason: 'Videos can be 40 minutes at most.' }])).toBe('A file couldn\'t be sent. film.mov: Videos can be 40 minutes at most.')
+    expect(refusedNote([{ file: 'a.pdf', reason: 'Not found: a.pdf' }, { file: 'b.key', reason: 'Empty.' }])).toBe('2 files couldn\'t be sent. Not found: a.pdf. b.key: Empty.')
+  }))
   test('Claude hears what went and what did not', () => {
     const result = filesResult(['/w/a.mp3', '/w/b.key', '/w/x/a.mp3'], [
       { file: 'b.key', reason: 'Gizli.' },
@@ -39,9 +44,9 @@ describe('refused files', () => {
 })
 
 test('Claude knows how files reach the phone, and when no longer', () => {
-  for (const rule of [RULE, RULE_FOR_AGENTS]) {
-    expect(rule).toContain('SendUserFile')
-    expect(rule).toContain('mcp__callme__send_files')
+  for (const text of [rule(), ruleForAgents()]) {
+    expect(text).toContain('SendUserFile')
+    expect(text).toContain('mcp__callme__send_files')
   }
   expect(RULE_OFF).toContain('mcp__callme__send_files')
   expect(fromPhone('Merhaba')).toContain('hand the file over')

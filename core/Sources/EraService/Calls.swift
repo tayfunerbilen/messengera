@@ -60,7 +60,7 @@ struct Call {
 }
 
 extension Service {
-    /// Generous reading time for Turkish speech, so the phone is never cut off.
+    /// Generous reading time for speech, so the phone is never cut off.
     static func speechTime(_ text: String) -> Millis { Millis(text.count) * 1000 / 7 }
     /// The other way round, and faster than any voice: what cannot have been heard yet after this time.
     static func spokenChars(in time: Millis) -> Int { Int(max(0, time) * 22 / 1000) }
@@ -144,7 +144,9 @@ extension Service {
         let isAway = !s.info.isOnline
         let state = isAway ? "The agent's session on the Mac is closed right now. It gets everything as soon as it is open again."
             : isBusy(s.info.id) ? "The agent is working right now and gets the user's words as soon as this turn allows it." : "The agent is idle and starts as soon as the call is over."
-        let hello = isAway ? "Merhaba. Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum." : "Merhaba, seni dinliyorum."
+        let hello = isAway ? tx("Hi. This chat is closed on your Mac right now, but I'll note down what you say and pass it on when it opens. I'm listening.",
+                                 tr: "Merhaba. Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum.")
+            : tx("Hi, I'm listening.", tr: "Merhaba, seni dinliyorum.")
         converse(about: EraRequest(id: "", sessionId: c.sessionId, sessionName: s.info.name, kind: .talk, risk: .low, title: "", summary: state, prompt: hello,
                                    createdAt: now, expiresAt: now + Self.requestLife), before: before, heard: heard)
     }
@@ -323,7 +325,7 @@ extension Service {
 
     private func declined(session: String, request: String) {
         if let s = state.sessions.firstIndex(where: { $0.info.id == session }) { state.sessions[s].mutedUntil = now + policy.declineMute }
-        systemMessage("Aramayı reddettin. 30 dakika aranmayacaksın.", session: session, request: request)
+        systemMessage(tx("You declined the call. No calls for 30 minutes.", tr: "Aramayı reddettin. 30 dakika aranmayacaksın."), session: session, request: request)
     }
 
     /// With a bad connection the "no" arrives after the ring was given up, often only when the next ring wakes the app.
@@ -404,7 +406,7 @@ extension Service {
         guard let sound else {
             // Most of it is here.
             if let old, old.parts.end > 0 { return await understand(old.samples, old.parts, conversation, generation, over: spoken, isGuessed: false) }
-            return take(Self.deaf("Sesin bana ulaşmadı.", about), generation)
+            return take(Self.deaf(tx("I didn't hear anything from you.", tr: "Sesin bana ulaşmadı."), about), generation)
         }
         await understand(Array(old?.samples.prefix(old?.before ?? 0) ?? []) + sound, old?.parts.copy(upTo: old?.before ?? 0) ?? Parts(), conversation, generation, over: spoken, isGuessed: false)
     }
@@ -431,14 +433,14 @@ extension Service {
 
     /// Without buttons on the screen the user gets another try.
     static func deaf(_ why: String, _ r: EraRequest?) -> Step {
-        var step = r?.kind.isChat == true ? Step(text: "\(why) Tekrar söyler misin?", expects: .reply) : Step(text: "\(why) \(elsewhere(r))", expects: .screenApproval)
+        var step = r?.kind.isChat == true ? Step(text: "\(why) " + tx("Could you say that again?", tr: "Tekrar söyler misin?"), expects: .reply) : Step(text: "\(why) \(elsewhere(r))", expects: .screenApproval)
         // Nothing was understood, so nothing that was told before is lost.
         step.keepsTold = true
         return step
     }
 
     /// Where the answer can be given when the voice cannot take it.
-    private static func elsewhere(_ r: EraRequest?) -> String { r?.hasButtons == true ? "Lütfen ekrandan cevapla." : "Cevabını sohbete yazabilirsin." }
+    private static func elsewhere(_ r: EraRequest?) -> String { r?.hasButtons == true ? tx("You can answer on the screen.", tr: "Lütfen ekrandan cevapla.") : tx("You can write your answer in the chat.", tr: "Cevabını sohbete yazabilirsin.") }
 
     /// The result still matters, although the user may have hung up.
     func isWanted(_ generation: Int) -> Bool { call?.generation == generation || leaving[generation] != nil }
@@ -468,7 +470,7 @@ extension Service {
             let isDecision = step.commit?.verdict == .allow || step.commit?.verdict == .answer
             let words = (isDecision ? nil : step.commit?.text) ?? step.aside ?? step.asideSoFar
             if let words { passAside(words, session: c.sessionId) }
-            return moveOn(saying: before + (words == nil ? " Bu soru kapandı." : " Bu soru bu arada kapandı, söylediklerini yine de ilettim."), reason: .finished)
+            return moveOn(saying: before + (words == nil ? tx(" That question is closed now.", tr: " Bu soru kapandı.") : tx(" That question closed in the meantime, but I passed on what you said.", tr: " Bu soru bu arada kapandı, söylediklerini yine de ilettim.")), reason: .finished)
         }
         if let h = step.heard, !h.isEmpty, !isHeardKnown { spokenMessage(h, session: r.sessionId, request: r.kind == .talk ? nil : r.id) }
 
@@ -479,7 +481,7 @@ extension Service {
             if let refusal = refusal(outcome, r, c, step) {
                 log.write("spoken decision for \(r.id) refused")
                 // A stopped session has no buttons.
-                if r.kind == .stopped { return moveOn(saying: "\(refusal) Sohbete yazabilirsin.", heard: step.heard, reason: .finished, isLast: true) }
+                if r.kind == .stopped { return moveOn(saying: "\(refusal) " + tx("You can write in the chat.", tr: "Sohbete yazabilirsin."), heard: step.heard, reason: .finished, isLast: true) }
                 return say("\(refusal) \(Self.elsewhere(r))", expects: .screenApproval, heard: step.heard)
             }
             let isLast = step.endsCall && !c.wantsTalk
@@ -511,12 +513,12 @@ extension Service {
     /// The last check before a spoken decision counts, independent of how the conversation understood it.
     private func refusal(_ o: Outcome, _ r: EraRequest, _ c: Call, _ step: Step) -> String? {
         guard r.kind != .talk else { return nil }
-        guard r.actionHash == c.actionHash, r.computeActionHash() == c.actionHash else { return "Soru bu arada değişti." }
+        guard r.actionHash == c.actionHash, r.computeActionHash() == c.actionHash else { return tx("The question changed in the meantime.", tr: "Soru bu arada değişti.") }
         guard o.verdict == .allow || o.verdict == .answer else { return nil }
         // Choosing "Vazgeç" starts nothing, so it needs no read-back. What cannot be taken back was read out, and this is the yes to it,
         // or the question itself said it and was heard to its end. Below that a clear yes to the question is enough.
         let isRead = c.lastSay?.expects == .confirmation || r.risk < .high || step.answersHeard || Self.isRefusal(o.choiceLabel)
-        return isRead ? nil : "Neyi onayladığından emin olamadım."
+        return isRead ? nil : tx("I wasn't sure what you were saying yes to.", tr: "Neyi onayladığından emin olamadım.")
     }
 
     /// The whole label has to be a "no": "Hayır, yedek almadan gönder" starts something.
@@ -555,7 +557,7 @@ extension Service {
             for (i, wait) in Self.silentLook.enumerated() {
                 try? await Task.sleep(for: .seconds(wait))
                 guard self.call?.generation == generation, self.call?.isBusy == true else { return }
-                self.bridge(i == 0 ? "Hâlâ bakıyorum." : "Biraz uzun sürdü, bakmaya devam ediyorum.")
+                self.bridge(i == 0 ? tx("Still looking.", tr: "Hâlâ bakıyorum.") : tx("It's taking a while, I'm still looking.", tr: "Biraz uzun sürdü, bakmaya devam ediyorum."))
             }
         }
     }
@@ -605,14 +607,14 @@ extension Service {
         call?.aside = nil
         stopRinging(c.requestId)
         if !isLast, let next = nextToDiscuss(c) {
-            return discuss(next, before: "\(text) Bir konu daha var.", heard: heard)
+            return discuss(next, before: "\(text) " + tx("There's one more thing.", tr: "Bir konu daha var."), heard: heard)
         }
         if !isLast, c.wantsTalk { return talk(before: text, heard: heard) }
         let old = c.conversation
         call?.conversation = nil
         Task { await old?.close() }
         call?.ending = reason
-        say(text + " Görüşmek üzere.", expects: .nothing, heard: heard)
+        say(text + tx(" Talk to you soon.", tr: " Görüşmek üzere."), expects: .nothing, heard: heard)
     }
 
     private func nextToDiscuss(_ c: Call) -> String? {
@@ -645,14 +647,14 @@ extension Service {
             return finishCall(c.id, reason: onMac ? .answeredOnMac : .finished, tell: true)
         }
         let text = switch (r.request.status, r.outcome?.verdict) {
-        case (.resolvedLocally, _) where r.request.outcome != nil: "Yazdığını ilettim."
-        case (.resolvedLocally, _): "Bunu Mac'inde cevaplamışsın."
-        case (.expired, _): "Bu soru kapandı."
-        case (.cancelled, _): "Bu soruya artık gerek kalmadı."
-        case (_, .allow?): "Onayını aldım, devam ediyorum."
-        case (_, .deny?): "Tamam, bunu yapmıyorum."
-        case (_, .instruct?): "Notunu aldım, ona göre devam ediyorum."
-        default: "Cevabını aldım, devam ediyorum."
+        case (.resolvedLocally, _) where r.request.outcome != nil: tx("I passed on what you wrote.", tr: "Yazdığını ilettim.")
+        case (.resolvedLocally, _): tx("You already answered that on your Mac.", tr: "Bunu Mac'inde cevaplamışsın.")
+        case (.expired, _): tx("That question is closed now.", tr: "Bu soru kapandı.")
+        case (.cancelled, _): tx("I don't need an answer to that any more.", tr: "Bu soruya artık gerek kalmadı.")
+        case (_, .allow?): tx("Got your approval, I'm going ahead.", tr: "Onayını aldım, devam ediyorum.")
+        case (_, .deny?): tx("Okay, I won't do that.", tr: "Tamam, bunu yapmıyorum.")
+        case (_, .instruct?): tx("Got your note, I'll go on from there.", tr: "Notunu aldım, ona göre devam ediyorum.")
+        default: tx("Got your answer, I'm going on.", tr: "Cevabını aldım, devam ediyorum.")
         }
         // Nobody is interrupted. They hear of it when they have finished.
         if isTalkingOn(c), !Self.isByHand(r) { return }
@@ -670,12 +672,12 @@ extension Service {
     /// The decision has to arrive first.
     static let asidePause: Millis = 3_000
     /// The plugin looks for exactly this.
-    static let asideMark = "[Telefonda söyledi] "
+    static var asideMark: String { tx("[Said on the phone] ", tr: "[Telefonda söyledi] ") }
 
     /// Nobody will read these words any more. The user has to know, they believe it is being worked on.
     func couldNotPass(_ text: String, session: String) {
-        let words = RequestTexts.withoutNotes(text.hasPrefix(Self.asideMark) ? String(text.dropFirst(Self.asideMark.count)) : text)
-        systemMessage("Telefonda söylediğin şunu iletemedim: “\(words)”", session: session)
+        let mark = inEveryLanguage(Self.asideMark).first(where: text.hasPrefix) ?? "", words = RequestTexts.withoutNotes(String(text.dropFirst(mark.count)))
+        systemMessage(tx("I couldn't pass on what you said on the phone: “\(words)”", tr: "Telefonda söylediğin şunu iletemedim: “\(words)”"), session: session)
     }
 
     // MARK: End
@@ -727,9 +729,9 @@ extension Service {
             guard let r = subject(c), !r.kind.isChat else {
                 // What was understood before still counts.
                 settleTold(c)
-                return moveOn(saying: "Cevabını şu an işleyemiyorum. Sohbete yazabilirsin.", reason: .finished, isLast: true)
+                return moveOn(saying: tx("I can't handle your answer right now. You can write in the chat.", tr: "Cevabını şu an işleyemiyorum. Sohbete yazabilirsin."), reason: .finished, isLast: true)
             }
-            return say("Cevabını şu an işleyemiyorum. \(Self.elsewhere(r))", expects: .screenApproval)
+            return say(tx("I can't handle your answer right now.", tr: "Cevabını şu an işleyemiyorum.") + " " + Self.elsewhere(r), expects: .screenApproval)
         }
         if settleTold(c) { return finishCall(c.id, reason: .finished, tell: true) }
         // The phone is there, but the user says nothing, for example because they are muted. The question waits in the chat.

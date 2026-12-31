@@ -13,7 +13,7 @@ enum Chosen: Sendable {
     func prepared() async throws(MediaRefusal) -> OutgoingPhoto {
         switch self {
         case .picture(let data):
-            guard let photo = await OutgoingPhoto.prepare(data) else { throw MediaRefusal("Fotoğraf eklenemedi") }
+            guard let photo = await OutgoingPhoto.prepare(data) else { throw MediaRefusal(String(localized: "Couldn't add the photo")) }
             return photo
         case .video(let url): return try await OutgoingPhoto.prepare(video: url)
         }
@@ -44,7 +44,7 @@ extension OutgoingPhoto {
     static func prepare(video url: URL) async throws(MediaRefusal) -> OutgoingPhoto {
         let folder = url.deletingLastPathComponent()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let failed = MediaRefusal("Video eklenemedi")
+        let failed = MediaRefusal(String(localized: "Couldn't add the video"))
         do {
             guard let source = await MediaSource(url), source.canDecodeVideo else { throw failed }
             let made = try await VideoMaker.make(source, desk: MediaDesk(folder: folder, end: .now + 15 * 60, limit: maxVideoBytes))

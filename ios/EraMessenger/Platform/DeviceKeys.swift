@@ -8,12 +8,12 @@ enum KeyError: Error, Equatable {
 
     var message: String {
         switch self {
-        case .biometryUnavailable: "Onaylamak için iPhone'unda yüz ya da parmak izi tanımayı aç."
+        case .biometryUnavailable: String(localized: "To approve this, set up Face ID or Touch ID on your iPhone.")
         case .cancelled: ""
-        case .notRecognized: "Seni tanıyamadı. Yeniden dene."
-        case .biometryChanged: "Yüz ya da parmak izi kaydın değişmiş. Mac'ini yeniden bağla."
-        case .locked: "iPhone'unu parolanla aç, sonra yeniden dene."
-        case .failed: "Cevap gönderilemedi. Yeniden dene."
+        case .notRecognized: String(localized: "That wasn't recognized. Try again.")
+        case .biometryChanged: String(localized: "Face ID or Touch ID has changed on this iPhone. Connect your Mac again.")
+        case .locked: String(localized: "Unlock your iPhone with your passcode, then try again.")
+        case .failed: String(localized: "Couldn't send your answer. Try again.")
         }
     }
 }
@@ -70,7 +70,7 @@ struct DeviceKeys: Codable, Sendable, Equatable {
         case .biometric:
             let context = LAContext()
             context.localizedFallbackTitle = ""
-            context.localizedCancelTitle = "Vazgeç"
+            context.localizedCancelTitle = String(localized: "Cancel")
             do {
                 try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
             } catch {

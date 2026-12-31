@@ -65,7 +65,7 @@ enum Pictures {
         let raw = home.temp.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: raw) }
         try SafeFile.write(data, to: raw)
-        guard let image = image(at: raw), let jpeg = jpeg(image) else { throw EraFailure("Fotoğraf açılamadı.") }
+        guard let image = image(at: raw), let jpeg = jpeg(image) else { throw EraFailure(tx("The photo couldn't be opened.", tr: "Fotoğraf açılamadı.")) }
         let file = home.inbox.appendingPathComponent("\(id).jpg")
         try SafeFile.write(jpeg, to: file)
         return file.path

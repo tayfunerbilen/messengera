@@ -10,7 +10,7 @@ struct ThreadFoot: View {
             if thread.showsDots { TypingBubble().modifier(BubbleSide(isMine: false)).padding(.top, Space.l) }
             // The steps have it as their title.
             if let line = thread.line, thread.group == nil {
-                Group { if case .working = thread.status.kind { WorkLine(text: String(line.trimmingPrefix("Şu an: "))) } else { FootText(text: line) } }.id(line).transition(.opacity).padding(.top, Space.l)
+                Group { if case .working = thread.status.kind { WorkLine(text: ChatStatus.withoutNow(line)) } else { FootText(text: line) } }.id(line).transition(.opacity).padding(.top, Space.l)
             }
             if let waiting = thread.waiting {
                 WaitingRow(waiting: waiting, session: thread.id).transition(.opacity).padding(.top, thread.line == nil ? Space.l : Space.s)
@@ -45,16 +45,16 @@ private struct WaitingRow: View {
         VStack(alignment: .leading, spacing: 0) {
             FootText(text: waiting.text)
             if let message = waiting.urgent {
-                Button("Hemen okusun") { asked = message }
+                Button("Read it now") { asked = message }
                     .buttonStyle(.borderless).tint(.accentText).font(.footnote.weight(.semibold))
                     .frame(minHeight: Hit.min).padding(.horizontal, Space.l)
             }
         }
-        .alert("Şu anki adım durdurulsun mu?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { message in
-            Button("Durdur ve okusun") { model.readNow(message, in: session) }
-            Button("Vazgeç", role: .cancel) {}
+        .alert("Stop the current step?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { message in
+            Button("Stop and read") { model.readNow(message, in: session) }
+            Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Claude yarım kalan işi bırakıp önce mesajını okur. Çalışan bir komut arka planda sürer.")
+            Text("Claude drops what it's doing and reads your message first. A running command keeps going in the background.")
         }
         #if DEBUG
         .onAppear { if Demo.screen == "wait-hurry-dialog" { asked = waiting.urgent } }
@@ -85,7 +85,7 @@ struct Announcing: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: thread.status.kind) { if thread.status.kind == .writing { say("yazıyor") } else if thread.status.needsUser { say(thread.status.line(now: .now) ?? thread.bar ?? thread.status.header) } }
+            .onChange(of: thread.status.kind) { if thread.status.kind == .writing { say(String(localized: "typing")) } else if thread.status.needsUser { say(thread.status.line(now: .now) ?? thread.bar ?? thread.status.header) } }
             .onChange(of: thread.items) { old, new in
                 let known = Set(old.lazy.filter { $0.tick == .failed }.map(\.id))
                 for item in new where item.tick == .failed && !known.contains(item.id) {

@@ -44,7 +44,7 @@ struct LaunchAgent {
         try? FileManager.default.removeItem(at: signed)
         defer { try? FileManager.default.removeItem(at: signed) }
         if (try? FileManager.default.copyItem(at: temp, to: signed)) != nil, await sign(signed, home.binary) { rename(signed.path, temp.path) }
-        guard rename(temp.path, home.binary.path) == 0 else { throw EraFailure("Program kopyalanamadı: \(home.binary.path)") }
+        guard rename(temp.path, home.binary.path) == 0 else { throw EraFailure(tx("The program couldn't be copied: \(home.binary.path)", tr: "Program kopyalanamadı: \(home.binary.path)")) }
     }
 
     private var domain: String { "gui/\(getuid())" }
@@ -60,7 +60,7 @@ struct LaunchAgent {
             if await Tools.run("/bin/launchctl", ["bootstrap", domain, plistURL.path], timeout: 15).status == 0 { return }
             try await Task.sleep(for: .milliseconds(500))
         }
-        throw EraFailure("Servis başlatılamadı. Ayrıntı: launchctl print \(domain)/\(Self.label)")
+        throw EraFailure(tx("The service couldn't be started. For details: launchctl print \(domain)/\(Self.label)", tr: "Servis başlatılamadı. Ayrıntı: launchctl print \(domain)/\(Self.label)"))
     }
 
     func uninstall() async throws {

@@ -25,14 +25,14 @@ struct UsageView: View {
                     .frame(maxWidth: .infinity)
                 }
             } else if !now.isReachable {
-                ContentUnavailableView("Mac'ine ulaşılamıyor", systemImage: "laptopcomputer.slash")
+                ContentUnavailableView("Can't reach your Mac", systemImage: "laptopcomputer.slash")
             } else if model.usage != nil {
-                ContentUnavailableView("Limit bilgisi yok", systemImage: "gauge.with.dots.needle.0percent", description: Text("Claude bu hesap için bir limit bildirmedi."))
+                ContentUnavailableView("No limits to show", systemImage: "gauge.with.dots.needle.0percent", description: Text("Claude didn't report a limit for this account."))
             } else {
                 ProgressView()
             }
         }
-        .navigationTitle("Kullanım")
+        .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: now) {
             while now.isSeen, now.isReachable, !Task.isCancelled {
@@ -69,7 +69,7 @@ private struct AccountCard: View {
                 }
                 .accessibilityElement(children: .combine)
             } else {
-                Text("Bu hesaptaki bir sohbet Claude'dan cevap alınca limiti burada görünür.").font(.rowText).foregroundStyle(Color.meta)
+                Text("The limit shows up here once a chat on this account gets an answer from Claude.").font(.rowText).foregroundStyle(Color.meta)
             }
             ForEach(others) { limit in
                 Color.hairline.frame(height: 1)
@@ -84,9 +84,9 @@ private struct AccountCard: View {
     private var isFresh: Bool { isLive && now - account.at < 90_000 }
     private var age: String {
         let minutes = Int(max(0, now - account.at) / 60_000)
-        if isFresh { return String(localized: "Canlı") }
-        if minutes < 1 { return String(localized: "Az önce") }
-        return minutes < 60 ? String(localized: "\(minutes) dk önce") : minutes < 1440 ? String(localized: "\(minutes / 60) saat önce") : String(localized: "\(minutes / 1440) gün önce")
+        if isFresh { return String(localized: "Live") }
+        if minutes < 1 { return String(localized: "Just now") }
+        return minutes < 60 ? String(localized: "\(minutes) min ago") : minutes < 1440 ? String(localized: "\(minutes / 60) hr ago") : String(localized: "\(minutes / 1440) days ago")
     }
 }
 
@@ -103,7 +103,7 @@ private struct UsageRing: View {
             Circle().trim(from: 0, to: min(1, max(0, percent / 100))).stroke(limit.color(at: now), style: StrokeStyle(lineWidth: 13, lineCap: percent > 0 ? .round : .butt)).rotationEffect(.degrees(-90)).padding(6.5)
             VStack(spacing: 0) {
                 Text(verbatim: UsageLimit.words(percent)).font(.title2.weight(.bold).monospacedDigit()).contentTransition(.numericText(value: percent))
-                Text("doldu").font(.caption2).foregroundStyle(Color.meta)
+                Text("used").font(.caption2).foregroundStyle(Color.meta)
             }
         }
         .frame(width: min(size, 170), height: min(size, 170))
@@ -119,10 +119,10 @@ private struct MainLimit: View {
         VStack(alignment: .leading, spacing: Space.s) {
             Text(verbatim: limit.title).font(.header)
             if let left = limit.left(at: now), let resetsAt = limit.resetsAt {
-                Text("\(left) sonra sıfırlanır").font(.rowText)
+                Text("Resets in \(left)").font(.rowText)
                 Text(verbatim: UsageLimit.day(resetsAt)).font(.rowText).foregroundStyle(Color.meta)
             } else if limit.isOver(at: now) {
-                Text("Sıfırlandı").font(.rowText)
+                Text("Already reset").font(.rowText)
             }
             if let outlook = limit.outlook(at: now) {
                 Label { Text(verbatim: outlook.text) } icon: { Image(systemName: outlook.isTight ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").foregroundStyle(outlook.isTight ? Color.asked : Color.presence) }
@@ -157,7 +157,7 @@ private struct SmallLimit: View {
             .frame(height: 8)
             .animation(Motion.settle(reduceMotion), value: percent)
             Group {
-                if let left = limit.left(at: now) { Text("\(left) sonra sıfırlanır") } else if limit.isOver(at: now) { Text("Sıfırlandı") }
+                if let left = limit.left(at: now) { Text("Resets in \(left)") } else if limit.isOver(at: now) { Text("Already reset") }
             }
             .font(.quoteText).foregroundStyle(Color.meta)
         }
@@ -167,8 +167,8 @@ private struct SmallLimit: View {
 
 extension UsageLimit {
     var title: String {
-        if let model { return String(localized: "\(model) haftalık") }
-        return id == Self.weekly ? String(localized: "Haftalık limit") : id == Self.session ? String(localized: "5 saatlik limit") : id.replacingOccurrences(of: "_", with: " ")
+        if let model { return String(localized: "Weekly \(model) limit") }
+        return id == Self.weekly ? String(localized: "Weekly limit") : id == Self.session ? String(localized: "5-hour limit") : id.replacingOccurrences(of: "_", with: " ")
     }
 
     /// The window has begun anew since it was told.
@@ -184,18 +184,18 @@ extension UsageLimit {
     func left(at now: Millis) -> String? {
         guard let resetsAt, resetsAt > now else { return nil }
         let minutes = Int((resetsAt - now) / 60_000), hours = minutes / 60, days = hours / 24
-        if days > 0 { return hours % 24 == 0 ? String(localized: "\(days) gün") : String(localized: "\(days) gün \(hours % 24) saat") }
-        if hours > 0 { return minutes % 60 == 0 ? String(localized: "\(hours) saat") : String(localized: "\(hours) saat \(minutes % 60) dk") }
-        return String(localized: "\(max(1, minutes)) dk")
+        if days > 0 { return hours % 24 == 0 ? String(localized: "\(days) days") : String(localized: "\(days) days") + " " + String(localized: "\(hours % 24) hours") }
+        if hours > 0 { return minutes % 60 == 0 ? String(localized: "\(hours) hours") : String(localized: "\(hours) hours") + " " + String(localized: "\(minutes % 60) min") }
+        return String(localized: "\(max(1, minutes)) min")
     }
 
     /// Whether it lasts when the user goes on like this. Nil: too early to tell.
     func outlook(at now: Millis) -> (text: String, isTight: Bool)? {
         guard let resetsAt, let length, let passed = passed(at: now), !isOver(at: now) else { return nil }
-        if percent >= 100 { return (String(localized: "Limit doldu"), true) }
+        if percent >= 100 { return (String(localized: "Limit reached"), true) }
         guard passed > 0.08, percent >= 3 else { return nil }
         let begin = resetsAt - length, full = begin + Millis(Double(now - begin) * 100 / percent)
-        return full < resetsAt ? (String(localized: "Bu hızla \(Self.guess(full, now: now)) gibi dolar"), true) : (String(localized: "Bu hızla yeter"), false)
+        return full < resetsAt ? (String(localized: "Full \(Self.guess(full, now: now)) at this pace"), true) : (String(localized: "Enough at this pace"), false)
     }
 
     func color(at now: Millis) -> Color {
@@ -203,15 +203,23 @@ extension UsageLimit {
         return percent >= 90 ? .danger : percent >= 75 ? .asked : .accentColor
     }
 
-    static func words(_ percent: Double) -> String { "%\(Int(percent.rounded(.down)))" }
-    private static let tr = Locale(identifier: "tr_TR")
-    /// "4 Ocak Pazartesi, 11:00"
-    static func day(_ t: Millis) -> String { t.date.formatted(Date.FormatStyle(locale: tr).day().month(.wide).weekday(.wide)) + ", " + When.time(t) }
-    /// "yarın 14:00", within the next week. It is a guess, so to the hour.
+    /// "47%", in Turkish "%47".
+    static func words(_ percent: Double) -> String { Int(percent.rounded(.down)).formatted(.percent.locale(Language.formats)) }
+    /// "Mon, Jan 4, 11:00 AM", in Turkish "4 Ocak Pazartesi, 11:00". Written out, the English one takes two lines.
+    static func day(_ t: Millis) -> String {
+        let style = Date.FormatStyle(locale: Language.formats).day()
+        return t.date.formatted(Language.current == .tr ? style.month(.wide).weekday(.wide) : style.month(.abbreviated).weekday(.abbreviated)) + ", " + When.time(t)
+    }
+    private static func weekday(_ d: Date) -> String {
+        let name = d.formatted(Date.FormatStyle(locale: Language.formats).weekday(.wide))
+        // Within a Turkish sentence it begins small.
+        return Language.current == .tr ? name.lowercased(with: Language.formats) : name
+    }
+    /// "tomorrow around 2:00 PM", within the next week. It is a guess, so to the hour.
     static func guess(_ t: Millis, now: Millis, calendar: Calendar = .current) -> String {
         let hour = (t + 1_800_000) / 3_600_000 * 3_600_000
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now.date), to: calendar.startOfDay(for: hour.date)).day ?? 0
-        let day = days <= 0 ? "bugün" : days == 1 ? "yarın" : hour.date.formatted(Date.FormatStyle(locale: tr).weekday(.wide)).lowercased(with: tr)
-        return "\(day) \(When.time(hour))"
+        let day = days <= 0 ? String(localized: "today") : days == 1 ? String(localized: "tomorrow") : weekday(hour.date)
+        return String(localized: "\(day) around \(When.time(hour))")
     }
 }

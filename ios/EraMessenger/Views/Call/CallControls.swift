@@ -1,7 +1,7 @@
 import AVKit
 import SwiftUI
 
-/// Hoparlör, Mesaj and Sessiz with the red button below, at the places the iPhone has them. In one row, as in a video call, when something else needs the room.
+/// Speaker, Message and Mute with the red button below, at the places the iPhone has them. In one row, as in a video call, when something else needs the room.
 struct CallControls: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -18,14 +18,14 @@ struct CallControls: View {
                     // An empty row keeps everything else on the screen where it was.
                     if !isOneRow { button(" ", "xmark", fill: .clear) {}.hidden() }
                     HStack(alignment: .top, spacing: 0) {
-                        button("Vazgeç", "xmark") { model.closeEndedCall() }
-                        button("Tekrar ara", "phone", fill: Color(.systemGreen)) { model.callAgain() }
+                        button(String(localized: "Cancel"), "xmark") { model.closeEndedCall() }
+                        button(String(localized: "Call again"), "phone", fill: Color(.systemGreen)) { model.callAgain() }
                     }
                 } else {
                     HStack(alignment: .top, spacing: 0) {
                         speaker
-                        button("Mesaj", "message") { model.showChatDuringCall() }
-                        button("Sessiz", "mic.slash", isOn: scene.call?.isMuted == true) { model.calls.setMuted(scene.call?.isMuted != true) }
+                        button(String(localized: "Message"), "message") { model.showChatDuringCall() }
+                        button(String(localized: "Mute"), "mic.slash", isOn: scene.call?.isMuted == true) { model.calls.setMuted(scene.call?.isMuted != true) }
                         if isOneRow { hangUp }
                     }
                     if !isOneRow { hangUp }
@@ -47,13 +47,13 @@ struct CallControls: View {
             .frame(maxWidth: .infinity)
     }
 
-    private var hangUp: some View { button("Bitir", "phone.down.fill", fill: Color(.systemRed)) { model.calls.hangUp() } }
+    private var hangUp: some View { button(String(localized: "End"), "phone.down.fill", fill: Color(.systemRed)) { model.calls.hangUp() } }
 
     /// Switches between the ear and the speaker. With headphones or a car the user chooses from the list of the system.
     @ViewBuilder private var speaker: some View {
         let (title, symbol) = switch model.calls.route {
         case .external(let name, let isCar): (name, isCar ? "car" : "headphones")
-        case .earpiece, .speaker: ("Hoparlör", "speaker.wave.3")
+        case .earpiece, .speaker: (String(localized: "Speaker"), "speaker.wave.3")
         }
         let button = button(title, symbol, isOn: model.calls.route == .speaker) { model.calls.toggleSpeaker() }
         if model.calls.hasOtherDevices {

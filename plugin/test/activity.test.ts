@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { activityText, Doing, THINKING, type Activity } from '../hooks/activity'
+import { activityText, Doing, thinking, stepOf, type Activity } from '../hooks/activity'
 import { commandIn, isRefused, outputOf } from '../hooks/commands'
 import { Live } from '../hooks/live'
 import { Reporter } from '../hooks/reporter'
 import { Clock, settled } from './clock'
+import { inEnglish } from './speaking'
 
 describe('the grey line', () => {
   const rows: [text: string, tools: string[]][] = [
@@ -16,7 +17,7 @@ describe('the grey line', () => {
     ['Bir araç kullanıyor', ['TodoWrite', 'mcp__callme__send_files', 'mcp__slack__send']],
   ]
   for (const [text, names] of rows) for (const name of names) test(name, () => expect(activityText([{ name, input: {} }])).toEqual({ text, tool: name }))
-  test('no tool', () => expect(activityText([])).toEqual({ text: THINKING }))
+  test('no tool', () => expect(activityText([])).toEqual({ text: thinking() }))
 
   const says = (description: unknown, name = 'Bash') => activityText([{ name, input: { command: 'npm run build', description } }]).text
   test('Claude\'s own words', () => {
@@ -51,11 +52,40 @@ describe('the grey line', () => {
   for (const description of refused) test(`never on the phone: ${String(description)}`, () => expect(says(description)).toBe('Komut çalıştırıyor'))
 })
 
+describe('the grey line in English', () => {
+  const says = (description: string, command = 'npm run build', name = 'Bash') => activityText([{ name, input: { command, description } }]).text
+  const shown: [description: string, line: string][] = [
+    ['Run the tests', 'Now: Running the tests'],
+    ['Install dependencies.', 'Now: Installing dependencies'],
+    ['Compare the results, then fix 3 files', 'Now: Comparing the results, then fix 3 files'],
+    ['Create a new page', 'Now: Creating a new page'],
+    ['See which tests fail', 'Now: Seeing which tests fail'],
+    ['Checking types', 'Now: Checking types'],
+    ['Review of the login page', 'Now: Review of the login page'],
+  ]
+  for (const [description, line] of shown) test(description, inEnglish(() => expect(says(description)).toBe(line)))
+  test('a description that shares a word with its command', inEnglish(() => expect(says('Find large files', 'find . -size +10M')).toBe('Now: Finding large files')))
+  test('a long one ends at a word', inEnglish(() => expect(says('Open every screen of the app one by one, take a picture of each and compare them')).toBe('Now: Opening every screen of the app one by one, take a picture…')))
+
+  for (const description of [
+    'git push origin main', 'rm -rf dist', 'npm test', 'kill 4312', 'psql prod', 'make clean', 'swift build', 'docker compose up', 'open Safari', 'Tests', 'Run npm install', 'Show git status',
+    'Open src/index.ts', 'Edit index.ts', 'Read .env', 'Open https://example.com', 'Write to bob@example.com', 'Connect to 192.168.1.20', 'Set A=b',
+    'Change the password to hunter2', 'Log in as admin with hunter2', 'Try the API key', 'Refresh the token', 'Use sk-ant-api03-abcdefghijklmnop for the call', 'Testleri çalıştır', '',
+  ]) test(`never on the phone: ${description}`, inEnglish(() => expect(says(description, 'open Safari')).toBe('Running a command')))
+
+  test('the general words', inEnglish(() => {
+    const names = ['Read', 'Edit', 'WebFetch', 'Agent', 'Bash', 'mcp__slack__send']
+    expect(names.map(name => activityText([{ name }]).text)).toEqual(['Looking at files', 'Editing files', 'Searching the web', 'Helpers are working', 'Running a command', 'Using a tool'])
+    expect(activityText([]).text).toBe('Thinking')
+    expect([stepOf(1, 'Read', { file_path: '/a/b.md' })?.text, stepOf(1, 'Read', {}, true)?.text, stepOf(1, 'mcp__x__y', {}, true)?.text]).toEqual(['Reading a file', 'Read a file', 'Used a tool'])
+  }))
+})
+
 test('of several things that are true the most important one shows, and nothing stays when all are over', () => {
   const clock = new Clock()
   const doing = new Doing(() => undefined, clock.now)
   expect(doing.now().phase).toBe('idle')
-  doing.begin('working', { text: THINKING })
+  doing.begin('working', { text: thinking() })
   doing.begin('writing')
   doing.begin('waitingAtMac', { cause: 'permission' })
   doing.begin('waitingForYou')
@@ -76,10 +106,10 @@ test('a limit is over by itself, and the same step keeps its beginning', () => {
   expect(doing.now().phase).toBe('limited')
   clock.time += 11
   expect(doing.now().phase).toBe('idle')
-  doing.begin('working', { text: THINKING })
+  doing.begin('working', { text: thinking() })
   const { since } = doing.now()
   clock.time += 5
-  doing.begin('working', { text: THINKING })
+  doing.begin('working', { text: thinking() })
   expect(doing.now().since).toBe(since)
 })
 
@@ -241,7 +271,7 @@ describe('the three dots', () => {
     await settled()
     expect(live.doing.now()).toMatchObject({ phase: 'working', text: 'Dosyalara bakıyor' })
     live.toolsEnded()
-    expect(live.doing.now().text).toBe(THINKING)
+    expect(live.doing.now().text).toBe(thinking())
     expect(phase()).toBe('working')
   })
 

@@ -1,3 +1,4 @@
+import EraCore
 import SwiftUI
 
 /// Shows the call in a window of its own. A cover on the main screen could not open while a sheet, an alert or an image is up there.
@@ -33,7 +34,7 @@ struct CallWindow: ViewModifier {
             w.overrideUserInterfaceStyle = .dark
             w.accessibilityViewIsModal = true
             w.rootViewController = UIHostingController(
-                rootView: CallView().environment(model).environment(\.locale, Locale(identifier: "tr_TR")))
+                rootView: CallView().environment(model).environment(\.locale, Language.formats))
             w.alpha = 0
             w.makeKeyAndVisible()
             window = w

@@ -7,7 +7,7 @@ struct ConnectionLine: View {
     var body: some View {
         HStack(spacing: Space.m) {
             if problem == .connecting { ProgressView().controlSize(.small) }
-            Text(problem == .connecting ? "Bağlanıyor…" : problem == .noNetwork ? "İnternet yok" : "Mac çevrimdışı")
+            Text(problem == .connecting ? "Connecting…" : problem == .noNetwork ? "No internet" : "Mac offline")
         }
         .font(.rowText)
         .foregroundStyle(Color.meta)

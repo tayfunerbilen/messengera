@@ -1,6 +1,6 @@
 import type { TurnStepChunk } from 'claude-code'
 
-import { activityText, Doing, isDescribed, stepOf, THINKING, type Activity, type Step, type StepGroup } from './activity'
+import { activityText, Doing, isDescribed, stepOf, thinking, type Activity, type Step, type StepGroup } from './activity'
 import { newId } from './era'
 import { Reporter, type After } from './reporter'
 
@@ -92,14 +92,14 @@ export class Live {
     this.said(undefined)
     this.early = []
     this.doing.end('writing', 'waitingForModel', 'background')
-    this.doing.begin('working', { text: THINKING })
+    this.doing.begin('working', { text: thinking() })
   }
 
   stepStarted() {
     this.isInStep = true
     this.lastSign = this.clock()
     // After a reload in the middle of a turn nothing else tells that Claude works.
-    if (!this.doing.has('working')) this.doing.begin('working', { text: THINKING })
+    if (!this.doing.has('working')) this.doing.begin('working', { text: thinking() })
     this.watch()
   }
 
@@ -162,7 +162,7 @@ export class Live {
 
   toolsEnded() {
     this.endSteps(() => true)
-    if (this.doing.has('working')) this.doing.begin('working', { text: THINKING })
+    if (this.doing.has('working')) this.doing.begin('working', { text: thinking() })
   }
 
   /** `isAsking`: the last words come with a question a moment later. `stopWriting` ends the dots then. */

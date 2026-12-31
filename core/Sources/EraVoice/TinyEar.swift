@@ -6,7 +6,7 @@ public protocol SecondEar: Sendable {
     func hear(wav: URL) async -> String?
 }
 
-/// Runs the small `ear` program (core/Tools/ear), which holds tinyasr with its Turkish model. On our recordings it is weaker than Whisper,
+/// Only for calls in Turkish: runs the small `ear` program (core/Tools/ear), which holds tinyasr with its Turkish model. On our recordings it is weaker than Whisper,
 /// but it takes 0.1 s and its mistakes are other ones: with both transcripts the model understood 47 of 50 test sentences in noise and quiet instead of 44.
 public struct TinyEar: SecondEar {
     static let model = "tr-az.tzf", vad = "silero_vad.onnx", program = "ear"

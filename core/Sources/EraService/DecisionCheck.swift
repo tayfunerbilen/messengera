@@ -13,7 +13,7 @@ public enum DecisionCheck {
         guard let r, r.id == d.requestId else { return .refused(.rejected, closed) }
         // Signature first, so nothing about the request is told to anyone but the paired phone.
         guard d.isSigned(by: d.channel == .biometric ? biometricKey : tapKey) else {
-            return .refused(.rejected, "Soru doğrulanamadı. Mac'inden cevapla.")
+            return .refused(.rejected, tx("The question couldn't be verified. Answer on your Mac.", tr: "Soru doğrulanamadı. Mac'inden cevapla."))
         }
         guard r.status.isOpen else {
             return .refused(r.status == .expired ? .expired : .alreadyDecided, closed)
@@ -24,13 +24,13 @@ public enum DecisionCheck {
         }
         if r.risk == .high, d.verdict == .allow || d.verdict == .answer, d.channel != .biometric {
             // The app asks for it before it signs; only a tap from a notification or a wrong app gets here.
-            return .refused(.rejected, "Bu geri alınamaz. Sohbeti açıp onayla.")
+            return .refused(.rejected, tx("This can't be undone. Open the chat to approve it.", tr: "Bu geri alınamaz. Sohbeti açıp onayla."))
         }
         return outcome(of: d, for: r)
     }
 
-    private static let closed = "Bu soru kapandı."
-    private static let changed = "Soru değişti. Yeniden okuyup cevapla."
+    private static var closed: String { tx("This question is closed.", tr: "Bu soru kapandı.") }
+    private static var changed: String { tx("The question has changed. Read it again before you answer.", tr: "Soru değişti. Yeniden okuyup cevapla.") }
 
     private static func outcome(of d: Decision, for r: EraRequest) -> Verdict {
         let text = d.text?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -39,12 +39,12 @@ public enum DecisionCheck {
         case .deny:
             return .accepted(Outcome(verdict: .deny, text: words, spoken: false))
         case .instruct:
-            guard let words else { return .refused(.rejected, "Cevap boş.") }
+            guard let words else { return .refused(.rejected, tx("The answer is empty.", tr: "Cevap boş.")) }
             // Without Face ID a note such as "evet, sil" must not become the approval it looks like.
             let isProven = r.risk < .high || d.channel == .biometric
             return .accepted(Outcome(verdict: .instruct, text: isProven ? words : words + " " + ApprovalNote.text, spoken: false))
         case .allow:
-            guard r.kind != .question, r.choices.isEmpty else { return .refused(.rejected, "Bir seçenek seç.") }
+            guard r.kind != .question, r.choices.isEmpty else { return .refused(.rejected, tx("Choose an option.", tr: "Bir seçenek seç.")) }
             return .accepted(Outcome(verdict: .allow, text: words, spoken: false))
         case .answer:
             if let id = d.choiceId {
@@ -53,14 +53,14 @@ public enum DecisionCheck {
             }
             if !d.answers.isEmpty {
                 let given = d.answers.mapValues { $0.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
-                for q in r.questions where given[q.id, default: []].isEmpty { return .refused(.rejected, "Bütün soruları cevapla.") }
+                for q in r.questions where given[q.id, default: []].isEmpty { return .refused(.rejected, tx("Answer all of the questions.", tr: "Bütün soruları cevapla.")) }
                 for (id, labels) in given {
                     guard let q = r.questions.first(where: { $0.id == id }) else { return .refused(.rejected, changed) }
-                    guard q.allowsMultiple || labels.count == 1 else { return .refused(.rejected, "Bu soruda tek seçenek seç.") }
+                    guard q.allowsMultiple || labels.count == 1 else { return .refused(.rejected, tx("Choose only one option for this question.", tr: "Bu soruda tek seçenek seç.")) }
                 }
                 return .accepted(Outcome(verdict: .answer, answers: given, text: words, spoken: false))
             }
-            guard let words, r.kind != .question else { return .refused(.rejected, "Cevap boş.") }
+            guard let words, r.kind != .question else { return .refused(.rejected, tx("The answer is empty.", tr: "Cevap boş.")) }
             return .accepted(Outcome(verdict: .answer, text: words, spoken: false))
         }
     }

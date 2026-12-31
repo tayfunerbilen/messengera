@@ -52,7 +52,7 @@ extension Color {
 /// Every chat keeps one colour, so that a caller is recognised before the name is read.
 enum AvatarColor {
     static let all = AvatarPicture.colors.map { Color(hex: $0) }
-    static let names = ["mavi", "mavi mor", "mor", "turuncu", "yeşil", "lacivert", "pembe", "gri"]
+    static let names: [LocalizedStringResource] = ["blue", "indigo", "purple", "orange", "green", "navy", "pink", "gray"]
 
     static func index(of id: String) -> Int { AvatarPicture.color(of: id) }
     static func of(_ id: String) -> Color { all[index(of: id)] }

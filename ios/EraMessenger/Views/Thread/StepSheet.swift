@@ -21,17 +21,17 @@ struct StepSheet: View {
                             ForEach(Array(detail.parts.enumerated()), id: \.offset) { _, part in
                                 if let picture = part.picture { StepPicture(title: part.title, picture: picture, session: session) } else { StepPart(part: part, file: file) }
                             }
-                            if detail.isRunning == true { Text("Bu adım sürüyor.").font(.footnote).foregroundStyle(Color.meta) }
+                            if detail.isRunning == true { Text("This step is still running.").font(.footnote).foregroundStyle(Color.meta) }
                         }
                         .padding(Space.xl)
                     }
                 } else if detail != nil {
-                    ContentUnavailableView("Gösterilecek bir şey yok", systemImage: "doc", description: Text("Bu adımın içeriği Mac'inde bulunamadı."))
+                    ContentUnavailableView("Nothing to show", systemImage: "doc", description: Text("The content of this step wasn't found on your Mac."))
                 } else if isLate || !model.link.isMacReachable {
                     ContentUnavailableView {
-                        Label("Mac'ten cevap gelmedi", systemImage: "laptopcomputer.slash")
+                        Label("Your Mac didn't answer", systemImage: "laptopcomputer.slash")
                     } actions: {
-                        Button("Yeniden dene") { ask() }
+                        Button("Try again") { ask() }
                     }
                 } else {
                     ProgressView()
@@ -42,9 +42,9 @@ struct StepSheet: View {
             .navigationTitle(step.object ?? step.text)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Kapat", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
                 if let detail, detail.parts.contains(where: { !$0.text.isEmpty }) {
-                    ToolbarItem(placement: .primaryAction) { Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.parts.map(\.text).joined(separator: "\n\n") } }
+                    ToolbarItem(placement: .primaryAction) { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.parts.map(\.text).joined(separator: "\n\n") } }
                 }
             }
         }
@@ -80,7 +80,7 @@ private struct StepPicture: View {
                     .photoSource(picture.id, in: zoom)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Tam ekran açar")
+            .accessibilityHint("Opens full screen")
         }
         .fullScreenCover(isPresented: $isOpen) { ImageViewer(photos: [picture], start: picture.id, session: session, zoom: zoom) }
     }

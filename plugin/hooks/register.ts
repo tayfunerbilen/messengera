@@ -2,10 +2,11 @@ import type { EngineInterface, PluginState, Register, SessionRateLimit, SessionS
 
 import type { Activity } from './activity'
 import { Bubbles, StepText } from './bubbles'
-import { commandFailed, commandIn, commandOnlyAtMac, commandRan, commandRefused, isOnlyAtMac, isRefused, outputOf, RELOAD, RELOAD_SENT } from './commands'
+import { commandFailed, commandIn, commandOnlyAtMac, commandRan, commandRefused, isOnlyAtMac, isRefused, outputOf, RELOAD, reloadSent } from './commands'
 import { CARD_TOOLS, cardNote, deviceId, offersToKeep, type Card } from './cards'
-import { failedNote, FINISHED, limitEnd, NOT_TAKEN, REFUSED, STOPPED_ON_MAC } from './endings'
+import { failedNote, finished, limitEnd, notTaken, refused, stoppedOnMac } from './endings'
 import { cancelRequest, era, isOpen, newId, rest, runLong, sendFiles, sendMessage, service, waitUntilClosed, WAIT_MS, type Closed, type Commands, type Draft, type Failure, type InboxMessage, type Reply } from './era'
+import { language, languageIn, languageOfMac, speak, tx, type Language } from './language'
 import { Live } from './live'
 import { Prompts } from './prompts'
 import { sessionOf, type Session } from './session'
@@ -16,20 +17,23 @@ import {
   asPrompt,
   CALL_USER,
   callResult,
+  callTitle,
   FILES_INTERRUPTED,
   FILES_UNKNOWN,
   filesResult,
+  filesTitle,
   fromPhone,
   isSaidInCall,
   LIMIT_IS_OVER,
   missingImages,
+  newLanguage,
   noFilesSent,
-  NOT_HERE,
+  notHere,
   NOW_ON_PHONE,
   refusedByService,
-  RULE,
-  RULE_FOR_AGENTS,
+  rule,
   RULE_OFF,
+  ruleForAgents,
   SEND_FILES,
   TYPED_INSTEAD,
   ULTRACODE,
@@ -45,11 +49,12 @@ const IS_ON = { plugin: 'callme', key: 'isOn' } as const
 const STOPPED = { plugin: 'callme', key: 'stopped' } as const
 const ON_PHONE = { plugin: 'callme', key: 'isOnPhone' } as const
 const ENDED = { plugin: 'callme', key: 'ended' } as const
+const TOLD_LANGUAGE = { plugin: 'callme', key: 'language' } as const
 
 /** Claude goes on by itself again and again, for example with a scheduled prompt: the same question must not ring the phone each time. */
 const MOST_TIMES_ASKED = 3
 
-const HELP = 'Kullanım: /callme on, /callme off, /callme durum veya /callme burada'
+const help = () => tx('Usage: /callme on, /callme off, /callme status or /callme here', 'Kullanım: /callme on, /callme off, /callme durum veya /callme burada')
 
 /** call_user calls that are waiting now. `isPreparing`: the phone does not show it yet. `endHere` ends one with a text for the model, and tells whether it was still open. */
 const openCalls = new Map<string, { isMain: boolean; isPreparing?: true; endHere: (result: string, by?: 'chat') => boolean }>()
@@ -143,6 +148,8 @@ const hurried = new Set<string>()
 let isHurrying = false
 let saidUnreachable = false
 let isPhonePaired: boolean | undefined
+/** The one that the rules named which Claude has read. */
+let toldLanguage: Language | undefined
 /** What Claude works with, and what the service was told of it last. */
 let tuning: Tuning = {}
 let toldTuning = ''
@@ -171,7 +178,7 @@ const prompts = new Prompts({
   isRefusing: showRefusal,
   lost: prompt => {
     // A chat message says so itself on the phone.
-    if (prompt.isOwn && !prompt.isFromPlugin) session?.send([{ text: NOT_TAKEN, isNote: true }])
+    if (prompt.isOwn && !prompt.isFromPlugin) session?.send([{ text: notTaken(), isNote: true }])
   },
 })
 
@@ -216,25 +223,44 @@ function releaseHeld($: EngineInterface) {
 
 const isOn = async ($: EngineInterface) => (await $.state.get(IS_ON)).value === true
 
-const SETUP: Record<Failure, string> = {
-  missing: 'era komutu bulunamadı.',
-  down: 'Messengera servisi çalışmıyor. Başlatmak için terminalde: era install',
-  unpaired: 'Eşleştirilmiş bir telefon yok. Eşleştirmek için terminalde: era pair',
-  error: 'Messengera servisi hata verdi. Kontrol için terminalde: era doctor',
-}
+const setup = (failure: Failure) =>
+  ({
+    missing: tx('The era command wasn\'t found.', 'era komutu bulunamadı.'),
+    down: tx('The Messengera service isn\'t running. To start it, run this in Terminal: era install', 'Messengera servisi çalışmıyor. Başlatmak için terminalde: era install'),
+    unpaired: tx('No iPhone is paired. To pair yours, run this in Terminal: era pair', 'Eşleştirilmiş bir telefon yok. Eşleştirmek için terminalde: era pair'),
+    error: tx('The Messengera service reported an error. To find out more, run this in Terminal: era doctor', 'Messengera servisi hata verdi. Kontrol için terminalde: era doctor'),
+  })[failure]
 
 function sayUnreachable($: EngineInterface, failure: Failure) {
   if (saidUnreachable) return
   saidUnreachable = true
-  $.ui.log(`${SETUP[failure]} Servis dönene kadar telefonun çalmayacak, Claude Code her zamanki gibi çalışır.`)
+  $.ui.log(`${setup(failure)} ${tx('Your phone won\'t ring until the service is back. Claude Code works as usual.', 'Servis dönene kadar telefonun çalmayacak, Claude Code her zamanki gibi çalışır.')}`)
 }
 
 async function announce($: EngineInterface, state: { enabled: boolean; online: boolean; endReason?: 'closed'; isHere?: boolean }, sessionId?: string) {
   const working = service.isOld ? { working: isTurnRunning } : {}
   const account = state.online ? await $.env.get('CLAUDE_CODE_USER_EMAIL') : undefined
   const reply = await era($, 'session', { sessionId: sessionId ?? (await $.session.id()), cwd: await $.session.cwd(), ...working, ...state, ...(account && { account }) })
-  if (reply.value) isPhonePaired = reply.value.phonePaired
+  if (reply.value) {
+    isPhonePaired = reply.value.phonePaired
+    const before = language()
+    speak(languageIn(reply.value.language))
+    if (language() !== before && tools !== undefined && state.online) showStatus($)
+  }
   return reply
+}
+
+/** Claude reads the rules now, in the language of this moment. */
+async function noteLanguage($: EngineInterface) {
+  toldLanguage = language()
+  await $.state.set(TOLD_LANGUAGE, toldLanguage, { lasts: 'transcript' })
+}
+
+/** For Claude, when the phone has changed its language since. */
+async function changedLanguage($: EngineInterface) {
+  if (tools === undefined || toldLanguage === undefined || toldLanguage === language()) return []
+  await noteLanguage($)
+  return [newLanguage()]
 }
 
 /** Sixteen seconds: launchd starts a crashed service again after ten. */
@@ -260,7 +286,7 @@ async function createRequest($: EngineInterface, draft: Draft, isSettled = () =>
   // Too slow is not refused: it may ring all the same, and nobody would wait for the answer.
   if (reply.failure === 'error' && isOpen(reply)) session?.takeBack(requestId)
   if (reply.value) saidUnreachable = false
-  else if (reply.reason) $.ui.log(`Bu soru telefonuna gönderilemedi: ${reply.reason}`)
+  else if (reply.reason) $.ui.log(`${tx('This question couldn\'t be sent to your phone', 'Bu soru telefonuna gönderilemedi')}: ${reply.reason}`)
   else if (!isSettled()) sayUnreachable($, reply.failure)
   return reply
 }
@@ -276,14 +302,22 @@ const whenAborted = (signal: AbortSignal) =>
 function showStatus($: EngineInterface) {
   // The desktop app shows no notice on a tool call, and there a typed message reaches nobody before the turn is over.
   const isWaiting = !isTerminal && [...openCalls.values()].some(call => call.isMain)
-  $.ui.status(isWaiting ? 'telefonundan cevap bekleniyor; buradan cevaplamak için önce durdur, sonra yaz' : 'aramalar açık')
+  $.ui.status(
+    isWaiting
+      ? tx('waiting for an answer from your phone; to answer here, stop Claude first, then type', 'telefonundan cevap bekleniyor; buradan cevaplamak için önce durdur, sonra yaz')
+      : tx('calls on', 'aramalar açık'),
+  )
 }
 
 async function start($: EngineInterface) {
   const isNew = tools === undefined
-  tools ??= await Promise.all([$.tool.register(CALL_USER), $.tool.register(SEND_FILES)])
+  tools ??= await Promise.all([$.tool.register({ ...CALL_USER, title: callTitle() }), $.tool.register({ ...SEND_FILES, title: filesTitle() })])
   showStatus($)
-  if (isNew) isPhoneHere = (await $.state.get(ON_PHONE)).value === true
+  if (isNew) {
+    isPhoneHere = (await $.state.get(ON_PHONE)).value === true
+    // Before version 0.12 the rules knew only Turkish.
+    toldLanguage = (await $.state.get(TOLD_LANGUAGE)).value ?? 'tr'
+  }
   service.isOld = false
   const reply = await announce($, { enabled: true, online: true })
   if (isNew && session) {
@@ -329,10 +363,10 @@ async function turnOn($: EngineInterface) {
   const { value, failure } = await start($)
   // Said here already, so the listener does not repeat it.
   saidUnreachable = failure !== undefined
-  const problem = failure
-    ? `Ama şu an arayamaz: ${SETUP[failure]}`
-    : !value?.phonePaired && `Ama şu an arayamaz: ${SETUP.unpaired}`
-  return ['Aramalar açık. Claude sana ihtiyaç duyduğunda iPhone\'un çalacak.', problem].filter(Boolean).join('\n')
+  await noteLanguage($)
+  const missing = failure ?? (value?.phonePaired ? undefined : 'unpaired')
+  const problem = missing && `${tx('But it can\'t ring right now', 'Ama şu an arayamaz')}: ${setup(missing)}`
+  return [tx('Calls are on. Your iPhone rings when Claude needs you.', 'Aramalar açık. Claude sana ihtiyaç duyduğunda iPhone\'un çalacak.'), problem].filter(Boolean).join('\n')
 }
 
 /** The user began this conversation just now: no scheduled run, no `claude -p` of a program, and nobody has switched calls on or off in it. */
@@ -369,10 +403,10 @@ async function describeState($: EngineInterface) {
   const enabled = await isOn($)
   const { value, failure } = await announce($, { enabled, online: true })
   return [
-    `Bu oturumda aramalar ${enabled ? 'açık' : 'kapalı'}.`,
-    failure ? SETUP[failure] : 'Messengera servisi çalışıyor.',
-    value && (value.phonePaired ? 'Telefon eşleştirilmiş.' : SETUP.unpaired),
-    HELP,
+    tx(`Calls are ${enabled ? 'on' : 'off'} in this session.`, `Bu oturumda aramalar ${enabled ? 'açık' : 'kapalı'}.`),
+    failure ? setup(failure) : tx('The Messengera service is running.', 'Messengera servisi çalışıyor.'),
+    value && (value.phonePaired ? tx('An iPhone is paired.', 'Telefon eşleştirilmiş.') : setup('unpaired')),
+    help(),
   ]
     .filter(Boolean)
     .join('\n')
@@ -387,9 +421,11 @@ async function bringFiles($: EngineInterface, handed: HandedOver) {
   await outbox
   if (tools === undefined || (await hasNoPhone($))) return
   const { value, failure, reason } = await sendFiles($, { ...handed, isHere: isPhoneHere })
-  if (failure && !reason) return $.ui.log(`Dosya telefonuna gönderilemedi. ${SETUP[failure]}`)
-  const why = isUnknownCommand(reason) ? 'Mac\'teki Messengera servisi eski, önce güncellenmesi gerekiyor.' : sentence(reason ?? '')
-  const note = value ? refusedNote(value.refused) : `Dosya gönderilemedi. ${why}`
+  if (failure && !reason) return $.ui.log(`${tx('The file couldn\'t be sent to your phone.', 'Dosya telefonuna gönderilemedi.')} ${setup(failure)}`)
+  const why = isUnknownCommand(reason)
+    ? tx('The Messengera service on your Mac is out of date and needs an update first.', 'Mac\'teki Messengera servisi eski, önce güncellenmesi gerekiyor.')
+    : sentence(reason ?? '')
+  const note = value ? refusedNote(value.refused) : `${tx('The file couldn\'t be sent.', 'Dosya gönderilemedi.')} ${why}`
   if (!note) return
   if (!isPhoneHere) return $.ui.log(note)
   const { sessionId, cwd } = handed
@@ -625,7 +661,7 @@ async function runCommand(at: NonNullable<typeof session>, id: string, name: str
     // The new copy of this plugin tells that it is there, see `endCommand`.
     at.after(RELOAD_MS, () => {
       void at.acknowledge(id, true)
-      at.send([{ text: RELOAD_SENT, isNote: true }])
+      at.send([{ text: reloadSent(), isNote: true }])
       void at.keepCommand(null)
     })
     return
@@ -693,7 +729,7 @@ function showRefusal(isRefusing: boolean) {
 
 // ---- What the session does, for the phone
 
-const isUnknownCommand = (reason = '') => /^(Bilinmeyen komut|Kullanım: era plugin)/.test(reason)
+const isUnknownCommand = (reason = '') => /^(Bilinmeyen komut|Unknown command|(Kullanım|Usage): era plugin)/.test(reason)
 
 /** Tells whether the service knows it now. */
 async function report($: EngineInterface, activity: Activity): Promise<boolean> {
@@ -874,9 +910,9 @@ function sayHowItEnded(e: TurnCompleteInput, isOwnAbort: boolean, hasEnd: boolea
   session?.after(1_500, () => {
     if (isTurnRunning || turn !== turnCount) return
     const line = {
-      answer: hasEnd || e.answer.trim() || inBackground.length > 0 ? undefined : FINISHED,
-      aborted: isOwnAbort ? undefined : STOPPED_ON_MAC,
-      refusal: REFUSED,
+      answer: hasEnd || e.answer.trim() || inBackground.length > 0 ? undefined : finished(),
+      aborted: isOwnAbort ? undefined : stoppedOnMac(),
+      refusal: refused(),
       error: failedNote(failure?.kind ?? 'unknown', failure?.until),
     }[e.reason]
     if (line) session?.send([{ text: line, isNote: true }])
@@ -1031,10 +1067,11 @@ export const register: Register = on => {
       takeUpTurn: () => void takeUpTurn($).catch(() => undefined),
     }
     live.bind(session.after)
+    speak((await $.state.get(TOLD_LANGUAGE)).value ?? (await languageOfMac($)))
     await $.command.register({
       name: 'callme',
-      description: 'Claude sana ihtiyaç duyduğunda iPhone\'unu arasın',
-      argumentHint: '[on|off|durum|burada]',
+      description: tx('Let Claude call your iPhone when it needs you', 'Claude sana ihtiyaç duyduğunda iPhone\'unu arasın'),
+      argumentHint: tx('[on|off|status|here]', '[on|off|durum|burada]'),
       immediate: true,
     })
     if (await isOn($)) {
@@ -1102,23 +1139,27 @@ export const register: Register = on => {
     switch (e.args.trim().toLocaleLowerCase('tr')) {
       case 'on':
       case 'aç':
-        return { text: await turnOn($), context: [RULE] }
+        return { text: await turnOn($), context: [rule()] }
       case 'off':
       case 'kapat': {
         const wasOn = await isOn($)
         await turnOff($)
-        return { text: 'Aramalar kapalı.', ...(wasOn && { context: [RULE_OFF] }) }
+        return { text: tx('Calls are off.', 'Aramalar kapalı.'), ...(wasOn && { context: [RULE_OFF] }) }
       }
       case 'burada':
+      case 'here':
         return {
-          text: openAgentDialogsHere() > 0 ? 'Alt ajanın izin penceresi burada açılıyor.' : 'Telefonunda bekleyen bir alt ajan izni yok.',
+          text: openAgentDialogsHere() > 0
+            ? tx('The subagent\'s permission dialog is opening here.', 'Alt ajanın izin penceresi burada açılıyor.')
+            : tx('No subagent is waiting for a permission on your phone.', 'Telefonunda bekleyen bir alt ajan izni yok.'),
           isTextDisplayOnly: true,
         }
       case '':
       case 'durum':
+      case 'status':
         return { text: await describeState($), isTextDisplayOnly: true }
       default:
-        return { text: HELP, isTextDisplayOnly: true }
+        return { text: help(), isTextDisplayOnly: true }
     }
   })
 
@@ -1143,13 +1184,14 @@ export const register: Register = on => {
     const beneath = await next(e)
     if (!(await isOn($))) return beneath
     isToldAboutPhone = false
-    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), RULE] }
+    await noteLanguage($)
+    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), rule()] }
   })
 
   on('classic.SubagentStart', async ($, e, next) => {
     const beneath = await next(e)
     if (!(await isOn($))) return beneath
-    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), RULE_FOR_AGENTS] }
+    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), ruleForAgents()] }
   })
 
   // Answered at tool.call, ahead of the permission check: calling the user must not need the user's permission.
@@ -1211,7 +1253,9 @@ export const register: Register = on => {
       }
       showWaiting()
       if (isTerminal) {
-        $.ui.notice(e.tool_use_id, isMain ? 'Telefonundan cevap bekleniyor. Buradan yazarak da cevaplayabilirsin.' : 'Telefonundan cevap bekleniyor.')
+        $.ui.notice(e.tool_use_id, isMain
+          ? tx('Waiting for an answer from your phone. You can also answer by typing here.', 'Telefonundan cevap bekleniyor. Buradan yazarak da cevaplayabilirsin.')
+          : tx('Waiting for an answer from your phone.', 'Telefonundan cevap bekleniyor.'))
       } else showStatus($)
       const ended = await Promise.race([waitUntilClosed($, requestId), stopped])
       isEnded = true
@@ -1283,7 +1327,7 @@ export const register: Register = on => {
       if (requestId === undefined) return beneath
       dialog.requestId = requestId
       if (isTerminal && e.agent_id !== undefined) {
-        $.ui.log('Bir alt ajan izin istiyor, soru telefonunda. Buradan cevaplamak için: /callme burada')
+        $.ui.log(tx('A subagent needs a permission, and the question is on your phone. To answer it here: /callme here', 'Bir alt ajan izin istiyor, soru telefonunda. Buradan cevaplamak için: /callme burada'))
       }
       const closed = await Promise.race([waitUntilClosed($, requestId), ended, whenAborted(next.signal)])
       const wasEndedHere = isEndedHere
@@ -1418,24 +1462,28 @@ export const register: Register = on => {
     await dropStopped($)
     // "Bakıp haber vereceğim" is over: the phone may ring again for what comes at the end of a turn.
     if (await isOn($)) void announce($, { enabled: true, online: true, isHere: true }).catch(() => undefined)
-    if (await turnOnByItself($, e.text).catch(() => false)) return next({ ...e, context: [...(e.context ?? []), RULE] })
+    if (await turnOnByItself($, e.text).catch(() => false)) return next({ ...e, context: [...(e.context ?? []), rule()] })
     return next(e)
   })
 
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const prompt = prompts.find(e.prompt)
     // Taken back while Claude Code held it: it belongs to the conversation before this one, or calls were switched off since.
-    if (!prompt && prompts.isStray(e.prompt)) return { block: NOT_HERE, suppressOriginalPrompt: true }
+    if (!prompt && prompts.isStray(e.prompt)) return { block: notHere(), suppressOriginalPrompt: true }
     const beneath = await next(e)
     if (beneath.block === undefined) lastSaid = e.prompt
-    if (!prompt || beneath.block !== undefined) return beneath
+    if (beneath.block !== undefined) return beneath
+    const changed = await changedLanguage($)
+    const context = [...(beneath.additionalContext ?? []), ...changed]
+    const known = changed.length > 0 ? { ...beneath, additionalContext: context } : beneath
+    if (!prompt) return known
     prompts.enter(prompt)
     wasStopped = false
-    if (prompt.isFromPlugin || tools === undefined) return beneath
+    if (prompt.isFromPlugin || tools === undefined) return known
     isUnanswered = true
     await nowOnPhone($)
     isToldAboutPhone = true
-    return { ...beneath, additionalContext: [...(beneath.additionalContext ?? []), fromPhone(e.prompt), ...(tuning.ultracode ? [ULTRACODE] : [])] }
+    return { ...beneath, additionalContext: [...context, fromPhone(e.prompt), ...(tuning.ultracode ? [ULTRACODE] : [])] }
   })
 
   on('classic.Interrupt', async ($, e, next) => {

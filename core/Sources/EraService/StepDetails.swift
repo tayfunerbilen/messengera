@@ -17,7 +17,7 @@ enum StepDetails {
         out.parts = parts(tool, input, result.map(text), isFailed: result?["is_error"] as? Bool ?? false, patch).filter { !$0.text.isEmpty || $0.language != "text" && StepDetails.isPicture($0.title) }.map { p in
             var p = p
             let safe = Redactor.redact(p.text)
-            p.text = safe.count > maxText ? String(safe.prefix(maxText)) + "\n\n[… \(safe.count - maxText) karakter daha var; tamamı Mac'te]" : safe
+            p.text = safe.count > maxText ? String(safe.prefix(maxText)) + "\n\n" + tx("[… \(safe.count - maxText) more characters; all of it is on your Mac]", tr: "[… \(safe.count - maxText) karakter daha var; tamamı Mac'te]") : safe
             return p
         }
         out.isRunning = result == nil
@@ -80,7 +80,7 @@ enum StepDetails {
             case "text": b["text"] as? String
             // They come by themselves.
             case "image": nil
-            default: "[dosya]"
+            default: tx("[file]", tr: "[dosya]")
             }
         }.joined(separator: "\n")
     }
@@ -89,7 +89,7 @@ enum StepDetails {
         func s(_ key: String) -> String { input[key] as? String ?? "" }
         let path = s("file_path").isEmpty ? s("notebook_path") : s("file_path"), shown = path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
         let ending = (path as NSString).pathExtension
-        let output = StepDetail.Part(title: isFailed ? "Hata" : "Sonuç", text: result ?? "", language: "text")
+        let output = StepDetail.Part(title: isFailed ? tx("Error", tr: "Hata") : tx("Result", tr: "Sonuç"), text: result ?? "", language: "text")
         switch tool {
         case "Read" where !isFailed: return [.init(title: shown, text: withoutNumbers(result ?? ""), language: ending)]
         case "Write": return [.init(title: shown, text: s("content"), language: ending)] + (isFailed ? [output] : [])
@@ -104,11 +104,11 @@ enum StepDetails {
                 .init(title: i == 0 ? shown : "", text: difference(e["old_string"] as? String ?? "", e["new_string"] as? String ?? ""), language: "diff")
             } + (isFailed ? [output] : [])
         case "NotebookEdit": return [.init(title: shown, text: s("new_source"), language: "python")] + (isFailed ? [output] : [])
-        case "Bash", "Monitor": return [.init(title: "Komut", text: s("command"), language: "bash"), .init(title: isFailed ? "Hata" : "Çıktı", text: result ?? "", language: "text")]
-        case "Agent", "Task": return [.init(title: "Görev", text: s("prompt"), language: "text"), output]
+        case "Bash", "Monitor": return [.init(title: tx("Command", tr: "Komut"), text: s("command"), language: "bash"), .init(title: isFailed ? tx("Error", tr: "Hata") : tx("Output", tr: "Çıktı"), text: result ?? "", language: "text")]
+        case "Agent", "Task": return [.init(title: tx("Task", tr: "Görev"), text: s("prompt"), language: "text"), output]
         default:
             let json = input.isEmpty ? nil : try? JSONSerialization.data(withJSONObject: input, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            return [.init(title: "Verilen bilgi", text: json.map { String(decoding: $0, as: UTF8.self) } ?? "", language: "json"), output]
+            return [.init(title: tx("Input", tr: "Verilen bilgi"), text: json.map { String(decoding: $0, as: UTF8.self) } ?? "", language: "json"), output]
         }
     }
 
@@ -150,7 +150,7 @@ extension Service {
             let title = detail.parts.first.map { $0.text.isEmpty ? $0.title : "" } ?? ""
             if !title.isEmpty { detail.parts.removeFirst() }
             detail.parts += pictures.enumerated().map { i, p in .init(title: i == 0 ? title : "", text: "", language: "image", picture: p) }
-            if pictures.count < found.count { detail.parts.append(.init(title: "", text: "Görsel şu an gönderilemedi. Biraz sonra yeniden dene.", language: "text")) }
+            if pictures.count < found.count { detail.parts.append(.init(title: "", text: tx("The picture couldn't be sent. Try again in a moment.", tr: "Görsel şu an gönderilemedi. Biraz sonra yeniden dene."), language: "text")) }
             self.post(.stepDetail(detail), ttl: 60)
         }
     }

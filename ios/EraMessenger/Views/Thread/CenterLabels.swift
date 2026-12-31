@@ -32,5 +32,5 @@ struct DayLabel: View {
 struct UnreadDivider: View {
     let count: Int
 
-    var body: some View { CenterLabel(text: "\(count) okunmamış mesaj", color: .accentText).accessibilityAddTraits(.isHeader) }
+    var body: some View { CenterLabel(text: String(localized: "\(count) unread messages"), color: .accentText).accessibilityAddTraits(.isHeader) }
 }

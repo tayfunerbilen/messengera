@@ -189,7 +189,7 @@ public struct ClaudeDesktop: SessionStarter {
             guard name.isEmpty || name.count + w.count < 32 else { break }
             name += (name.isEmpty ? "" : "-") + w.prefix(32)
         }
-        return name.isEmpty ? "yeni-proje" : name
+        return name.isEmpty ? tx("new-project", tr: "yeni-proje") : name
     }
 
     public func canRead(_ folder: String) async -> Bool {

@@ -8,9 +8,9 @@ struct VoiceOption: Identifiable, Equatable, Sendable {
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
         fileprivate var label: String {
             switch self {
-            case .standard: "Standart"
-            case .enhanced: "Gelişmiş"
-            case .premium: "En iyi"
+            case .standard: String(localized: "Standard")
+            case .enhanced: String(localized: "Enhanced")
+            case .premium: String(localized: "Premium")
             }
         }
     }
@@ -33,8 +33,8 @@ enum Voices {
     static let rateKey = "voice.rate"
     /// Names of the voices the user went to download.
     private static let wantedKey = "voice.wanted"
-    /// What Apple offers for Turkish. No app can ask for this list or start a download.
-    static let better = ["Yelda", "Cem"]
+    /// What Apple offers. No app can ask for this list or start a download.
+    static var better: [String] { Language.current == .tr ? ["Yelda", "Cem"] : ["Ava", "Zoe"] }
 
     /// The better voices that are not on this phone yet.
     static func missing(from voices: [VoiceOption]) -> [String] {
@@ -54,17 +54,20 @@ enum Voices {
 
     // MARK: Voices of the Mac
 
-    /// `[MacVoice]` as the Mac last sent them.
+    /// `[MacVoice]` as the Mac last sent them, in every language.
     static let macVoicesKey = "voice.mac"
     /// Marks a `MacVoice.id` under `voiceKey`.
     static let macPrefix = "mac:"
 
-    static func macVoices(_ data: Data?) -> [MacVoice] { data.flatMap { try? JSONDecoder().decode([MacVoice].self, from: $0) } ?? [] }
+    /// Those that speak the language of the app. An older Mac has only Turkish ones and does not say so.
+    static func macVoices(_ data: Data?) -> [MacVoice] { kept(data).filter { ($0.language ?? .tr) == .current } }
+    private static func kept(_ data: Data?) -> [MacVoice] { data.flatMap { try? JSONDecoder().decode([MacVoice].self, from: $0) } ?? [] }
     static func keep(_ voices: [MacVoice], _ defaults: UserDefaults = .standard) {
-        guard voices != macVoices(defaults.data(forKey: macVoicesKey)) else { return }
+        guard voices != kept(defaults.data(forKey: macVoicesKey)) else { return }
         defaults.set(try? JSONEncoder().encode(voices), forKey: macVoicesKey)
     }
 
+    /// Nil also for a voice of another language: the app was switched since.
     static func chosenMacVoice(_ defaults: UserDefaults = .standard) -> String? {
         guard let id = defaults.string(forKey: voiceKey), id.hasPrefix(macPrefix) else { return nil }
         let voice = String(id.dropFirst(macPrefix.count))
@@ -86,9 +89,13 @@ enum Voices {
 
     static let rates = 0.8...1.4
 
-    static func turkish() -> [VoiceOption] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix("tr") && !$0.voiceTraits.contains(.isNoveltyVoice) }
+    /// The voices of the iPhone for the language of the app.
+    static func ofPhone() -> [VoiceOption] {
+        let isTurkish = Language.current == .tr
+        // English comes in many accents: the American one, which also has the best voices, and that of the user.
+        let accents = [Language.current.tag, "en-\(Locale.current.region?.identifier ?? "")"]
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter { !$0.voiceTraits.contains(.isNoveltyVoice) && (isTurkish ? $0.language.hasPrefix("tr") : accents.contains($0.language) && !isMachine($0)) }
             .map { v in
                 // System names carry the quality in parentheses, which has its own label here.
                 let name = v.name.components(separatedBy: " (")[0]
@@ -97,6 +104,9 @@ enum Voices {
             .sorted { ($1.quality, $0.name) < ($0.quality, $1.name) }
     }
 
+    /// Eddy, Flo, Fred and the like: old voices for those who listen very fast. By name they would come before the others.
+    private static func isMachine(_ v: AVSpeechSynthesisVoice) -> Bool { v.identifier.contains(".eloquence.") || v.identifier.contains(".speech.synthesis.") }
+
     /// The chosen voice, or the best one if none is chosen or it was removed from the phone.
     static func selected(from voices: [VoiceOption], id: String?) -> VoiceOption? {
         voices.first { $0.id == id } ?? voices.first
@@ -104,10 +114,10 @@ enum Voices {
 
     static func utterance(_ text: String, defaults: UserDefaults = .standard) -> AVSpeechUtterance {
         let u = AVSpeechUtterance(string: text)
-        let voices = turkish()
+        let voices = ofPhone()
         adoptWanted(from: voices, defaults: defaults)
         let id = selected(from: voices, id: defaults.string(forKey: voiceKey))?.id
-        u.voice = id.flatMap(AVSpeechSynthesisVoice.init(identifier:)) ?? AVSpeechSynthesisVoice(language: "tr-TR")
+        u.voice = id.flatMap(AVSpeechSynthesisVoice.init(identifier:)) ?? AVSpeechSynthesisVoice(language: Language.current.tag)
         u.rate = AVSpeechUtteranceDefaultSpeechRate * Float(speed(defaults))
         return u
     }

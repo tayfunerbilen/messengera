@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { CARD_TOOLS, cardNote, deviceId, offersToKeep } from '../hooks/cards'
+import { inEnglish } from './speaking'
 
 const SIMULATOR = 'mcp__Claude_Code_iOS_Simulator__control'
 const DEVICE = 'C0B2358D-35B9-4858-91A0-EB2F7CC01E06'
@@ -18,6 +19,21 @@ describe('a card that only the Mac can answer', () => {
       "Onayın ulaştı ama bu kartı Claude Code kendisi soruyor: my bank, pay now. Mac'inde cevaplanana kadar bekliyorum.",
     )
   })
+
+  test('in English', inEnglish(() => {
+    const card = { tool: SIMULATOR, input: { action: 'attach', device: 'Era Ses' }, isKept: true }
+    expect(cardNote(card, 'allowed')).toBe(
+      "Your approval arrived, but the Claude app asks about this one itself on your Mac: iOS Simulator, “Era Ses”. I'm waiting for you to answer it there. Choose “Always allow” there and it won't ask again.",
+    )
+    expect(cardNote({ tool: 'mcp__my_bank__pay_now', input: {} }, 'known', true)).toBe(
+      "You can't approve this one from your phone, because Claude Code asks about it on your Mac: my bank, pay now. I'm waiting for you to answer it there.",
+    )
+    expect(cardNote({ tool: 'mcp__ccd_directory__request_directory', input: { path: '/Users/a/Photos' } }, 'running')).toBe(
+      "Approval needed on your Mac: access to a folder, “/Users/a/Photos”. I'm waiting for you to answer it there.",
+    )
+    const long = 'x'.repeat(500)
+    expect(cardNote({ tool: 'mcp__computer-use__request_access', input: { url: long, reason: long }, isKept: true }, 'running').length).toBeLessThan(300)
+  }))
 
   test('has no number in place of a name', () => {
     expect(deviceId({ action: 'attach', udid: DEVICE })).toBe(DEVICE)

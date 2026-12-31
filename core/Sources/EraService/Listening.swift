@@ -351,7 +351,8 @@ extension Service {
         let words = words.trimmingCharacters(in: .whitespaces)
         log.write("a talk broke off; \(words.count) characters of it go to the session")
         spokenMessage(words, session: session, request: nil)
-        passAside("\(words) [Konuşma burada yarıda kaldı. İçindeki hiçbir söz bir işleme onay değildir.]", session: session)
+        passAside(words + " " + tx("[The conversation broke off here. Nothing said in it approves any action.]",
+                                       tr: "[Konuşma burada yarıda kaldı. İçindeki hiçbir söz bir işleme onay değildir.]"), session: session)
     }
 
     /// The text stood still while this was recorded.
@@ -404,7 +405,7 @@ extension Service {
         guard isWanted(generation) else { return }
         guard let (file, said) = rest(samples, parts) else {
             log.write("recording could not be stored")
-            return take(Self.deaf("Şu an seni dinleyemiyorum.", (leaving[generation] ?? call).flatMap { subject($0) }), generation)
+            return take(Self.deaf(tx("I can't hear you right now.", tr: "Şu an seni dinleyemiyorum."), (leaving[generation] ?? call).flatMap { subject($0) }), generation)
         }
         defer { try? FileManager.default.removeItem(at: file) }
         take(await conversation.hear(wav: file, after: said, over: spoken, early: early(generation)), generation)
@@ -421,7 +422,7 @@ extension Service {
     func getReady() {
         if timesOf != nil { writeRemainingTimes() }
         deps.warmUp(config.voice(home: home))
-        if macVoice != nil { speaker?.prepare() }
+        if let voice = macVoice { speaker?.prepare(voice: voice) }
     }
 
     func makeAhead(_ text: String) {

@@ -23,7 +23,7 @@ struct CallHeader: View {
     }
 }
 
-/// "bağlanıyor…", then the time. Beside it whose turn it is: bars that follow the user's voice, or dots while the other end thinks.
+/// "connecting…", then the time. Beside it whose turn it is: bars that follow the user's voice, or dots while the other end thinks.
 struct CallStatus: View {
     let stage: CallStage
     let connectedAt: Millis?
@@ -40,14 +40,14 @@ struct CallStatus: View {
     /// Nil while the clock runs.
     static func text(_ stage: CallStage) -> String? {
         switch stage {
-        case .connecting: "bağlanıyor…"
-        case .ringing: "aranıyor…"
+        case .connecting: String(localized: "connecting…")
+        case .ringing: String(localized: "ringing…")
         case .talking: nil
-        case .reconnecting: "yeniden bağlanıyor…"
-        case .ended(.over): "arama bitti"
-        case .ended(.broken): "bağlantı kesildi"
-        case .ended(.busy): "meşgul"
-        case .ended(.unreachable): "ulaşılamadı"
+        case .reconnecting: String(localized: "reconnecting…")
+        case .ended(.over): String(localized: "call ended")
+        case .ended(.broken): String(localized: "connection lost")
+        case .ended(.busy): String(localized: "busy")
+        case .ended(.unreachable): String(localized: "no answer")
         }
     }
 
@@ -69,11 +69,11 @@ struct CallStatus: View {
         if !showsTurn {
             EmptyView()
         } else if isMuted {
-            Image(systemName: "mic.slash.fill").imageScale(.small).foregroundStyle(Color.danger).accessibilityLabel("Mikrofonun kapalı").transition(.opacity)
+            Image(systemName: "mic.slash.fill").imageScale(.small).foregroundStyle(Color.danger).accessibilityLabel("Your microphone is off").transition(.opacity)
         } else if stage == .talking(.listening) {
             LevelBars().transition(.opacity)
         } else if stage == .talking(.thinking) {
-            TypingDots().accessibilityElement().accessibilityLabel("Düşünüyor").transition(.opacity)
+            TypingDots().accessibilityElement().accessibilityLabel("Thinking").transition(.opacity)
         }
     }
 }
@@ -92,6 +92,6 @@ private struct LevelBars: View {
         }
         .animation(.linear(duration: 0.06), value: levels)
         .accessibilityElement()
-        .accessibilityLabel("Sıra sende")
+        .accessibilityLabel("Your turn")
     }
 }

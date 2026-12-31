@@ -15,7 +15,7 @@ struct NewChatView: View {
             if let message = starts.message {
                 FirstMessage(message: message, progress: starts.progress).transition(.opacity)
             } else if !model.link.isMacReachable {
-                ContentUnavailableView("Mac'ine ulaşılamıyor", systemImage: "laptopcomputer.slash")
+                ContentUnavailableView("Can't reach your Mac", systemImage: "laptopcomputer.slash")
             } else if starts.options == nil {
                 ProgressView()
             } else {
@@ -35,7 +35,7 @@ struct NewChatView: View {
                 .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                 .animation(Motion.quick(reduceMotion), value: hold.drag == nil)
         }
-        .navigationTitle("Yeni sohbet")
+        .navigationTitle("New chat")
         .navigationBarTitleDisplayMode(.inline)
         // Also when the Mac comes back: other copies of Claude may be open by now.
         .task(id: model.link.isMacReachable) { if model.link.isMacReachable { starts.ask() } }
@@ -73,23 +73,23 @@ private struct Choices: View {
                         .overlay(alignment: .top) { if starts.chosenApp != nil || starts.models != nil { ChoiceLine() } }
                     } else {
                         // It cannot be chosen here: the Claude app begins this chat in its own way.
-                        ChoiceMenuRow(symbol: "hand.raised", title: String(localized: "İzinler Mac'indeki Claude'dan"), isFixed: true)
+                        ChoiceMenuRow(symbol: "hand.raised", title: String(localized: "Permissions set on your Mac"), isFixed: true)
                             .overlay(alignment: .top) { if starts.chosenApp != nil || starts.models != nil { ChoiceLine() } }
                     }
                 }
                 if !starts.canChoosePermissions {
-                    ChoiceNote(text: String(localized: "Bu hesapta Claude, ancak Mac'inde sohbete bir kez yazınca cevap vermeye başlar."))
+                    ChoiceNote(text: String(localized: "With this account, Claude only starts answering once you've typed something in the chat on your Mac."))
                 } else if starts.permissions != .ask {
                     ChoiceNote(text: starts.permissions.meaning)
                 }
-                ChoiceCard(title: "Proje") {
+                ChoiceCard(title: "Project") {
                     if let chosen { ChoiceRow(symbol: "folder", title: chosen.name, isChosen: true, isFirst: true) { showsAll = true } }
                     if let place {
-                        ChoiceRow(symbol: "folder.badge.plus", title: String(localized: "Yeni proje"), isChosen: chosen == nil, isFirst: chosen == nil) { starts.project = nil }
+                        ChoiceRow(symbol: "folder.badge.plus", title: String(localized: "New project"), isChosen: chosen == nil, isFirst: chosen == nil) { starts.project = nil }
                         if chosen == nil { NewProjectName(name: $starts.projectName, place: place) }
                     }
                     if starts.options?.projects.isEmpty == false {
-                        ChoiceRow(symbol: "magnifyingglass", title: String(localized: "Projelere bak"), opensMore: true) { showsAll = true }
+                        ChoiceRow(symbol: "magnifyingglass", title: String(localized: "Browse projects"), opensMore: true) { showsAll = true }
                     }
                 }
             }
@@ -121,11 +121,11 @@ private struct AppMenu: View {
             ChoiceMenuRow(symbol: "person.crop.circle", title: app.name)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Hesap: \(app.name)")
+        .accessibilityLabel("Account: \(app.name)")
     }
 }
 
-/// "Opus 5.6 · Orta", and Ultracode when it is on.
+/// "Opus 5.6 · Medium", and Ultracode when it is on.
 private struct TuningLine: View {
     let options: ModelOptions
     let tuning: Tuning
@@ -180,7 +180,7 @@ private struct TuningSheet: View {
             .background(Color.canvas)
             .navigationTitle("Model")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Bitti") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.height(340), .large])
     }
@@ -275,7 +275,7 @@ private struct TuningCard: View {
             .buttonStyle(.plain)
             if !levels.isEmpty {
                 EffortMenu(levels: levels, effort: effort) { choose(Tuning(effort: $0)) } row: {
-                    ChoiceMenuRow(symbol: "gauge.with.dots.needle.67percent", title: String(localized: "Efor"), value: effort.map(Tuning.title(ofEffort:)) ?? String(localized: "Varsayılan"))
+                    ChoiceMenuRow(symbol: "gauge.with.dots.needle.67percent", title: String(localized: "Effort"), value: effort.map(Tuning.title(ofEffort:)) ?? String(localized: "Default"))
                 }
                 .buttonStyle(.plain)
                 .overlay(alignment: .top) { ChoiceLine() }
@@ -310,15 +310,15 @@ private struct NewProjectName: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            TextField("Proje adı", text: $name).submitLabel(.done).frame(minHeight: 30)
-            Text("Boş bırakırsan adını ilk mesajından alır. Klasörü \(folder) içinde açılır.")
+            TextField("Project name", text: $name).submitLabel(.done).frame(minHeight: 30)
+            Text("Leave it empty to name it after your first message. Its folder goes in \(folder).")
                 .font(.quoteText).foregroundStyle(Color.meta).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.leading, Space.xl + ChoiceLine.icon + Space.l).padding(.trailing, Space.xl)
         .padding(.bottom, Space.l)
     }
 
-    private var folder: String { place == "~/Documents" ? String(localized: "Belgeler") : place }
+    private var folder: String { place == "~/Documents" ? String(localized: "Documents") : place }
 }
 
 private struct ProjectList: View {
@@ -330,14 +330,14 @@ private struct ProjectList: View {
         let all = model.starts.projects, used = found(all.used), others = found(all.others)
         NavigationStack {
             List {
-                if !used.isEmpty { Section("Bu hesapta kullandıkların") { rows(used) } }
-                if !others.isEmpty { Section(all.used.isEmpty ? "Projeler" : "Diğer projeler") { rows(others) } }
+                if !used.isEmpty { Section("Used with this account") { rows(used) } }
+                if !others.isEmpty { Section(all.used.isEmpty ? "Projects" : "Other projects") { rows(others) } }
             }
             .overlay { if used.isEmpty, others.isEmpty { ContentUnavailableView.search(text: search) } }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Ara")
-            .navigationTitle("Projeler")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .navigationTitle("Projects")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat", systemImage: "xmark") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
         }
     }
 
@@ -387,20 +387,20 @@ private struct FirstMessage: View {
 
     private var place: String {
         let starts = model.starts, name = starts.projectName.trimmed
-        let project = starts.chosenProject?.name ?? (name.isEmpty ? String(localized: "Yeni proje") : name)
+        let project = starts.chosenProject?.name ?? (name.isEmpty ? String(localized: "New project") : name)
         return [project, starts.chosenApp?.name].compactMap(\.self).joined(separator: "\n")
     }
 
     @ViewBuilder private var state: some View {
         switch progress {
-        case .sending: running("Gönderiliyor…")
-        case .opening: running("Mac'inde açılıyor…")
-        case .waitsForMac: CenterLabel(text: String(localized: "Mac'inde bir izin penceresi açıldı. Devam etmesi için orada izin ver."))
+        case .sending: running("Sending…")
+        case .opening: running("Opening on your Mac…")
+        case .waitsForMac: CenterLabel(text: String(localized: "A permission window has opened on your Mac. Allow it there to go on."))
         case .failed(let why):
             CenterLabel(text: why, color: .danger)
             HStack(spacing: Space.l) {
-                Button(message.voice == nil ? "Düzenle" : "Sil") { model.editNewChat() }.buttonStyle(.bordered)
-                Button("Yeniden dene") { model.starts.tryAgain() }.buttonStyle(.borderedProminent).disabled(!model.link.isMacReachable)
+                Button(message.voice == nil ? "Edit" : "Delete") { model.editNewChat() }.buttonStyle(.bordered)
+                Button("Try again") { model.starts.tryAgain() }.buttonStyle(.borderedProminent).disabled(!model.link.isMacReachable)
             }
             .font(.action).controlSize(.large).buttonBorderShape(.capsule)
         case nil: EmptyView()

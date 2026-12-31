@@ -1,4 +1,5 @@
 import type { Choice, Draft, Outcome, Question, RefusedFile } from './era'
+import { tx } from './language'
 import { denial } from './words'
 import type { Unanswered } from '../types'
 
@@ -12,8 +13,7 @@ const DETAIL_LIMIT = 20_000
 const clipped = (detail: string) =>
   detail.length <= DETAIL_LIMIT
     ? detail
-    : `${detail.slice(0, DETAIL_LIMIT)}\n\n… ${detail.length - DETAIL_LIMIT} karakter daha var, tamamı Mac'te.`
-
+    : `${detail.slice(0, DETAIL_LIMIT)}\n\n… ${tx(`${detail.length - DETAIL_LIMIT} more characters, all of it is on your Mac.`, `${detail.length - DETAIL_LIMIT} karakter daha var, tamamı Mac'te.`)}`
 
 /** Removes what sounds wrong when read aloud. */
 export const speakable = (markdown: string) =>
@@ -21,7 +21,7 @@ export const speakable = (markdown: string) =>
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, 'bağlantı')
+    .replace(/https?:\/\/\S+/g, tx('link', 'bağlantı'))
     .replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
     .replace(/(\*\*|__|\*|~~)(\S(?:.*?\S)?)\1/g, '$2')
     .replace(/\|/g, ' ')
@@ -48,7 +48,7 @@ export const absolutePaths = (paths: readonly string[], cwd: string) => [
 export function callDraft(input: CallInput, cwd: string): Draft {
   return {
     kind: 'call',
-    title: text(input.title) || 'Claude seni bekliyor',
+    title: text(input.title) || tx('Claude is waiting for you', 'Claude seni bekliyor'),
     summary: speakable(text(input.summary)),
     prompt: speakable(text(input.question)),
     detail: input.details ? clipped(input.details) : undefined,
@@ -68,8 +68,8 @@ export function permissionDraft(tool: string, input: Input): Draft {
   if (isPlanTool(tool)) {
     return {
       kind: 'plan',
-      title: 'Plan onayı',
-      prompt: 'Planı onaylıyor musun?',
+      title: tx('Plan approval', 'Plan onayı'),
+      prompt: tx('Do you approve the plan?', 'Planı onaylıyor musun?'),
       detail: clipped(text(input.plan)) || undefined,
       toolName: tool,
       toolInput: input,
@@ -79,8 +79,8 @@ export function permissionDraft(tool: string, input: Input): Draft {
   const purpose = tool === 'Bash' ? text(input.description).replace(/[.\s]*$/, '') : ''
   return {
     kind: 'permission',
-    summary: purpose ? `Amacı: ${purpose}.` : undefined,
-    prompt: 'İzin veriyor musun?',
+    summary: purpose ? `${tx('Purpose', 'Amacı')}: ${purpose}.` : undefined,
+    prompt: tx('Do you allow this?', 'İzin veriyor musun?'),
     detail: clipped(detailOf(tool, input)),
     toolName: tool,
     toolInput: input,
@@ -95,7 +95,7 @@ function detailOf(tool: string, input: Input): string {
     case 'Write':
       return `${path}\n\n${text(input.content)}`
     case 'Edit':
-      return `${path}\n\nEski:\n${text(input.old_string)}\n\nYeni:\n${text(input.new_string)}`
+      return `${path}\n\n${tx('Old', 'Eski')}:\n${text(input.old_string)}\n\n${tx('New', 'Yeni')}:\n${text(input.new_string)}`
     case 'Read':
       return path
     case 'WebFetch':
@@ -133,7 +133,7 @@ function questionDraft(tool: string, input: Input): Draft {
   }))
   return {
     kind: 'question',
-    title: asked[0]?.header || 'Bir sorum var',
+    title: asked[0]?.header || tx('I have a question', 'Bir sorum var'),
     prompt: asked.map(q => q.question).join('\n'),
     questions,
     toolName: tool,
@@ -172,25 +172,50 @@ function questionDecision(input: Input, outcome: Outcome): PermissionDecision | 
   return { behavior: 'deny', message: denial(outcome, 'question') }
 }
 
+// Claude writes in the language of the user, whatever the phone speaks: both languages count here at any time.
+
 /** Politeness at the end of finished work is no question. */
-const COURTESY = /(başka bir (şey|isteğin|sorun)|başka (yapmamı|yardım)|yardımcı olabil|anything else|(how|what) (else )?can i help)/i
+const COURTESY =
+  /(başka bir (şey|isteğin|sorun)|başka (yapmamı|yardım)|yardımcı olabil|anything (else|more|further)\b|any (other|more|further) (questions|changes|requests)|(how|what) (else )?can i help)/i
 
 const WAITING =
-  /(onay(ını|ınızı)?\s+(bekliyorum|ver(ir|ebilir|men|meni)|gerek)|onaylarsan|cevabını bekliyorum|kararını bekliyorum|karar senin|waiting for your|your (call|approval|decision)|please (confirm|choose|decide))/i
+  /(onay(ını|ınızı)?\s+(bekliyorum|ver(ir|ebilir|men|meni)|gerek)|onaylarsan|cevabını bekliyorum|kararını bekliyorum|karar senin)/i
+
+/** "I need your approval", "waiting on you", "once you confirm, I'll send it". An approval that was given is only talked about: "after your approval I …". */
+const WAITING_IN_ENGLISH = new RegExp(
+  [
+    "(?<!\\b(no|not|don't|without|stop|stopped|longer) )\\b(wait(ing)?|await(ing)?|holding( off)?|on hold|paused|pending)( here)?( for| on| until i have)? (you|your)\\b",
+    '\\b(needs?|want|requires?) your (final |explicit )?(approval|okay|ok|go-ahead|permission|confirmation|sign-off|answer|reply|response|input|decision|call|choice)\\b',
+    "\\b(it|that|this|the rest)('s| is) (your (call|decision|choice)|up to you)\\b|^(your (call|decision|choice)|up to you|over to you)\\s*([.!,:;]|$)",
+    '\\bplease (confirm|choose|decide|approve|pick|reply|answer|sign in|log in)\\b',
+    "^(?=.*\\bi('ll| will| can)\\b).*\\b(once|when|if|as soon as) you(( approve| confirm| decide| choose| say (go|so|yes)| give me)|('ve| have) (approved|confirmed|decided|chosen))\\b",
+    '\\b(say the word|give me the (go-ahead|green light))\\b',
+  ].join('|'),
+  'i',
+)
 
 /** Asks the user to tell something: "Girişi yapınca haber ver." */
-const TELL_ME = /(bana (söyle|yaz|bildir)(?:in|iniz|ir misin|irsen|men|meni)?|haber ver(?:in|iniz|ir misin|irsen|irseniz|men|meni)?)(?![a-zçğıöşü])|let me know (which|if|whether|how)/i
+const TELL_ME = /(bana (söyle|yaz|bildir)(?:in|iniz|ir misin|irsen|men|meni)?|haber ver(?:in|iniz|ir misin|irsen|irseniz|men|meni)?)(?![a-zçğıöşü])/i
 
-/** "Yine olursa bana yaz", "let me know if it breaks": an open door, and nothing waits behind it. */
+/** "Yine olursa bana yaz": an open door, and nothing waits behind it. */
 const ONLY_IF = /([rz]|[dt][ıiuü]y|yor|[mş]|ca[kğ]|ce[kğ]|va|yok|[aeıiou]y)s[ae](n|nız|niz|m|k|lar|ler)?(?![a-zçğıöşü])|(^|\s)ise(?![a-zçğıöşü])/i
+
+/** "Let me know which one", "tell me when you're signed in", or nothing after it. "The logs tell me which" says nothing to the user, and "let me know how it goes" waits for nothing. */
+const TELL_ME_IN_ENGLISH =
+  /(?:\blet me know|(?:^|[,;:]\s*|\b(?:and|then|just|please|so|or)\s+)(?:tell me|send me|write to me|ping me))\b(?=[\s.!…)*]*$|,?\s+(?:which|whether|who|where|what (?!you think)|when you|once you|after you|as soon as you|how (?:to|you want|you'd like|many|much|long)|your|the)\b)/i
+
+/** "If it breaks, let me know", "anything odd, tell me". */
+const ONLY_IF_IN_ENGLISH = /\b(if|unless|whenever|in case|should (it|this|that|you|there|any\w*)|any\w*|feel free)\b/i
 
 /** Words in quotation marks are talked about, not said to the user. */
 const QUOTED = /"[^"]*"|“[^”]*”|«[^»]*»/g
 
 function tellsToAnswer(sentence: string): boolean {
-  const asked = TELL_ME.exec(sentence)
   // Where a condition stands before it, a model decides.
-  return asked !== null && !ONLY_IF.test(sentence.slice(0, asked.index)) && !/^let me know if/i.test(asked[0])
+  return ([[TELL_ME, ONLY_IF], [TELL_ME_IN_ENGLISH, ONLY_IF_IN_ENGLISH]] as const).some(([tells, onlyIf]) => {
+    const asked = tells.exec(sentence)
+    return asked !== null && !onlyIf.test(sentence.slice(0, asked.index))
+  })
 }
 
 /**
@@ -201,8 +226,8 @@ export function openQuestion(answer: string): string | undefined {
   const closing = speakable(answer).split('\n').filter(Boolean).slice(-4)
   const sentences = closing.flatMap(line => line.split(/(?<=[.!?…])\s+/))
   const asking = sentences.filter(s => {
-    const own = s.replace(QUOTED, ' ')
-    return (/\?["')\s]*$/.test(s) || WAITING.test(own) || tellsToAnswer(own)) && !COURTESY.test(s)
+    const own = s.replace(QUOTED, ' ').replaceAll('’', "'")
+    return (/\?["')\s]*$/.test(s) || WAITING.test(own) || WAITING_IN_ENGLISH.test(own) || tellsToAnswer(own)) && !COURTESY.test(s)
   })
   return asking.length > 0 ? asking.slice(-2).join(' ') : undefined
 }
@@ -218,8 +243,8 @@ export const WAITS_SCHEMA = {
 export const waitsPrompt = (answer: string, said = '') => `Below is the last message of a coding agent whose turn has just ended. Decide whether the work now stands still until the user does something.
 
 waitsForUser is true when the agent needs an answer, a choice, an approval, a missing piece of information, a sign-in or another action from the user before it can finish what was asked, or when it is blocked and only the user can unblock it.
-waitsForUser is false when the work is done, when the message only reports or explains, when it merely offers optional extras or tells how to use the result, when it only says what to do in case something goes wrong or is not liked ("Olmazsa bana yaz", "ters bir şey olursa haber ver", "let me know if it breaks"), when it invites the user to try or look at finished work, and when the agent goes on by itself (a build, a test, a background job, a timer).
-It is also false when the user already knows that it is their turn: they said that they will look, watch, try, think or come back later, and the agent only acknowledges that or says that it waits ("Tamam, haberini bekliyorum"). Asking when they will be ready is never a question worth a call.
+waitsForUser is false when the work is done, when the message only reports or explains, when it merely offers optional extras or tells how to use the result, when it only says what to do in case something goes wrong or is not liked ("Olmazsa bana yaz", "ters bir şey olursa haber ver", "let me know if it breaks", "tell me how it looks"), when it invites the user to try or look at finished work, and when the agent goes on by itself (a build, a test, a background job, a timer).
+It is also false when the user already knows that it is their turn: they said that they will look, watch, try, think or come back later, and the agent only acknowledges that or says that it waits ("Tamam, haberini bekliyorum", "Okay, I'll wait to hear from you"). Asking when they will be ready is never a question worth a call.
 
 question: when true, one short question in the language of the message that asks the user for exactly that, ending with a question mark. The user answers by phone, so never ask them to say a password, code, key or address with credentials: ask whether they can enter it on the computer. When false, an empty string.
 
@@ -252,13 +277,13 @@ export function waitsVerdict(reply: string): string | undefined {
 export function windowDraft(form?: { server: string; message: string }): Draft {
   return {
     kind: 'call',
-    title: 'Mac\'inde bir pencere açık',
+    title: tx('A window is open on your Mac', 'Mac\'inde bir pencere açık'),
     summary: form
-      ? `${form.server} senden bilgi istiyor: ${speakable(form.message).slice(0, 400)}`
-      : 'Claude Code bilgisayarında bir pencere açtı ve cevabını bekliyor. Buradan cevaplanamıyor.',
-    prompt: 'Mac\'ine bakabilir misin?',
+      ? `${form.server} ${tx('needs something from you', 'senden bilgi istiyor')}: ${speakable(form.message).slice(0, 400)}`
+      : tx('Claude Code opened a window on your Mac and is waiting for your answer. You can\'t answer it from here.', 'Claude Code bilgisayarında bir pencere açtı ve cevabını bekliyor. Buradan cevaplanamıyor.'),
+    prompt: tx('Can you take a look at your Mac?', 'Mac\'ine bakabilir misin?'),
     risk: 'low',
-    yesLabel: 'Bakacağım',
+    yesLabel: tx('Yes, I\'ll look', 'Bakacağım'),
   }
 }
 
@@ -268,7 +293,7 @@ export const sentence = (words: string) => `${words.replace(/[.\s]*$/, '')}.`
 export function refusedNote(refused: readonly RefusedFile[]): string | undefined {
   if (refused.length === 0) return undefined
   const reasons = refused.map(({ file, reason }) => sentence(reason.includes(file) ? reason : `${file}: ${reason}`))
-  return `${refused.length === 1 ? 'Bir' : refused.length} dosya gönderilemedi. ${reasons.join(' ')}`
+  return `${tx(`${refused.length === 1 ? 'A file' : `${refused.length} files`} couldn't be sent.`, `${refused.length === 1 ? 'Bir' : refused.length} dosya gönderilemedi.`)} ${reasons.join(' ')}`
 }
 
 /**
@@ -285,7 +310,7 @@ export function stoppedDraft(answer: string, question: string, newDetail?: strin
   }
   return {
     kind: 'stopped',
-    title: 'Cevabını bekliyor',
+    title: tx('Waiting for your answer', 'Cevabını bekliyor'),
     summary: summary.length > 600 ? `${summary.slice(0, 600).replace(/\s+\S*$/, '')}…` : summary,
     prompt: question,
     detail: clipped(answer.trim()),

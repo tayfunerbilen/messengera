@@ -27,11 +27,11 @@ private struct CameraCover: ViewModifier {
             }
             .fullScreenCover(isPresented: $isOpen) { CameraPicker(onPhoto: onPhoto).ignoresSafeArea() }
             .onChange(of: model.chatRequests) { isOpen = false }
-            .alert("Kamera kapalı", isPresented: $isDenied) {
-                Button("Ayarları aç") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
-                Button("Vazgeç", role: .cancel) {}
+            .alert("Camera is off", isPresented: $isDenied) {
+                Button("Open Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
+                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Fotoğraf çekebilmek için kameraya izin ver.")
+                Text("Allow camera access so you can take photos.")
             }
     }
 }

@@ -37,7 +37,7 @@ struct PartsDemo: View {
 private struct AvatarParts: View {
     @Environment(AppModel.self) private var model
     @State private var photo: String?
-    private let names = ["Ana sayfa yenileme", "Fatura servisi", "Kargo", "Blog yazıları", "ızgara işleri", "Katalog 4", "Yedek", "🔥"]
+    private let names = [tx("Homepage redesign", tr: "Ana sayfa yenileme"), tx("Billing", tr: "Fatura servisi"), tx("Weather", tr: "Kargo"), tx("Blog posts", tr: "Blog yazıları"), tx("icon grid", tr: "ızgara işleri"), tx("Catalog 4", tr: "Katalog 4"), tx("Backup", tr: "Yedek"), "🔥"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.l) {
@@ -46,16 +46,16 @@ private struct AvatarParts: View {
                     Avatar(id: "", name: names[i], look: ChatAvatar(color: i), presence: i % 2 == 0 ? .online : .offline)
                 }
                 ForEach(["🦊", "❤️", "🇹🇷", "👩🏽‍💻"], id: \.self) { Avatar(id: $0, name: "", look: ChatAvatar(emoji: $0, color: 1), presence: .online) }
-                Avatar(id: "a", name: "Fotoğraf", look: ChatAvatar(photo: photo), presence: .offline)
-                Avatar(id: "a", name: "Kayıp foto", look: ChatAvatar(photo: "yok.jpg", emoji: "🐙"), presence: .online)
-                Avatar(id: "b", name: "Seçili satır", presence: .online).padding(6).background(Color(.tertiarySystemFill))
-                Avatar(id: "b", name: "Seçili satır", presence: .offline).padding(6).background(Color.card)
+                Avatar(id: "a", name: tx("Photo", tr: "Fotoğraf"), look: ChatAvatar(photo: photo), presence: .offline)
+                Avatar(id: "a", name: tx("Missing photo", tr: "Kayıp foto"), look: ChatAvatar(photo: "yok.jpg", emoji: "🐙"), presence: .online)
+                Avatar(id: "b", name: tx("Selected row", tr: "Seçili satır"), presence: .online).padding(6).background(Color(.tertiarySystemFill))
+                Avatar(id: "b", name: tx("Selected row", tr: "Seçili satır"), presence: .offline).padding(6).background(Color.card)
             }
             HStack(spacing: Space.l) {
-                Avatar(id: "c", name: "Kargo takip", size: AvatarSize.header)
-                Avatar(id: "c", name: "Kargo takip", size: AvatarSize.call, presence: .online)
-                Avatar(id: "c", name: "Kargo takip", look: ChatAvatar(photo: photo), size: AvatarSize.info)
-                Avatar(id: "c", name: "Kargo takip", look: ChatAvatar(emoji: "🚚"), size: AvatarSize.info)
+                Avatar(id: "c", name: tx("Weather alerts", tr: "Kargo takip"), size: AvatarSize.header)
+                Avatar(id: "c", name: tx("Weather alerts", tr: "Kargo takip"), size: AvatarSize.call, presence: .online)
+                Avatar(id: "c", name: tx("Weather alerts", tr: "Kargo takip"), look: ChatAvatar(photo: photo), size: AvatarSize.info)
+                Avatar(id: "c", name: tx("Weather alerts", tr: "Kargo takip"), look: ChatAvatar(emoji: "🚚"), size: AvatarSize.info)
             }
         }
         .task { photo = Demo.picture().flatMap(model.avatars.save) }
@@ -70,15 +70,15 @@ private struct SmallParts: View {
             FloatingGroup {
                 HStack(spacing: Space.m) {
                     Image(systemName: "plus").frame(width: 44, height: 44).floating(in: .circle)
-                    Text("Mesaj").foregroundStyle(Color.meta).padding(.horizontal, Space.xl).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    Text(tx("Message", tr: "Mesaj")).foregroundStyle(Color.meta).padding(.horizontal, Space.xl).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .floating(in: .rect(cornerRadius: Radius.field, style: .continuous))
                     Image(systemName: "mic.fill").frame(width: 44, height: 44).floating(in: .circle)
                 }
             }
             HStack(spacing: Space.xxl) {
                 ForEach([0, 3, 120], id: \.self) { DownButton(unread: $0) {} }
-                Menu("Sessiz") { MuteMenu(isMuted: false) { _ in } }
-                Menu("Sesi aç") { MuteMenu(isMuted: true) { _ in } }
+                Menu(tx("Mute", tr: "Sessiz")) { MuteMenu(isMuted: false) { _ in } }
+                Menu(tx("Unmute", tr: "Sesi aç")) { MuteMenu(isMuted: true) { _ in } }
             }
             HStack(spacing: Space.l) {
                 ForEach(Tick.allCases, id: \.self) { Ticks(tick: $0) }
@@ -95,8 +95,8 @@ private enum Sample {
     static func request(_ risk: Risk = .medium, yes: String? = nil) -> EraRequest {
         EraRequest(id: "p", sessionId: "s", sessionName: "Site", kind: .call, risk: risk, title: "", summary: "", prompt: "", yesLabel: yes, expiresAt: .max)
     }
-    static let choices = [Choice(id: "1", label: "1. Sade", detail: "Bol boşluk, küçük görsel"), Choice(id: "2", label: "2. Büyük görselli"),
-                          Choice(id: "3", label: "Üçüncü seçeneğin adı uzun olduğu için iki satıra yayılıyor", detail: "Koyu zemin, açık yazı")]
+    static let choices = [Choice(id: "1", label: tx("1. Minimal", tr: "1. Sade"), detail: tx("Lots of space, small picture", tr: "Bol boşluk, küçük görsel")), Choice(id: "2", label: tx("2. Big picture", tr: "2. Büyük görselli")),
+                          Choice(id: "3", label: tx("The third choice has a long name, so it takes up two lines", tr: "Üçüncü seçeneğin adı uzun olduğu için iki satıra yayılıyor"), detail: tx("Dark background, light text", tr: "Koyu zemin, açık yazı"))]
 }
 
 private struct ButtonParts: View {
@@ -124,14 +124,14 @@ private struct Buttons: View {
 
     var body: some View {
         AnswerButtons(request: Sample.request(), surface: surface) {} onNo: {}
-        AnswerButtons(request: Sample.request(yes: "Evet, gönder"), surface: surface) {} onNo: {}
+        AnswerButtons(request: Sample.request(yes: tx("Yes, send it", tr: "Evet, gönder")), surface: surface) {} onNo: {}
         AnswerButtons(request: Sample.request(.high), surface: surface) {} onNo: {}
-        AnswerButtons(request: Sample.request(yes: "Evet, üç kişiye de gönder"), surface: surface) {} onNo: {}
-        AnswerButtons(request: Sample.request(yes: "Evet, gönder"), surface: surface, sending: true) {} onNo: {}.disabled(true)
+        AnswerButtons(request: Sample.request(yes: tx("Yes, send it to all three", tr: "Evet, üç kişiye de gönder")), surface: surface) {} onNo: {}
+        AnswerButtons(request: Sample.request(yes: tx("Yes, send it", tr: "Evet, gönder")), surface: surface, sending: true) {} onNo: {}.disabled(true)
         AnswerButtons(request: Sample.request(.high), surface: surface, sending: false) {} onNo: {}.disabled(true)
         ChoiceButtons(choices: Sample.choices, surface: surface) { _ in }
         ChoiceButtons(choices: Array(Sample.choices.prefix(2)), surface: surface, sending: "2") { _ in }.disabled(true)
-        Button("Gönder") {}.buttonStyle(.decision(.primary, on: surface)).disabled(true)
+        Button(tx("Send", tr: "Gönder")) {}.buttonStyle(.decision(.primary, on: surface)).disabled(true)
     }
 }
 
@@ -139,22 +139,22 @@ private struct ChatParts: View {
     @State private var hasQuote = true
 
     var body: some View {
-        let own = Quote(messageId: "1", author: .user, text: "Yedeği almadan hiçbir tabloya dokunma."), photo = Quote(messageId: "2", author: .agent, text: "3 fotoğraf")
-        let long = Quote(messageId: "3", author: .agent, text: "Yedek tamamlandı ve geri yükleme denendi: 48.210 kayıt, fark yok. Sıradaki adım eski tabloyu silmek, bunun için de senden onay almam gerekiyor.")
+        let own = Quote(messageId: "1", author: .user, text: tx("Don't touch any table before there's a backup.", tr: "Yedeği almadan hiçbir tabloya dokunma.")), photo = Quote(messageId: "2", author: .agent, text: tx("3 photos", tr: "3 fotoğraf"))
+        let long = Quote(messageId: "3", author: .agent, text: tx("The backup is done and I tested restoring it: 48,210 records, no differences. Next step is deleting the old table, and for that I need your okay.", tr: "Yedek tamamlandı ve geri yükleme denendi: 48.210 kayıt, fark yok. Sıradaki adım eski tabloyu silmek, bunun için de senden onay almam gerekiyor."))
         VStack(spacing: Space.l) {
             DayLabel(day: .now)
             DayLabel(day: .now - 40 * 86_400)
             UnreadDivider(count: 1)
             UnreadDivider(count: 23)
-            CenterLabel(text: "Aramayı reddettin. 30 dakika aranmayacaksın.")
-            CenterLabel(text: "Kullanım sınırına ulaşıldı. 15.00'te devam eder. Bu satır iki satıra yayılacak kadar uzun.")
-            message("Tamam", .agent, own)
-            message("Bitti, rapor https://ornek.com/rapor adresinde. Kaynağı [burada](https://www.kaynak.example/a).", .agent, nil)
-            message("Olur", .user, long)
-            message("Üçüncüsü daha güzel, onunla devam edelim. www.ornek.com.tr de böyle.", .user, photo)
+            CenterLabel(text: tx("You declined the call. No calls for 30 minutes.", tr: "Aramayı reddettin. 30 dakika aranmayacaksın."))
+            CenterLabel(text: tx("You've reached the usage limit. Work goes on at 3:00 PM. This one is long enough to take up two lines.", tr: "Kullanım sınırına ulaşıldı. 15.00'te devam eder. Bu satır iki satıra yayılacak kadar uzun."))
+            message(tx("Okay", tr: "Tamam"), .agent, own)
+            message(tx("Done, the report is at https://example.com/report. The source is [here](https://www.source.example/a).", tr: "Bitti, rapor https://ornek.com/rapor adresinde. Kaynağı [burada](https://www.kaynak.example/a)."), .agent, nil)
+            message(tx("Sure", tr: "Olur"), .user, long)
+            message(tx("The third one is nicer, let's go with that. www.example.com looks like this too.", tr: "Üçüncüsü daha güzel, onunla devam edelim. www.ornek.com.tr de böyle."), .user, photo)
             TypingBubble().frame(maxWidth: .infinity, alignment: .leading)
             if hasQuote {
-                QuoteView(quote: long, agentName: "Fatura servisi geçişi", place: .composer) { withAnimation(.settle) { hasQuote = false } }
+                QuoteView(quote: long, agentName: tx("Billing migration", tr: "Fatura servisi geçişi"), place: .composer) { withAnimation(.settle) { hasQuote = false } }
                     .padding(.leading, Space.l).padding(.vertical, Space.m)
                     .floating(in: .rect(cornerRadius: Radius.field, style: .continuous))
             }
@@ -175,7 +175,7 @@ private struct PinnedParts: View {
         @State private var messages: [PinnedMessage]
         @State private var shown: String?
         init(count: Int) {
-            _messages = State(initialValue: (1...count).map { PinnedMessage(id: "\($0)", isMine: false, text: "\($0). Yedek betiği hazır, testler geçti ve sonuçlar burada") })
+            _messages = State(initialValue: (1...count).map { PinnedMessage(id: "\($0)", isMine: false, text: tx("\($0). The backup script is ready, the tests pass, and here are the results", tr: "\($0). Yedek betiği hazır, testler geçti ve sonuçlar burada")) })
         }
         var body: some View { PinnedBar(messages: messages, shown: $shown) { _ in } onUnpin: { id in messages.removeAll { $0.id == id } } }
     }
@@ -186,7 +186,7 @@ private struct PhotoParts: View {
         HStack {
             Image(systemName: "xmark").frame(width: 44, height: 44).floatingOverPhoto(in: .circle)
             Spacer()
-            Text("2. Büyük görselli").padding(.horizontal, Space.xl).frame(minHeight: 44).floatingOverPhoto(in: .capsule)
+            Text(tx("2. Big picture", tr: "2. Büyük görselli")).padding(.horizontal, Space.xl).frame(minHeight: 44).floatingOverPhoto(in: .capsule)
         }
         .foregroundStyle(.white)
         .padding(Space.l)
@@ -207,12 +207,12 @@ private struct HeaderPart: View {
             }
             .defaultScrollAnchor(.center)
             .safeAreaInset(edge: .top, spacing: 0) {
-                PinnedBar(messages: [PinnedMessage(id: "1", isMine: true, text: "Yedeği almadan hiçbir tabloya dokunma.")], shown: $shown) { _ in } onUnpin: { _ in }
+                PinnedBar(messages: [PinnedMessage(id: "1", isMine: true, text: tx("Don't touch any table before there's a backup.", tr: "Yedeği almadan hiçbir tabloya dokunma."))], shown: $shown) { _ in } onUnpin: { _ in }
             }
             .background(Color.canvas)
-            .navigationTitle("Fatura servisi")
+            .navigationTitle(tx("Billing", tr: "Fatura servisi"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Ara", systemImage: "phone") {} } }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Call", systemImage: "phone") {} } }
         }
     }
 }
@@ -222,7 +222,7 @@ private struct EmojiPart: View {
     @State private var isShown = true
 
     var body: some View {
-        Button { isShown = true } label: { Avatar(id: "s-fatura", name: "Fatura servisi geçişi", look: look, size: AvatarSize.info) }
+        Button { isShown = true } label: { Avatar(id: "s-fatura", name: tx("Billing migration", tr: "Fatura servisi geçişi"), look: look, size: AvatarSize.info) }
             .sheet(isPresented: $isShown) { EmojiSheet(look: $look) }
     }
 }

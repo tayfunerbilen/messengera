@@ -1,3 +1,4 @@
+import EraCore
 import Foundation
 
 /// Keeps Whisper loaded while there are calls: 0.2 s per recording instead of 1.2 s, most of which `whisper-cli` spends on loading the model.
@@ -66,7 +67,8 @@ public actor WhisperServer {
         // The server closes idle connections, and a request on one of those would be lost.
         q.setValue("close", forHTTPHeaderField: "Connection")
         var body = Data()
-        for (name, value) in ["prompt": prompt, "temperature": "0.0", "response_format": "text", "no_timestamps": "true"] {
+        // The language of the phone may change while the server runs.
+        for (name, value) in ["language": Language.current.rawValue, "prompt": prompt, "temperature": "0.0", "response_format": "text", "no_timestamps": "true"] {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
@@ -112,7 +114,7 @@ public actor WhisperServer {
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         // The shell ends the server when our end of the pipe closes, also when we were killed.
         p.arguments = ["-c", "exec 3<&0; \"$@\" </dev/null 3<&- & p=$!; (cat <&3; kill -9 $p) >/dev/null 2>&1 & wait $p", "sh",
-                       place.program, "-m", place.model, "-l", "tr", "-nt", "-t", "8", "-bs", "5", "-bo", "5", "--host", "127.0.0.1", "--port", "\(port)"]
+                       place.program, "-m", place.model, "-l", Language.current.rawValue, "-nt", "-t", "8", "-bs", "5", "-bo", "5", "--host", "127.0.0.1", "--port", "\(port)"]
         p.standardInput = leash
         // It prints what it understood.
         p.standardOutput = FileHandle.nullDevice

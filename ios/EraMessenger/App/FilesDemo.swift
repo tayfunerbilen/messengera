@@ -10,7 +10,7 @@ extension Demo {
     private static let video = "00000000-0000-4000-a000-00000000000", document = "00000000-0000-4000-b000-00000000000", missing = "00000000-0000-4000-c000-00000000000", song = "00000000-0000-4000-d000-00000000000"
 
     private static func clip(_ n: Int, seconds: Int = 42, isTall: Bool = false) -> Attachment {
-        Attachment(id: video + "\(n)", number: n, name: "acilis-animasyonu.mp4", mime: "video/mp4", size: 2_400_000, width: isTall ? 1080 : 1920, height: isTall ? 1920 : 1080, durationMs: seconds * 1000,
+        Attachment(id: video + "\(n)", number: n, name: tx("intro-animation.mp4", tr: "acilis-animasyonu.mp4"), mime: "video/mp4", size: 2_400_000, width: isTall ? 1080 : 1920, height: isTall ? 1920 : 1080, durationMs: seconds * 1000,
                    poster: "00000000-0000-4000-e00\(isTall ? 1 : 0)-00000000000\(n)")
     }
     private static func sound(_ n: Int, _ name: String, seconds: Int) -> Attachment {
@@ -21,7 +21,7 @@ extension Demo {
         Attachment(id: document + "\(n)", number: n, name: name, mime: mime, size: size)
     }
     private static func photo(_ n: Int) -> Attachment {
-        Attachment(id: "00000000-0000-4000-8000-00000000000\(n)", number: n, name: "taslak-\(n).png", mime: "image/png", size: 240_000, width: 1200, height: 900)
+        Attachment(id: "00000000-0000-4000-8000-00000000000\(n)", number: n, name: tx("draft-\(n).png", tr: "taslak-\(n).png"), mime: "image/png", size: 240_000, width: 1200, height: 900)
     }
 
     @MainActor static func openFiles(_ screen: String, in m: AppModel) {
@@ -31,61 +31,61 @@ extension Demo {
             n += 1
             m.store.update { $0.add(ChatMessage(id: "f\(n)", sessionId: place, author: author, text: text, attachments: files, createdAt: now - ago * minute)) }
         }
-        m.store.update { $0.apply(.session(SessionInfo(id: place, name: "Tanıtım filmi", project: "tanitim", isEnabled: true, isOnline: true, lastActivityAt: now))) }
-        say("Açılış bölümünü bitirince bana yolla.", by: .user, ago: 14)
+        m.store.update { $0.apply(.session(SessionInfo(id: place, name: tx("Launch video", tr: "Tanıtım filmi"), project: tx("launch-video", tr: "tanitim"), isEnabled: true, isOnline: true, lastActivityAt: now))) }
+        say(tx("Send me the intro when it's done.", tr: "Açılış bölümünü bitirince bana yolla."), by: .user, ago: 14)
         switch screen {
         case "files-video":
             say("", [clip(1)], ago: 6)
-            say("Telefon için dikey olanı da hazır.", [clip(2, isTall: true)], ago: 2)
+            say(tx("The vertical one for phones is ready too.", tr: "Telefon için dikey olanı da hazır."), [clip(2, isTall: true)], ago: 2)
         case "files-tall":
             say("", [clip(2, isTall: true)], ago: 6)
             say("", [clip(1), clip(3)], ago: 2)
         case "files-short":
-            say("Bak.", [photo(1), clip(1)], ago: 6)
-            say("Hazır.", [photo(3), clip(3), sound(1, "ezgi.mp3", seconds: 74)], ago: 4)
-            say("Bu da dikey.", [clip(2, isTall: true)], ago: 2)
+            say(tx("Look.", tr: "Bak."), [photo(1), clip(1)], ago: 6)
+            say(tx("Ready.", tr: "Hazır."), [photo(3), clip(3), sound(1, tx("melody.mp3", tr: "ezgi.mp3"), seconds: 74)], ago: 4)
+            say(tx("And this one is vertical.", tr: "Bu da dikey."), [clip(2, isTall: true)], ago: 2)
         case "files-sound":
-            say("", [sound(1, "acilis-muzigi.mp3", seconds: 74)], ago: 6)
-            say("İkinci deneme biraz daha sakin, sonu da kısaldı.", [sound(2, "acilis-muzigi-sakin-surum-2.mp3", seconds: 68)], ago: 4)
-            say("", [sound(3, "toplanti-kaydi.m4a", seconds: 3_905)], ago: 1)
+            say("", [sound(1, tx("intro-music.mp3", tr: "acilis-muzigi.mp3"), seconds: 74)], ago: 6)
+            say(tx("The second take is a little calmer, with a shorter ending.", tr: "İkinci deneme biraz daha sakin, sonu da kısaldı."), [sound(2, tx("intro-music-calm-version-2.mp3", tr: "acilis-muzigi-sakin-surum-2.mp3"), seconds: 68)], ago: 4)
+            say("", [sound(3, tx("meeting-recording.m4a", tr: "toplanti-kaydi.m4a"), seconds: 3_905)], ago: 1)
             m.player.seek(song + "2", to: 0.4, of: 68)
         case "files-document":
-            say("", [paper(1, "tanitim-senaryosu.pdf")], ago: 6)
-            say("Bütçe tablosu ve sözleşme.", [paper(2, "butce-2027.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 48_210), paper(3, "yapim-sozlesmesi-son-hali-imzali-kopya.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 312_000)], ago: 2)
+            say("", [paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf"))], ago: 6)
+            say(tx("The budget sheet and the contract.", tr: "Bütçe tablosu ve sözleşme."), [paper(2, tx("budget-2027.xlsx", tr: "butce-2027.xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 48_210), paper(3, tx("production-contract-final-signed-copy.docx", tr: "yapim-sozlesmesi-son-hali-imzali-kopya.docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 312_000)], ago: 2)
         case "files-mix":
-            say("Hepsi burada: iki kare, film, müzik ve senaryo. Müziği beğenirsen sesi biraz kısıp filme ekleyeceğim.",
-                [photo(1), clip(1), photo(3), sound(1, "acilis-muzigi.mp3", seconds: 74), paper(1, "tanitim-senaryosu.pdf")], ago: 2)
+            say(tx("It's all here: two stills, the video, the music and the script. If you like the music, I'll turn it down a little and add it to the video.", tr: "Hepsi burada: iki kare, film, müzik ve senaryo. Müziği beğenirsen sesi biraz kısıp filme ekleyeceğim."),
+                [photo(1), clip(1), photo(3), sound(1, tx("intro-music.mp3", tr: "acilis-muzigi.mp3"), seconds: 74), paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf"))], ago: 2)
         case "files-many":
             say("", [clip(1), clip(2), clip(3), photo(1), photo(2), photo(3)], ago: 5)
-            say("", [sound(1, "acilis-muzigi.mp3", seconds: 74), paper(1, "tanitim-senaryosu.pdf"), paper(4, "kaynaklar.zip", "application/zip", size: 8_700_000)], ago: 2)
+            say("", [sound(1, tx("intro-music.mp3", tr: "acilis-muzigi.mp3"), seconds: 74), paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf")), paper(4, tx("sources.zip", tr: "kaynaklar.zip"), "application/zip", size: 8_700_000)], ago: 2)
         case "files-states":
             func lost(_ k: Int, _ a: Attachment) -> Attachment { var a = a; a.id = missing + "\(k)"; a.poster = a.poster == nil ? nil : a.id; return a }
-            say("", [lost(1, paper(1, "suresi-dolan.pdf")), lost(2, paper(2, "indirilemeyen.pdf")), lost(3, paper(3, "yolda.pdf"))], ago: 8)
-            say("", [lost(4, sound(1, "suresi-dolan.mp3", seconds: 30)), lost(5, sound(2, "indirilemeyen.mp3", seconds: 30))], ago: 5)
+            say("", [lost(1, paper(1, tx("expired.pdf", tr: "suresi-dolan.pdf"))), lost(2, paper(2, tx("not-downloaded.pdf", tr: "indirilemeyen.pdf"))), lost(3, paper(3, tx("on-its-way.pdf", tr: "yolda.pdf")))], ago: 8)
+            say("", [lost(4, sound(1, tx("expired.mp3", tr: "suresi-dolan.mp3"), seconds: 30)), lost(5, sound(2, tx("not-downloaded.mp3", tr: "indirilemeyen.mp3"), seconds: 30))], ago: 5)
             say("", [lost(7, clip(1)), lost(8, clip(2))], ago: 2)
         case "files-question":
-            m.store.update { $0.apply(.request(EraRequest(id: "f-r", sessionId: place, sessionName: "Tanıtım filmi", kind: .call, risk: .medium, title: "Film yayınlanacak", summary: "Filmi ve basın metnini hazırladım.",
-                prompt: "Bunları yayına alayım mı?", attachments: [clip(1), paper(1, "basin-metni.pdf")], yesLabel: "Evet, yayınla", createdAt: now - minute, expiresAt: now + 600 * minute))) }
+            m.store.update { $0.apply(.request(EraRequest(id: "f-r", sessionId: place, sessionName: tx("Launch video", tr: "Tanıtım filmi"), kind: .call, risk: .medium, title: tx("Publish the video", tr: "Film yayınlanacak"), summary: tx("The video and the press release are ready.", tr: "Filmi ve basın metnini hazırladım."),
+                prompt: tx("Should I publish them?", tr: "Bunları yayına alayım mı?"), attachments: [clip(1), paper(1, tx("press-release.pdf", tr: "basin-metni.pdf"))], yesLabel: tx("Yes, publish", tr: "Evet, yayınla"), createdAt: now - minute, expiresAt: now + 600 * minute))) }
         case "files-list":
             // One of each in the list of chats.
-            for (i, files) in [[clip(1)], [sound(1, "a.mp3", seconds: 9)], [paper(1, "tanitim-senaryosu.pdf")], [photo(1), clip(1)], [clip(1), clip(2)]].enumerated() {
+            for (i, files) in [[clip(1)], [sound(1, "a.mp3", seconds: 9)], [paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf"))], [photo(1), clip(1)], [clip(1), clip(2)]].enumerated() {
                 m.store.update {
-                    $0.apply(.session(SessionInfo(id: "f-\(i)", name: ["Film", "Müzik", "Senaryo", "Karışık", "Videolar"][i], project: "", isEnabled: true, isOnline: true, lastActivityAt: now)))
+                    $0.apply(.session(SessionInfo(id: "f-\(i)", name: [tx("Video", tr: "Film"), tx("Music", tr: "Müzik"), tx("Script", tr: "Senaryo"), tx("Mixed", tr: "Karışık"), tx("Videos", tr: "Videolar")][i], project: "", isEnabled: true, isOnline: true, lastActivityAt: now)))
                     $0.add(ChatMessage(id: "fl\(i)", sessionId: "f-\(i)", author: .agent, text: "", attachments: files, createdAt: now - Int64(i) * 1000))
                 }
             }
             return
-        case "viewer-video": say("Açılış animasyonu. Yazılar ikinci saniyede geliyor.", [photo(1), clip(1)], ago: 2)
+        case "viewer-video": say(tx("The intro animation. The titles come in at the two-second mark.", tr: "Açılış animasyonu. Yazılar ikinci saniyede geliyor."), [photo(1), clip(1)], ago: 2)
         default: break
         }
         m.store.update { $0.markRead(place) }
         m.chat = place
     }
 
-    /// Enough for the page behind "Tümünü gör".
+    /// Enough for the page behind "Read more".
     @MainActor static func fillFiles(_ m: AppModel, _ chat: String) {
-        let all: [[Attachment]] = [[paper(4, "kaynaklar.zip", "application/zip", size: 8_700_000)], [sound(3, "toplanti-kaydi.m4a", seconds: 3_905)], [clip(2, isTall: true), photo(2)], [paper(2, "butce-2027.xlsx", size: 48_210)], [clip(1), paper(3, "notlar.md", "text/markdown", size: 3_100)],
-                                   [sound(1, "acilis-muzigi.mp3", seconds: 74)], [paper(1, "tanitim-senaryosu.pdf")]]
+        let all: [[Attachment]] = [[paper(4, tx("sources.zip", tr: "kaynaklar.zip"), "application/zip", size: 8_700_000)], [sound(3, tx("meeting-recording.m4a", tr: "toplanti-kaydi.m4a"), seconds: 3_905)], [clip(2, isTall: true), photo(2)], [paper(2, tx("budget-2027.xlsx", tr: "butce-2027.xlsx"), size: 48_210)], [clip(1), paper(3, tx("notes.md", tr: "notlar.md"), "text/markdown", size: 3_100)],
+                                   [sound(1, tx("intro-music.mp3", tr: "acilis-muzigi.mp3"), seconds: 74)], [paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf"))]]
         m.store.update { s in
             for (i, files) in all.enumerated() { s.add(ChatMessage(id: "k\(i)", sessionId: chat, author: .agent, text: "", attachments: files, createdAt: .now - Int64(all.count - i) * 9 * 3_600_000)) }
         }
@@ -100,8 +100,8 @@ extension Demo {
         if id.hasPrefix(document) {
             return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).pdfData { c in
                 c.beginPage()
-                ("Tanıtım filmi senaryosu" as NSString).draw(at: CGPoint(x: 60, y: 60), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 26)])
-                ("1. sahne: Boş bir masa. Işık yavaşça açılır." as NSString).draw(at: CGPoint(x: 60, y: 120), withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+                (tx("Launch video script", tr: "Tanıtım filmi senaryosu") as NSString).draw(at: CGPoint(x: 60, y: 60), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 26)])
+                (tx("Scene 1: An empty desk. The light slowly comes up.", tr: "1. sahne: Boş bir masa. Işık yavaşça açılır.") as NSString).draw(at: CGPoint(x: 60, y: 120), withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
             }
         }
         guard id.hasPrefix(missing) else { return nil }
@@ -130,7 +130,7 @@ extension Demo {
                 color.setFill()
                 path.fill()
             }
-            let words = "Yeni bir gün" as NSString, font: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: side * 0.09, weight: .bold), .foregroundColor: UIColor.white]
+            let words = tx("A new day", tr: "Yeni bir gün") as NSString, font: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: side * 0.09, weight: .bold), .foregroundColor: UIColor.white]
             words.draw(at: CGPoint(x: (w - words.size(withAttributes: font).width) / 2, y: h * 0.2), withAttributes: font)
         }
     }

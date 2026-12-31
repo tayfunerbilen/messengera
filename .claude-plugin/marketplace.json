@@ -1,8 +1,8 @@
 {
   "name": "era-messenger",
   "owner": { "name": "Messengera" },
-  "description": "Messengera ile gelen Claude Code eklentisi.",
+  "description": "The Claude Code plugin that comes with Messengera.",
   "plugins": [
-    { "name": "callme", "source": "./plugin", "description": "Claude sana ihtiyaç duyduğunda iPhone'unu arar." }
+    { "name": "callme", "source": "./plugin", "description": "Claude calls your iPhone when it needs you." }
   ]
 }

@@ -1,10 +1,11 @@
+import EraCore
 import UIKit
 
 enum Initials {
     static func of(_ name: String) -> String {
         let words = name.split { !$0.isLetter && !$0.isNumber }
         guard !words.isEmpty else { return String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)) }
-        return words.prefix(2).compactMap(\.first).map { String($0).uppercased(with: Locale(identifier: "tr_TR")) }.joined()
+        return words.prefix(2).compactMap(\.first).map { String($0).uppercased(with: Language.current.locale) }.joined()
     }
 }
 

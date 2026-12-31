@@ -135,7 +135,7 @@ final class CallController {
         link.send(.callEnd(CallEnd(callId: c.ring.callId, reason: .failed)), ttl: 600)
         // Whether the Mac had taken a call of the user is not known, so the list does not say that it was out of reach.
         return CallMachine.Summary(ring: c.ring, reason: c.isOutgoing ? .hungUp : .failed, wasAnswered: true, isOutgoing: c.isOutgoing,
-                                   startedAt: c.startedAt, notice: now - c.startedAt < Remembered.news ? "Arama kesildi. Buradan yazabilirsin." : nil)
+                                   startedAt: c.startedAt, notice: now - c.startedAt < Remembered.news ? String(localized: "The call dropped. You can write here instead.") : nil)
     }
 
     func hangUp() {

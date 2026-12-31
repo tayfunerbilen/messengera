@@ -6,6 +6,7 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
               "status": "decided", "outcome": {...}}]}   the first unused match answers a request
              "refused": {"name.ext": reason}, "convert": seconds until files are prepared,
              "automatic": new conversations come to the phone by themselves,
+             "language": that of the phone, "en" or "tr"; without it the reply names none, like an older service,
              "old": a service that knows neither `activity` nor `files` nor ids of the plugin,
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
@@ -116,7 +117,7 @@ def main():
     if command == "session":
         if data.get("endReason") and not script().get("old"):
             close("cancelled", lambda r: r["input"]["sessionId"] == data["sessionId"])
-        return {"enabled": data["enabled"], "phonePaired": script().get("paired", True)}
+        return {"enabled": data["enabled"], "phonePaired": script().get("paired", True), **({"language": script()["language"]} if "language" in script() else {})}
     if command == "request":
         if script().get("refuse") or not script().get("paired", True):
             fail(script().get("refuse", "Eşleşmiş telefon yok. Önce: era pair"))

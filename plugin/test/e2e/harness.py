@@ -35,7 +35,9 @@ class Session:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "ERA"))}
         self.env.update(CLAUDE_CONFIG_DIR=self.cfg, ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL="http://127.0.0.1:" + port,
                         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1", TERM="xterm-256color",
-                        PROBE_DIR=self.probe, FAKE_ERA_DIR=self.era, ERA_HOME=root + "/era-home", ERA_BIN=PLUGIN + "/test/fake-era")
+                        PROBE_DIR=self.probe, FAKE_ERA_DIR=self.era, ERA_HOME=root + "/era-home", ERA_BIN=PLUGIN + "/test/fake-era",
+                        # The cases look for the texts in Turkish, also before the service has said anything.
+                        ERA_LANGUAGE="tr")
         self.env.update(env or {})
         self.pid = None
         self.start(args)

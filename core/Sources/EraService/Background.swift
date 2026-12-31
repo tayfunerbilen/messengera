@@ -134,7 +134,7 @@ extension Service {
     func openOnMac(_ id: String) {
         guard let folder = state.background?[id], !waking.contains(id) else { return }
         guard !isAtWork(id) else {
-            _ = systemMessage("Claude şu an çalışıyor. İşi bitince Mac'te açmayı yeniden dene.", session: id)
+            _ = systemMessage(tx("Claude is working right now. Try opening it on the Mac again when it's done.", tr: "Claude şu an çalışıyor. İşi bitince Mac'te açmayı yeniden dene."), session: id)
             return changed()
         }
         waking.insert(id)
@@ -146,12 +146,12 @@ extension Service {
             do throws(StartProblem) {
                 let all = await deps.starter.apps()
                 try await deps.starter.open(id: id, in: all.first { $0.folder == folder })
-                _ = systemMessage("Sohbet Mac'indeki Claude uygulamasında açıldı. Orada bir kez yazdıktan sonra buradan da devam edebilirsin.", session: id)
+                _ = systemMessage(tx("The chat is open in the Claude app on your Mac. Once you've written there, you can go on from here too.", tr: "Sohbet Mac'indeki Claude uygulamasında açıldı. Orada bir kez yazdıktan sonra buradan da devam edebilirsin."), session: id)
             } catch {
                 log.write("session \(id) could not be opened in the app: \(error.failure.rawValue) \(error.note)")
                 state.background = (state.background ?? [:]).merging([id: folder]) { $1 }
                 updateSession(id) { $0.info.isInBackground = true; $0.info.permissions = permissions }
-                _ = systemMessage("Sohbet Mac'teki Claude uygulamasında açılamadı. Buradan devam edebilirsin.", session: id)
+                _ = systemMessage(tx("The chat couldn't be opened in the Claude app on your Mac. You can go on from here.", tr: "Sohbet Mac'teki Claude uygulamasında açılamadı. Buradan devam edebilirsin."), session: id)
             }
             waking.remove(id)
             changed()

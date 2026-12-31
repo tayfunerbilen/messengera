@@ -49,7 +49,7 @@ struct Prepared: Sendable {
     var poster: Data?
 }
 
-/// A file that was not taken. `file` is only its name, `reason` a Turkish sentence.
+/// A file that was not taken. `file` is only its name, `reason` a sentence in the language of the user.
 public struct RefusedFile: Codable, Sendable, Equatable {
     public var file: String
     public var reason: String
@@ -93,7 +93,7 @@ public enum Attachments {
 
     /// All or nothing: one bad file is an error.
     static func prepare(_ files: [HandedFile], home: EraHome) async throws -> [LocalFile] {
-        guard files.count <= maxCount else { throw EraFailure("En fazla \(maxCount) dosya eklenebilir.") }
+        guard files.count <= maxCount else { throw EraFailure(tx("You can attach \(maxCount) files at most.", tr: "En fazla \(maxCount) dosya eklenebilir.")) }
         let (made, refused) = try await take(files, home: home, isStrict: true)
         guard refused.isEmpty else { throw failure(refused) }
         return made
@@ -107,7 +107,7 @@ public enum Attachments {
         var refused: [(Int, RefusedFile)] = [], good: [(Int, Checked)] = [], made: [LocalFile] = []
         func refuse(_ i: Int, _ e: any Error) throws {
             if e is CancellationError { throw e }
-            refused.append((i, RefusedFile(file: handed[i].name, reason: (e as? Refusal)?.reason ?? "Dosya hazırlanamadı.")))
+            refused.append((i, RefusedFile(file: handed[i].name, reason: (e as? Refusal)?.reason ?? tx("The file couldn't be prepared.", tr: "Dosya hazırlanamadı."))))
         }
         do {
             for (i, file) in handed.enumerated() {
@@ -148,10 +148,10 @@ public enum Attachments {
         let base = cwd.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let url = URL(fileURLWithPath: expanded, relativeTo: base).resolvingSymlinksInPath().standardizedFileURL
         var info = stat()
-        guard stat(url.path, &info) == 0 else { throw Refusal("Dosya bulunamadı.") }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw Refusal("Bu bir dosya değil.") }
-        guard access(url.path, R_OK) == 0 else { throw Refusal("Dosya okunamıyor.") }
-        guard info.st_size > 0 else { throw Refusal("Dosya boş.") }
+        guard stat(url.path, &info) == 0 else { throw Refusal(tx("The file wasn't found.", tr: "Dosya bulunamadı.")) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw Refusal(tx("This isn't a file.", tr: "Bu bir dosya değil.")) }
+        guard access(url.path, R_OK) == 0 else { throw Refusal(tx("The file can't be read.", tr: "Dosya okunamıyor.")) }
+        guard info.st_size > 0 else { throw Refusal(tx("The file is empty.", tr: "Dosya boş.")) }
 
         let user = user.resolvingSymlinksInPath().path
         let closed = [home.root.resolvingSymlinksInPath().path] + [".ssh", ".aws", ".gnupg", ".config/gh", "Library/Keychains"].map { "\(user)/\($0)" }
@@ -161,8 +161,8 @@ public enum Attachments {
 
         let sort: Sort = videos.contains(ext) || streamsOrText.contains(ext) && isTransportStream(url) ? .video : sounds.contains(ext) ? .sound : documents[ext] == nil && (pictures.contains(ext) || Pictures.isPicture(url)) ? .picture : .other
         switch sort {
-        case .picture: guard info.st_size <= maxPicture else { throw Refusal("Fotoğraf çok büyük; en fazla 60 MB olabilir.") }
-        case .video, .sound: guard info.st_size <= maxMedia else { throw Refusal("Dosya çok büyük; en fazla 4 GB olabilir.") }
+        case .picture: guard info.st_size <= maxPicture else { throw Refusal(tx("The photo is too large. The limit is 60 MB.", tr: "Fotoğraf çok büyük; en fazla 60 MB olabilir.")) }
+        case .video, .sound: guard info.st_size <= maxMedia else { throw Refusal(tx("The file is too large. The limit is 4 GB.", tr: "Dosya çok büyük; en fazla 4 GB olabilir.")) }
         case .other: guard info.st_size <= maxOutput else { throw Refusal.tooLarge }
         }
         // Programs keep their logins in hidden folders. What is decoded and written anew carries nothing else along.
@@ -189,7 +189,7 @@ public enum Attachments {
         switch file.sort {
         case .picture:
             if let gif = Pictures.animation(at: url), let video = try await Media.prepare(animation: gif, of: url, home: home) { return video }
-            guard let picture = Pictures.prepare(url) else { throw Refusal("Fotoğraf açılamadı.") }
+            guard let picture = Pictures.prepare(url) else { throw Refusal(tx("The photo couldn't be opened.", tr: "Fotoğraf açılamadı.")) }
             return picture
         case .video, .sound: return try await Media.prepare(url, isVideo: file.sort == .video, mustEncode: file.isHidden, home: home, ffmpeg: ffmpeg)
         case .other: return Prepared(data: try untouched(url), name: url.lastPathComponent, mime: mime(url.pathExtension.lowercased()))
@@ -198,7 +198,7 @@ public enum Attachments {
 
     /// The content of a file that goes to the phone as it is.
     static func untouched(_ url: URL) throws -> Data {
-        guard let d = try? Data(contentsOf: url) else { throw Refusal("Dosya okunamıyor.") }
+        guard let d = try? Data(contentsOf: url) else { throw Refusal(tx("The file can't be read.", tr: "Dosya okunamıyor.")) }
         guard d.count <= maxOutput else { throw Refusal.tooLarge }
         guard !secretWords.contains(where: { d.range(of: Data($0.utf8)) != nil }) else { throw Refusal.secret }
         return d
@@ -212,6 +212,6 @@ public enum Attachments {
 }
 
 extension MediaRefusal {
-    static let secret = MediaRefusal("Gizli bilgi içerebileceği için gönderilmez.")
-    static let tooLarge = MediaRefusal("Dosya çok büyük; en fazla 14 MB gönderilebilir.")
+    static var secret: MediaRefusal { MediaRefusal(tx("It may hold secrets, so it isn't sent.", tr: "Gizli bilgi içerebileceği için gönderilmez.")) }
+    static var tooLarge: MediaRefusal { MediaRefusal(tx("The file is too large. The limit is 14 MB.", tr: "Dosya çok büyük; en fazla 14 MB gönderilebilir.")) }
 }

@@ -41,16 +41,16 @@ export type Draft = {
 /** `at`: when it was written, if the service says so. */
 export type InboxMessage = { id: string; text: string; requestId?: string; at?: number }
 
-/** A file the service did not take. `file` is its name, `reason` a Turkish sentence. */
+/** A file the service did not take. `file` is its name, `reason` a sentence in the language of the phone. */
 export type RefusedFile = { file: string; reason: string }
 
 export type Commands = {
   /** `working` is only for a service that does not know `activity`. `endReason` comes with `online: false`: the service takes all requests of the session back. */
   /** `account`: the one the session uses, so that the phone can name the copy of Claude it runs in. */
-  /** `isHere`: the user has just written on the Mac. */
+  /** `isHere`: the user has just written on the Mac. `language`: that of the phone; an older service, which speaks only Turkish, does not name it. */
   session: [
     { sessionId: string; cwd: string; enabled: boolean; online: boolean; working?: boolean; endReason?: 'closed' | 'reload'; account?: string; isHere?: boolean },
-    { enabled: boolean; phonePaired: boolean },
+    { enabled: boolean; phonePaired: boolean; language?: string },
   ]
   /** What the user has set about new sessions. An older service does not know it. */
   starts: [object, { isAutomatic: boolean }]

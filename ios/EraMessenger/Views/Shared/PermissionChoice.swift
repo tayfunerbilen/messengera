@@ -4,9 +4,9 @@ import SwiftUI
 extension PermissionMode {
     var title: String {
         switch self {
-        case .ask: String(localized: "Her işlemde sor")
-        case .auto: String(localized: "Claude karar versin")
-        case .bypass: String(localized: "Hiç sorma")
+        case .ask: String(localized: "Ask every time")
+        case .auto: String(localized: "Let Claude decide")
+        case .bypass: String(localized: "Never ask")
         }
     }
 
@@ -21,9 +21,9 @@ extension PermissionMode {
     /// What it means for the user.
     var meaning: String {
         switch self {
-        case .ask: String(localized: "Claude komut çalıştırmadan ve dosya değiştirmeden önce senden izin ister.")
-        case .auto: String(localized: "Claude her işlemi kendi değerlendirir, tehlikeli bulduklarını yapmaz. Bazen yine sana sorabilir.")
-        case .bypass: String(localized: "Claude dosya silmek ve komut çalıştırmak dahil her şeyi izin istemeden yapar.")
+        case .ask: String(localized: "Claude asks you before it runs a command or changes a file.")
+        case .auto: String(localized: "Claude judges each action itself and skips what it finds risky. It may still ask you now and then.")
+        case .bypass: String(localized: "Claude does everything without asking, including deleting files and running commands.")
         }
     }
 }
@@ -36,7 +36,7 @@ struct PermissionMenu<Row: View>: View {
 
     var body: some View {
         Menu {
-            Picker("İzinler", selection: Binding { mode } set: { choose($0) }) {
+            Picker("Permissions", selection: Binding { mode } set: { choose($0) }) {
                 ForEach(PermissionMode.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
             .pickerStyle(.inline)

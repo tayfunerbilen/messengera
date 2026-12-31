@@ -2,7 +2,7 @@ import EraCore
 import PhotosUI
 import SwiftUI
 
-/// Name and picture while they are being changed. Nothing is kept before "Bitti".
+/// Name and picture while they are being changed. Nothing is kept before "Done".
 struct ChatEdit {
     enum Picture { case kept, photo(UIImage), look(ChatAvatar) }
     var name = ""
@@ -38,13 +38,13 @@ struct ChatInfoEditor: View {
         let own = model.ownName(of: session)
         Section {
             HStack {
-                TextField(text: $edit.name, prompt: Text(verbatim: own)) { Text("Ad") }
+                TextField(text: $edit.name, prompt: Text(verbatim: own)) { Text("Name") }
                     .minimumScaleFactor(0.6)
                     .submitLabel(.done)
                     .onSubmit(onSubmit)
                     .onChange(of: edit.name) { if edit.name.count > ChatSettings.maxName { edit.name = String(edit.name.prefix(ChatSettings.maxName)) } }
                 if !edit.name.isEmpty {
-                    Button("Temizle", systemImage: "xmark.circle.fill") { edit.name = "" }
+                    Button("Clear", systemImage: "xmark.circle.fill") { edit.name = "" }
                         .labelStyle(.iconOnly).foregroundStyle(Color(.tertiaryLabel)).buttonStyle(.borderless)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
@@ -81,23 +81,23 @@ struct AvatarEditor: View {
     var body: some View {
         VStack(spacing: Space.s) {
             Menu {
-                Button("Fotoğraf seç", systemImage: "photo.on.rectangle") { isChoosing = true }
-                if Camera.isThere { Button("Fotoğraf çek", systemImage: "camera") { isTaking = true } }
-                Button("Emoji seç", systemImage: "face.smiling") { isEmoji = true }
+                Button("Choose photo", systemImage: "photo.on.rectangle") { isChoosing = true }
+                if Camera.isThere { Button("Take photo", systemImage: "camera") { isTaking = true } }
+                Button("Choose emoji", systemImage: "face.smiling") { isEmoji = true }
                 if look != ChatAvatar() {
                     Divider()
-                    Button("Kaldır", systemImage: "trash", role: .destructive) { picture = .look(ChatAvatar()) }
+                    Button("Remove", systemImage: "trash", role: .destructive) { picture = .look(ChatAvatar()) }
                 }
             } label: {
                 VStack(spacing: Space.m) {
                     face
-                    if hasCaption { Text("Fotoğrafı düzenle").font(.rowText).foregroundStyle(Color.accentText) }
+                    if hasCaption { Text("Edit photo").font(.rowText).foregroundStyle(Color.accentText) }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Fotoğrafı düzenle")
-            if isUnreadable { Text("Fotoğraf açılamadı").font(.quoteText).foregroundStyle(Color.danger) }
+            .accessibilityLabel("Edit photo")
+            if isUnreadable { Text("Couldn't open the photo").font(.quoteText).foregroundStyle(Color.danger) }
         }
         .frame(maxWidth: .infinity)
         .photosPicker(isPresented: $isChoosing, selection: $chosen, matching: .images)

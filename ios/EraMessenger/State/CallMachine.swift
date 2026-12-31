@@ -180,8 +180,8 @@ struct CallMachine: Equatable, Sendable {
     static let shortestRing = 20.0
     /// Nobody declines sooner after the first ring; then it was the system that ended the call.
     static let fastestDecline: Millis = 1000
-    static let noAudio = "Arama sesi açılamadı. Buradan yazabilirsin."
-    static let unreachable = "Mac'ine ulaşılamadı."
+    static let noAudio = String(localized: "Couldn't turn on the sound for the call. You can write here instead.")
+    static let unreachable = String(localized: "Couldn't reach your Mac.")
 
     private(set) var active: Active?
     /// Calls already handled; a second ring with the same id must stay quiet.
@@ -257,9 +257,9 @@ struct CallMachine: Equatable, Sendable {
         default: .remote
         }
         let notice: String? = switch e.reason {
-        case .finished where a.isOutgoing && a.connectedAt == nil: a.ring.requestId.isEmpty ? "Bu sohbet artık açık değil." : "Bu soru artık açık değil."
-        case .busy: "Mac'in şu an başka bir aramada."
-        case .failed where a.isAnswered: "Arama kesildi. Buradan yazabilirsin."
+        case .finished where a.isOutgoing && a.connectedAt == nil: a.ring.requestId.isEmpty ? String(localized: "This chat is no longer open.") : String(localized: "This question is no longer open.")
+        case .busy: String(localized: "Your Mac is on another call.")
+        case .failed where a.isAnswered: String(localized: "The call dropped. You can write here instead.")
         default: nil
         }
         // The Mac may have lost sight of the phone in the middle of a long talk. It still takes the words.
@@ -302,7 +302,7 @@ struct CallMachine: Equatable, Sendable {
 
         case .dialFailed:
             guard a.isOutgoing, !a.isAnswered else { return [] }
-            return end(a, .failed, tellMac: false, kit: nil, notice: "Arama başlatılamadı.", now)
+            return end(a, .failed, tellMac: false, kit: nil, notice: String(localized: "Couldn't start the call."), now)
 
         case .macReached:
             guard !a.isMacReached else { return [] }
@@ -363,8 +363,8 @@ struct CallMachine: Equatable, Sendable {
             return end(a, .failed, tellMac: true, kit: .failed, notice: Self.noAudio, now)
 
         case .microphoneDenied:
-            a.notice = "Mikrofon kapalı"
-            return local(&a, "Mikrofon izni kapalı olduğu için seni duyamıyorum. Şimdilik kapatıyorum, sohbetten yazabilirsin.", then: .hangUp)
+            a.notice = String(localized: "Microphone is off")
+            return local(&a, OwnSpeech.noMicrophone, then: .hangUp)
 
         case .muted(let m):
             if m, !a.isMuted { a.mutedAt = now }
@@ -385,7 +385,7 @@ struct CallMachine: Equatable, Sendable {
             guard a.isAudioActive, !a.isInterrupted else { return quiet + (a.isInterrupted && isGoodbye(a) ? [.schedule(.farewell, seconds: Self.giveUpWait)] : []) }
             switch a.speech {
             case .local: return quiet
-            // "Hemen bakıyorum" is short, and the answer waits for its end.
+            // "I'll take a look" is short, and the answer waits for its end.
             case .say where a.say?.expects == .nothing || a.say?.goesOn == true: return quiet
             case .say: a.speech = nil; return quiet + [.stopSpeech] + beginSay(&a)
             case nil where s.resumes == true && a.held != nil:
@@ -429,15 +429,15 @@ struct CallMachine: Equatable, Sendable {
             if a.held != nil { return resume(&a) }
             a.silences += 1
             return a.silences < 3
-                ? local(&a, "Seni duyamadım, tekrar söyler misin?", then: .listen)
-                : local(&a, "Seni duyamıyorum, şimdilik kapatıyorum. Sohbetten yazabilirsin.", then: .hangUp)
+                ? local(&a, OwnSpeech.notHeard, then: .listen)
+                : local(&a, OwnSpeech.stillNotHeard, then: .hangUp)
 
         case .uploadFailed(let turn):
             guard a.phase == .waiting, turn == a.lastTurn, a.pendingSay == nil else { return [] }
             a.isMacSilent = false
             a.notice = nil
             return stopThinking(&a) + [.cancel(.thinking), .cancel(.reply), .cancel(.giveUp)]
-                + local(&a, "Söylediğini Mac'e iletemedim. Tekrar söyler misin?", then: .listen)
+                + local(&a, OwnSpeech.notDelivered, then: .listen)
 
         case .tapped:
             guard a.isAnswered else { return [] }
@@ -477,7 +477,7 @@ struct CallMachine: Equatable, Sendable {
             if a.isOutgoing { return end(a, .failed, tellMac: a.isAnswered, kit: .failed, notice: Self.unreachable, now) }
             a.isMacSilent = true
             let fx: [Effect] = [.schedule(.giveUp, seconds: Self.giveUpWait)]
-            return a.isAudioActive ? fx + local(&a, "Mac'ine ulaşamıyorum. Bağlanınca devam edeceğim.", then: .stay) : fx
+            return a.isAudioActive ? fx + local(&a, OwnSpeech.noMac, then: .stay) : fx
         case .thinking:
             guard a.phase == .waiting, a.speech == nil else { return [] }
             a.isThinking = true
@@ -487,10 +487,10 @@ struct CallMachine: Equatable, Sendable {
             guard a.phase == .waiting else { return [] }
             a.isMacSilent = true
             return stopThinking(&a) + [.schedule(.giveUp, seconds: Self.giveUpWait)]
-                + local(&a, "Mac'ten yanıt alamıyorum. Biraz daha bekliyorum.", then: .stay)
+                + local(&a, OwnSpeech.noReply, then: .stay)
         case .giveUp:
             if a.endsAfterSpeech { return end(a, .finished, tellMac: false, kit: .remote, now) }
-            return end(a, .failed, tellMac: true, kit: .failed, notice: "Mac'ine ulaşılamadı. Buradan yazarsan bağlanınca iletilir.", now)
+            return end(a, .failed, tellMac: true, kit: .failed, notice: String(localized: "Couldn't reach your Mac. Write here and it goes through once you're connected."), now)
         case .hopeless:
             return end(a, .failed, tellMac: false, kit: nil, notice: Self.unreachable, now)
         case .farewell:
@@ -587,8 +587,8 @@ struct CallMachine: Equatable, Sendable {
         if a.isThinking { return [.think] }
         if a.connectedAt == nil { return ringBack(a) }
         guard a.phase == .listening else { return [] }
-        // Half an answer is never sent: "Evet, ama önce…" cut after "Evet" would be an approval.
-        return a.hasSpoken ? local(&a, "Ses kesildi, tekrar söyler misin?", then: .listen) : listen(&a)
+        // Half an answer is never sent: "Yes, but first…" cut after "Yes" would be an approval.
+        return a.hasSpoken ? local(&a, OwnSpeech.cutOff, then: .listen) : listen(&a)
     }
 }
 

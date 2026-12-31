@@ -56,6 +56,8 @@ declare module 'claude-code' {
       command: { id: string; name: string } | null
       /** What Claude works with, as far as it is known. Not kept for a new process: that one begins with its own. */
       tuning: { model?: string; effort?: string; ultracode?: boolean } | null
+      /** The one that the rules named which Claude has read. Missing before version 0.12: Turkish. Kept with the conversation. */
+      language: 'en' | 'tr'
       /** A usage limit whose end is known. `isOwed`: it ended a turn before the user's words got an answer. Kept with the conversation. */
       limit: { until: number; since: number; isOwed?: boolean } | null
     }

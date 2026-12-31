@@ -44,7 +44,7 @@ public struct SessionActivity: Codable, Sendable, Hashable {
 
     public var sessionId: String
     public var phase: Phase
-    /// Turkish, for `working`: what is being done, ready to show. Never a command, a path or a secret. Nil: not known.
+    /// In the language of the phone, for `working`: what is being done, ready to show. Never a command, a path or a secret. Nil: not known.
     public var text: String?
     public var cause: Cause?
     /// When a limit ends, if that is known.

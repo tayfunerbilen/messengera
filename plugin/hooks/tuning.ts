@@ -1,3 +1,5 @@
+import { tx } from './language'
+
 /** What Claude works with. A missing part is not known, or this model does not have it. */
 export type Tuning = { model?: string; effort?: string; ultracode?: boolean }
 
@@ -26,15 +28,15 @@ export async function carryOut(order: TuningOrder, run: Run, model: () => Promis
     try {
       const text = await run(command, args)
       if (await isDone(text)) return true
-      problems.push(`${what} değişmedi${text ? `: ${text.trim().slice(0, 160)}` : '.'}`)
+      problems.push(`${what} ${tx("didn't change", 'değişmedi')}${text ? `: ${text.trim().slice(0, 160)}` : '.'}`)
     } catch (error) {
-      problems.push(`${what} değişmedi: ${said(error)}`)
+      problems.push(`${what} ${tx("didn't change", 'değişmedi')}: ${said(error)}`)
     }
     return false
   }
   // The model first: how hard it can think depends on it.
   const before = order.model === undefined ? '' : plain(await model())
-  if (order.model !== undefined) await step('Model', 'model', order.model, async text => {
+  if (order.model !== undefined) await step(tx('The model', 'Model'), 'model', order.model, async text => {
     // Not every model has it.
     const is = ultracodeSaid(text)
     if (is !== undefined) changed.ultracode = is
@@ -48,7 +50,7 @@ export async function carryOut(order: TuningOrder, run: Run, model: () => Promis
     }
     return true
   })
-  if (order.effort !== undefined && (await step('Efor', 'effort', order.effort, text => isEffort(text, order.effort ?? '')))) changed.effort = order.effort
+  if (order.effort !== undefined && (await step(tx('The effort', 'Efor'), 'effort', order.effort, text => isEffort(text, order.effort ?? '')))) changed.effort = order.effort
   if (order.ultracode !== undefined && (await step('Ultracode', 'effort', `ultracode ${order.ultracode ? 'on' : 'off'}`, text => ultracodeSaid(text) === order.ultracode))) changed.ultracode = order.ultracode
   return { changed, ...(problems.length > 0 && { problem: problems.join(' ') }) }
 }

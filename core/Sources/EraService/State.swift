@@ -218,7 +218,7 @@ final class StateStore: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else { return (ServiceState(), nil) }
         do { return (try EraJSON.decode(ServiceState.self, from: Data(contentsOf: url)), nil) }
         catch {
-            let aside = url.deletingPathExtension().appendingPathExtension("bozuk-\(Millis.now).json")
+            let aside = url.deletingPathExtension().appendingPathExtension(tx("damaged", tr: "bozuk") + "-\(Millis.now).json")
             try? FileManager.default.moveItem(at: url, to: aside)
             return (ServiceState(), aside.lastPathComponent)
         }

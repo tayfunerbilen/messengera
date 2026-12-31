@@ -24,7 +24,7 @@ private final class Child: @unchecked Sendable {
     init(_ program: String, _ args: [String], env: [String: String], cwd: URL? = nil) throws {
         process.executableURL = URL(fileURLWithPath: program)
         process.arguments = args
-        process.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory()].merging(env) { $1 }
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "ERA_LANGUAGE": Language.current.rawValue].merging(env) { $1 }
         process.currentDirectoryURL = cwd
         process.standardInput = input
         let out = Pipe()
@@ -75,12 +75,14 @@ private final class World {
     private(set) var daemon: Child
     private(set) var phone: Child
     let port = Int.random(in: 20_000...50_000)
-    private var env: [String: String] { ["ERA_HOME": home.root.path] }
+    private let env: [String: String]
 
-    init(model: String? = nil) async throws {
+    /// With `language` the phone says it, and nothing else does.
+    init(model: String? = nil, language: Language? = nil) async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("era-it-\(UUID().uuidString.prefix(6))")
         home = EraHome(root: root.appendingPathComponent("home"))
         try home.prepare()
+        env = ["ERA_HOME": home.root.path].merging(language == nil ? [:] : ["ERA_LANGUAGE": ""]) { $1 }
         let secret = SecureChannel.newRootKey().base64url
         relay = try Child(bun!, ["src/main.ts"], env: ["ERA_RELAY_SECRET": secret, "PORT": "\(port)", "ERA_DATA_DIR": root.appendingPathComponent("relay").path], cwd: relayFolder)
         let r = relay
@@ -100,8 +102,8 @@ private final class World {
         config.modelPath = model
         try SettingsStore(home: home).save(config)
 
-        daemon = try Child(era.path, ["daemon"], env: ["ERA_HOME": home.root.path])
-        phone = try Child(era.path, ["dev-phone", "--home", root.appendingPathComponent("phone").path], env: [:])
+        daemon = try Child(era.path, ["daemon"], env: env)
+        phone = try Child(era.path, ["dev-phone", "--home", root.appendingPathComponent("phone").path] + (language.map { ["--language", $0.rawValue] } ?? []), env: [:])
         try await waitForDaemon()
     }
     deinit { [phone, daemon, relay].forEach { $0.stop() }; try? FileManager.default.removeItem(at: root) }
@@ -152,7 +154,7 @@ private final class World {
 
         // The plugin's life.
         #expect(try await w.plugin("session", ["sessionId": .string("it-1"), "cwd": .string("/tmp/proje"), "enabled": .bool(true), "online": .bool(true)])
-            == .object(["enabled": .bool(true), "phonePaired": .bool(true)]))
+            == .object(["enabled": .bool(true), "phonePaired": .bool(true), "language": .string("tr")]))
         let image = w.root.appendingPathComponent("ekran.png")
         let modules = try #require(QRCode.modules("deneme"))
         try #require(QRCode.png(modules)).write(to: image)
@@ -546,6 +548,21 @@ private final class World {
         #expect(Darwin.kill(pid, 0) == 0)
         shell.kill()
         _ = try await soon("end of the orphan", seconds: 5) { Darwin.kill(pid, 0) == 0 ? nil : true }
+    }
+
+    /// Whatever this Mac speaks, the service, the plugin and the commands follow the phone.
+    @Test(.timeLimit(.minutes(1))) func thePhoneChoosesTheLanguage() async throws {
+        let other: Language = Language.best(of: Locale.preferredLanguages) == .en ? .tr : .en, words = [Language.en: "Service    running", .tr: "Servis     çalışıyor"]
+        let w = try await World(language: other)
+        #expect(try await w.run(["status"]).lines.first == words[other == .en ? .tr : .en])
+        try await w.pair()
+        #expect(try await w.plugin("session", ["sessionId": .string("s"), "cwd": .string("/tmp"), "enabled": .bool(true), "online": .bool(true)])["language"] == .string(other.rawValue))
+        #expect(try await w.run(["status"]).lines.first == words[other])
+        w.stopDaemon()
+        #expect(try await w.run(["status"]).lines == [Language.$override.withValue(other) { tx("The Messengera service isn't running. Start it: era install", tr: "Messengera servisi çalışmıyor. Başlatmak için: era install") }])
+        try await w.restartDaemon()
+        _ = try await w.run(["unpair", "--force"])
+        #expect(try await w.run(["status"]).lines.first == words[other == .en ? .tr : .en])
     }
 
     @Test(.timeLimit(.minutes(1))) func aPairingThatNobodyUsedCanBeWithdrawn() async throws {

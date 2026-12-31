@@ -87,7 +87,7 @@ struct ChatFoot: Equatable, Sendable {
         waiting = WaitingLine(text: text)
         guard let hurried = all.first(where: { WaitingLine.canHurry($0, status) }), let arrivedAt = known[hurried.id]?.arrivedAt else { return }
         if let at = all.compactMap({ hurriedAt[$0.id] }).max(), now < at + Self.hurry {
-            waiting?.text = "Mesajın iletiliyor…"
+            waiting?.text = String(localized: "Delivering your message…")
             return next.append(at + Self.hurry)
         }
         // The same step still goes on.

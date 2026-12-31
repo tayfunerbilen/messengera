@@ -84,7 +84,7 @@ public struct CallUtterance: Codable, Sendable, Hashable {
     public var callId: String
     /// The `CallSay.turn` being answered. The service ignores utterances for older turns.
     public var turn: Int
-    /// Blob with a WAV file: 16 kHz, mono, 16-bit PCM, at most 60 seconds.
+    /// Blob with a WAV file: 16 kHz, mono, 16-bit PCM. Above 90 seconds it is packed by `VoiceCodec`.
     public var audioBlobId: String
     public var durationMs: Int
     /// The user began to speak while the phone was still talking, so the recording may hold the phone's own voice.

@@ -11,24 +11,24 @@ struct WaitingLine: Equatable, Sendable {
     static func text(for m: ChatMessage, _ status: ChatStatus) -> String? {
         switch status.kind {
         case .refused, .noNetwork, .connecting, .off: return nil
-        case .macOffline: return "Mac'in açılınca iletilecek."
+        case .macOffline: return String(localized: "Will be delivered when your Mac is back on.")
         default: break
         }
         // On its way to the Mac, or still being read there. Claude has nothing to do with that yet.
         switch m.stage {
-        case .transcribing: return "Sesin yazıya dökülüyor."
+        case .transcribing: return String(localized: "Turning your voice into text.")
         case nil where m.attachments.isEmpty || m.delivery != .sending: break
-        case .file, nil: return m.voice != nil ? "Sesli mesajın Mac'e aktarılıyor." : "\(m.attachments.first?.word ?? "Dosya") Mac'e aktarılıyor."
+        case .file, nil: return m.voice != nil ? String(localized: "Sending your voice message to the Mac.") : String(localized: "\(m.attachments.first?.word ?? Attachment.anyWord) on its way to the Mac.")
         }
         return switch status.kind {
-        case .closed, .away: "Mac'te bu sohbet açılınca okuyacak."
+        case .closed, .away: String(localized: "Claude will read it when this chat opens on your Mac.")
         // An older Mac hands messages over at the end of the turn, which may be far away: nothing is promised.
-        case .writing, .working(.some), .waitingForModel: "Bu adım bitince okuyacak."
-        case .compacting: "Özet bitince okuyacak."
-        case .waitingAtMac: "Mac'teki pencere kapanınca okuyacak."
-        case .limited(.some): "Mesajını o zaman okuyacak."
-        case .stopped: "Claude'u Mac'te durdurdun. Mac'te bir şey yazınca okuyacak."
-        case .idle, .background: "Claude'a iletiliyor."
+        case .writing, .working(.some), .waitingForModel: String(localized: "Claude will read it after this step.")
+        case .compacting: String(localized: "Claude will read it after the summary.")
+        case .waitingAtMac: String(localized: "Claude will read it once the window on your Mac is closed.")
+        case .limited(.some): String(localized: "Claude will read your message then.")
+        case .stopped: String(localized: "You stopped Claude on your Mac. It will read this once you type something there.")
+        case .idle, .background: String(localized: "On its way to Claude.")
         case .refused, .noNetwork, .connecting, .macOffline, .off, .silent, .working(nil), .waitingForYou, .limited(nil): nil
         }
     }

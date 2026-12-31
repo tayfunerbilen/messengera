@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { carryOut, changeIn, ultracodeIn } from '../hooks/tuning'
+import { inEnglish } from './speaking'
 
 /** The answers of Claude Code 2.1.358. */
 const ANSWERS: Record<string, string> = {
@@ -42,6 +43,12 @@ describe('a choice from the phone', () => {
     const failed = await carryOut({ id: '1', model: 'opus' }, () => Promise.reject(new Error('nope')), async () => '', sleep)
     expect(failed.problem).toEqual('Model değişmedi: nope')
   })
+
+  test('says it in English too', inEnglish(async () => {
+    const { run, model } = session(['claude-haiku-4-5'])
+    const { problem } = await carryOut({ id: '1', model: 'nope', effort: 'huge' }, run, model, sleep)
+    expect(problem).toEqual(`The model didn't change: ${ANSWERS['model nope']} The effort didn't change: ${ANSWERS['effort huge']}`)
+  }))
 
   test('a model without Ultracode ends it', async () => {
     const { run, model } = session(['claude-opus-5-6', 'claude-haiku-4-5'])

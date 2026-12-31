@@ -11,7 +11,7 @@ struct Composer: Sendable {
 
     /// Greeting, situation, images, question. Commands and plans stand in the chat and are only described here.
     func opening(greets: Bool = true) -> String {
-        var parts = greets ? ["Merhaba."] : []
+        var parts = greets ? [tx("Hi.", tr: "Merhaba.")] : []
         let summary = Text.asSentence(Text.speakable(request.summary, limit: 500))
         switch request.kind {
         case .permission:
@@ -19,11 +19,11 @@ struct Composer: Sendable {
             if !actions.isEmpty { parts.append(Text.asSentence(ActionDescriber.wish(actions))) }
             if !isRepeated(summary, in: request.detail ?? "") { parts.append(summary) }
         case .plan:
-            parts.append(contentsOf: ["Bir plan hazırladım.", summary, "Planın tamamı sohbette."])
+            parts.append(contentsOf: [tx("I've put together a plan.", tr: "Bir plan hazırladım."), summary, tx("The full plan is in the chat.", tr: "Planın tamamı sohbette.")])
         case .question:
             let count = request.questions.count
-            parts.append(!summary.isEmpty ? summary : count > 1 ? "\(count) sorum var." : "Bir sorum var.")
-        case .talk: return greets ? request.prompt : "Başka bir şey var mı?"
+            parts.append(!summary.isEmpty ? summary : count > 1 ? tx("I have \(count) questions.", tr: "\(count) sorum var.") : tx("I have a question.", tr: "Bir sorum var."))
+        case .talk: return greets ? request.prompt : tx("Anything else?", tr: "Başka bir şey var mı?")
         case .stopped, .call:
             parts.append(withoutQuestion(summary))
         }
@@ -37,14 +37,15 @@ struct Composer: Sendable {
         guard let first = all.first else { return "" }
         guard all.count > 1 else {
             return switch first.kind {
-            case .image: "Fotoğrafı sohbete ekledim."
-            case .video: "Videoyu sohbete ekledim."
-            case .audio: "Ses kaydını sohbete ekledim."
-            case .file: "Dosyayı sohbete ekledim."
+            case .image: tx("I added the photo to the chat.", tr: "Fotoğrafı sohbete ekledim.")
+            case .video: tx("I added the video to the chat.", tr: "Videoyu sohbete ekledim.")
+            case .audio: tx("I added the recording to the chat.", tr: "Ses kaydını sohbete ekledim.")
+            case .file: tx("I added the file to the chat.", tr: "Dosyayı sohbete ekledim.")
             }
         }
-        let added = "Sohbete \(all.summary) ekledim."
-        return images.count > 1 ? "\(added) Birinden söz ederken numarasını söyle, örneğin \(images[1].number) numaralı fotoğraf." : added
+        let added = tx("I added \(images.count == all.count ? "\(all.count) photos" : "\(all.count) files") to the chat.", tr: "Sohbete \(all.summary) ekledim.")
+        guard images.count > 1 else { return added }
+        return added + " " + tx("If you talk about one, say its number, like photo \(images[1].number).", tr: "Birinden söz ederken numarasını söyle, örneğin \(images[1].number) numaralı fotoğraf.")
     }
 
     /// The question is asked right after the summary, which often ends with it.
@@ -64,12 +65,12 @@ struct Composer: Sendable {
     /// The request's own question, for every kind except `question`.
     func question() -> String {
         switch request.kind {
-        case .permission: return "İzin veriyor musun?"
-        case .plan: return "Planı onaylıyor musun?"
+        case .permission: return tx("Can I do that?", tr: "İzin veriyor musun?")
+        case .plan: return tx("Do you approve the plan?", tr: "Planı onaylıyor musun?")
         default: break
         }
         let spoken = Text.speakable(request.prompt, limit: 400)
-        let prompt = spoken.isEmpty ? "Ne yapmamı istersin?" : Text.asSentence(spoken)
+        let prompt = spoken.isEmpty ? tx("What would you like me to do?", tr: "Ne yapmamı istersin?") : Text.asSentence(spoken)
         return join([prompt, options(request.choices, multiple: false)])
     }
 
@@ -79,28 +80,29 @@ struct Composer: Sendable {
     /// Question number `i` of an AskUserQuestion.
     func question(_ i: Int) -> String {
         let q = request.questions[i]
-        let lead = request.questions.count > 1 ? "\(Self.ordinal(i + 1)) soru:" : ""
+        let lead = request.questions.count > 1 ? tx("\(Self.ordinal(i + 1)) question:", tr: "\(Self.ordinal(i + 1)) soru:") : ""
         return join([lead, Text.asSentence(Text.speakable(q.id, limit: 400)), options(q.choices, multiple: q.allowsMultiple)])
     }
 
     private func options(_ choices: [Choice], multiple: Bool) -> String {
         guard !choices.isEmpty else { return "" }
-        guard choices.count <= 5 else { return "\(request.hasButtons ? "Ekranda" : "Sohbette") \(choices.count) seçenek var." }
+        guard choices.count <= 5 else { return request.hasButtons ? tx("There are \(choices.count) options on the screen.", tr: "Ekranda \(choices.count) seçenek var.") : tx("There are \(choices.count) options in the chat.", tr: "Sohbette \(choices.count) seçenek var.") }
         let list = choices.enumerated().map { "\(Self.ordinal($0.offset + 1)), \(label($0.element))." }.joined(separator: " ")
-        return "Seçenekler: \(list)" + (multiple ? " Birden fazlasını seçebilirsin." : "")
+        return tx("The options are: ", tr: "Seçenekler: ") + list + (multiple ? tx(" You can pick more than one.", tr: " Birden fazlasını seçebilirsin.") : "")
     }
 
     func label(_ c: Choice) -> String { Text.withoutFinalMark(Text.speakable(c.label, limit: 120)) }
 
     static func ordinal(_ n: Int) -> String {
-        let names = ["Birinci", "İkinci", "Üçüncü", "Dördüncü", "Beşinci", "Altıncı"]
-        return names.indices.contains(n - 1) ? names[n - 1] : "\(n)."
+        let names = Language.current == .en ? ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"] : ["Birinci", "İkinci", "Üçüncü", "Dördüncü", "Beşinci", "Altıncı"]
+        return names.indices.contains(n - 1) ? names[n - 1] : tx("Number \(n)", tr: "\(n).")
     }
 
     /// True when a bare "evet" can only mean one thing.
     var isPlainYesNo: Bool {
         if request.kind == .permission || request.kind == .plan { return true }
         guard request.kind != .question, request.choices.isEmpty else { return false }
+        if Language.current == .en, Text.language(of: request.prompt) != .tr { return English.isPlainYesNo(Text.speakable(request.prompt, limit: 400)) }
         let t = Text.folded(Text.speakable(request.prompt, limit: 400))
         guard t.filter({ $0 == "?" }).count == 1, !Text.matches(t, "\\b(yoksa|veya|ya da|hangi\\w*|ne|nasil|nerede|kac|kim|or|which|what|how)\\b") else { return false }
         // Not "göndermeyeyim mi?": yes would be ambiguous there.
@@ -116,13 +118,13 @@ struct Composer: Sendable {
         switch request.kind {
         case .permission:
             let actions = ActionDescriber.actions(tool: request.toolName, detail: request.detail)
-            return Text.asSentence(actions.isEmpty ? "\(name()) için izin veriyorsun" : ActionDescriber.permission(actions))
-        case .plan: return "Planı onaylıyorsun, ben de uygulamaya başlıyorum."
+            return Text.asSentence(actions.isEmpty ? tx("you're allowing \(name())", tr: "\(name()) için izin veriyorsun") : ActionDescriber.permission(actions))
+        case .plan: return tx("You're approving the plan, and I'll get started on it.", tr: "Planı onaylıyorsun, ben de uygulamaya başlıyorum.")
         default:
             // A yes covers every question of the prompt, so each one is read back, also what the opening left out.
             let questions = Text.sentences(Text.speakable(request.prompt, limit: .max)).filter { $0.hasSuffix("?") }
             let statements = questions.compactMap { Self.statement(from: $0) }
-            return statements.isEmpty ? "\(name()) için onay veriyorsun." : join(statements)
+            return statements.isEmpty ? tx("You're approving \(name()).", tr: "\(name()) için onay veriyorsun.") : join(statements)
         }
     }
 
@@ -131,17 +133,18 @@ struct Composer: Sendable {
         let approval = approval(), own = sentences("\(request.detail ?? "")\n\(request.summary)")
         switch request.kind {
         case .permission:
-            return ActionDescriber.hidesDanger(tool: request.toolName, detail: request.detail) ? "\(approval) Bu işlem geri alınamayabilir, tamamı sohbette." : approval
+            return ActionDescriber.hidesDanger(tool: request.toolName, detail: request.detail) ? "\(approval) \(tx("This may be impossible to undo. The full details are in the chat.", tr: "Bu işlem geri alınamayabilir, tamamı sohbette."))" : approval
         case .plan:
             let steps = own.filter(WordRisk.actions)
-            return join([approval, steps.isEmpty ? "" : "Planda şunlar da var: \(listed(steps))"])
+            return join([approval, steps.isEmpty ? "" : tx("The plan also includes this: ", tr: "Planda şunlar da var: ") + listed(steps)])
         case .stopped, .call:
             guard request.choices.isEmpty, !WordRisk.actions(approval) else { return approval }
             // The question hides what is dangerous, so the sentences that say it are read out.
             var about = own.filter(WordRisk.actions)
             if about.isEmpty { about = sentences(written).filter(WordRisk.actions) }
             if about.isEmpty, !WordRisk.nouns(approval) { about = own.filter(WordRisk.nouns) }
-            if !about.isEmpty { return join([namesNothing ? "" : approval, "Şunun için onay veriyorsun: \(listed(about))"]) }
+            if !about.isEmpty { return join([namesNothing ? "" : approval, "\(Self.approvingThis) \(listed(about))",
+                                               Language.current == .en && namesNothing ? Self.statement(from: request.prompt, bareVerb: true) ?? "" : ""]) }
             // "Teklif maili hazır. Göndereyim mi?": only together they say it. What matters stands right before the question.
             let everything = "\(request.prompt)\n\(own.joined(separator: " "))"
             let isVerbOnly = WordRisk.sendsWhatWasDescribed(prompt: request.prompt, everything: everything) || WordRisk.clearsWhatWasDescribed(everything)
@@ -150,7 +153,7 @@ struct Composer: Sendable {
             for s in own.reversed() where last.isEmpty || last.count + s.count < 350 { last = join([s, last]) }
             guard !last.isEmpty else { return approval }
             let verb = isVerbOnly ? Self.statement(from: request.prompt, bareVerb: true) : nil
-            return join(["Şunun için onay veriyorsun: \(last)", verb ?? ""])
+            return join(["\(Self.approvingThis) \(last)", verb ?? ""])
         case .question, .talk: return approval
         }
     }
@@ -159,7 +162,7 @@ struct Composer: Sendable {
     func complete(_ statement: String) -> String {
         guard request.kind != .talk else { return statement }
         let missing = ReadBack.missing(in: statement, from: sentences("\(request.detail ?? "")\n\(request.summary)\n\(written)") + (approval().contains("”") ? [] : [approval()]))
-        return missing.isEmpty ? statement : join([statement, "Şunlar da var: \(listed(missing))"])
+        return missing.isEmpty ? statement : join([statement, tx("There's also this: ", tr: "Şunlar da var: ") + listed(missing)])
     }
 
     /// The single things that a read-back asks leave for.
@@ -178,7 +181,8 @@ struct Composer: Sendable {
         var kept = "", rest = 0
         for s in steps { if kept.isEmpty || kept.count + s.count < 350 { kept = join([kept, s]) } else { rest += 1 } }
         guard rest > 0 else { return kept }
-        return "\(kept) \(rest) riskli adım daha var, " + (request.kind.isChat ? "onları ayrıca sorarım." : "tamamı sohbette.")
+        let more = tx(rest == 1 ? "There's one more risky step." : "There are \(rest) more risky steps.", tr: "\(rest) riskli adım daha var,")
+        return "\(kept) \(more) " + (request.kind.isChat ? tx("I'll ask about that separately.", tr: "onları ayrıca sorarım.") : tx("The full list is in the chat.", tr: "tamamı sohbette."))
     }
 
     /// "Devam edeyim mi?" says nothing about what would happen.
@@ -187,23 +191,26 @@ struct Composer: Sendable {
     /// Short name of the matter when the question itself names nothing ("Onaylıyor musun?").
     private func name() -> String {
         // The title of a stopped turn only says that it waits.
-        if request.kind == .stopped { return "Son mesajımda yazdıklarım" }
+        if request.kind == .stopped { return tx("what I wrote in my last message", tr: "Son mesajımda yazdıklarım") }
         let title = Text.withoutFinalMark(Text.speakable(request.title, limit: 120))
         if !title.isEmpty { return "“\(title)”" }
         let first = Text.sentences(Text.speakable(request.summary, limit: 200)).first ?? ""
-        return first.isEmpty ? "sorduğum işlem" : "“\(Text.withoutFinalMark(first))”"
+        return first.isEmpty ? tx("what I asked about", tr: "sorduğum işlem") : "“\(Text.withoutFinalMark(first))”"
     }
 
     /// "Formu Ahmet Bey'e göndereyim mi?" → "Formu Ahmet Bey'e gönderiyorum."
     /// Anything it cannot turn around safely is quoted. Nil when the question does not name an action, unless the bare verb will do.
     static func statement(from prompt: String, bareVerb: Bool = false) -> String? {
         guard let question = Text.sentences(prompt).last(where: { $0.hasSuffix("?") }) else { return nil }
-        let body = Text.withoutFinalMark(question)
+        let body = Text.withoutFinalMark(question), quoted = tx("You're agreeing to this: “\(body)?”", tr: "“\(body)?” soruma olumlu cevap veriyorsun.")
+        if Language.current == .en, Text.language(of: body) != .tr { return English.statement(body, quoted: quoted, bareVerb: bareVerb) }
         let empty: Set<String> = [
             "onayliyor", "onayla", "onay", "veriyor", "izin", "musun", "misin", "mi", "mu", "devam", "edeyim", "ister", "uygun", "tamam", "bunu", "bu", "sen", "senin", "icin", "sana", "olur", "ne", "dersin",
             "var", "peki", "simdi", "yapayim", "baslayayim", "gondereyim", "kabul", "ediyor", "gecelim", "nasil", "edelim", "yapalim", "ilerleyeyim", "ilerleyelim", "bana", "do", "you", "approve", "ok", "should", "i", "continue", "proceed", "can",
         ]
         guard bareVerb || Text.words(body).contains(where: { !empty.contains($0) }) else { return nil }
+        // A Turkish question in an English call is quoted as it is.
+        if Language.current == .en { return quoted }
         if let m = body.firstMatch(of: /^(.*?)(\S+?)([ae])y[ıi]m m[ıi]$/.ignoresCase()) {
             // Two verbs or a negated one: quoting is clearer than bending.
             let rest = Text.folded(String(m.1))
@@ -212,7 +219,7 @@ struct Composer: Sendable {
             }
         }
         if let m = body.firstMatch(of: /^(.+?)yor musun$/.ignoresCase()) { return Text.asSentence(String(m.1) + "yorsun") }
-        return "“\(body)?” soruma olumlu cevap veriyorsun."
+        return quoted
     }
 
     /// gönder → gönderiyorum, başlay → başlıyorum, sil → siliyorum.
@@ -235,6 +242,8 @@ struct Composer: Sendable {
     }
 
     // MARK: Small helpers
+
+    static var approvingThis: String { tx("You're approving this:", tr: "Şunun için onay veriyorsun:") }
 
     private func join(_ parts: [String]) -> String { parts.map(Text.trimmed).filter { !$0.isEmpty }.joined(separator: " ") }
 }

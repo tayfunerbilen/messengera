@@ -4,7 +4,7 @@ import Foundation
 /// Maps socket commands to the service. Section 6 of the protocol.
 extension Service {
     static let maxPluginWait: Millis = 540_000
-    static let hasEnded = "Bu sohbet kapandı."
+    static var hasEnded: String { tx("This chat has ended.", tr: "Bu sohbet kapandı.") }
 
     private struct SessionArgs: Decodable { var sessionId, cwd: String; var name: String?; var enabled, online, working: Bool?; var endReason: String?; var pid: Int32?; var account: String?; var isHere: Bool? }
     private struct WaitArgs: Decodable { var requestId: String; var timeoutMs: Millis? }
@@ -104,13 +104,13 @@ extension Service {
         case "pair.renew": return SocketReply(try JSONValue(encoding: await renewOffer()))
         case "unpair": try await unpair(); return SocketReply()
         case "setup": try await apply(args.decode(SetupChange.self)); return SocketReply()
-        default: throw EraFailure("Bilinmeyen komut: \(c.cmd)")
+        default: throw EraFailure(tx("Unknown command: \(c.cmd)", tr: "Bilinmeyen komut: \(c.cmd)"))
         }
     }
 
     /// Without a phone nobody would see it, and the caller would wait in vain.
     private func requirePhone() throws {
-        guard state.phone != nil else { throw EraFailure("Eşleşmiş telefon yok. Önce: era pair") }
+        guard state.phone != nil else { throw EraFailure(tx("No phone is paired. Run this first: era pair", tr: "Eşleşmiş telefon yok. Önce: era pair")) }
     }
 
     /// Nobody can wait for a request whose id did not get through.

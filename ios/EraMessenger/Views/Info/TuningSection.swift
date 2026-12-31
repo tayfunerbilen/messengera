@@ -20,7 +20,7 @@ struct TuningSection: View {
                     // Not every model has the level of the last one.
                     let effort = shown.effort.flatMap { choice.efforts.contains($0) ? $0 : nil }
                     EffortMenu(levels: choice.efforts, effort: effort) { ask(Tuning(effort: $0)) } row: {
-                        InfoRow(title: "Efor", symbol: "gauge.with.dots.needle.67percent", value: effort.map(Tuning.title(ofEffort:)) ?? String(localized: "Varsayılan"), hasMenu: true)
+                        InfoRow(title: "Effort", symbol: "gauge.with.dots.needle.67percent", value: effort.map(Tuning.title(ofEffort:)) ?? String(localized: "Default"), hasMenu: true)
                     }
                 }
                 if model.models?.hasUltracode == true, choice?.efforts.isEmpty != true {
@@ -48,8 +48,8 @@ struct TuningSection: View {
 
     private func note(waits: Tuning?, isUltracode: Bool) -> String {
         if waits != nil {
-            return thread.status.isInTurn ? String(localized: "Claude şu anki işini bitirince geçecek.") : thread.status.isOnline ? String(localized: "Değiştiriliyor…") : String(localized: "Sohbet yeniden açılınca geçecek.")
+            return thread.status.isInTurn ? String(localized: "Claude switches when it's done with its current work.") : thread.status.isOnline ? String(localized: "Changing…") : String(localized: "Changes when the chat is opened again.")
         }
-        return isUltracode ? Tuning.ultracodeMeaning : String(localized: "Yalnızca bu sohbet için geçerli.")
+        return isUltracode ? Tuning.ultracodeMeaning : String(localized: "Only for this chat.")
     }
 }

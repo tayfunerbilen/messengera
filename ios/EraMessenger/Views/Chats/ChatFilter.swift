@@ -7,15 +7,15 @@ enum ChatFilter: String, CaseIterable {
     /// With fewer chats everything is in sight anyway.
     static let fewest = 8
 
-    var title: LocalizedStringKey {
+    var title: LocalizedStringResource {
         switch self {
-        case .all: "Tümü"
-        case .unread: "Okunmamış"
-        case .online: "Çevrimiçi"
+        case .all: "All"
+        case .unread: LocalizedStringResource("filter.unread", defaultValue: "Unread")
+        case .online: "Online"
         }
     }
 
-    var nothing: LocalizedStringKey { self == .unread ? "Okunmamış sohbet yok" : "Çevrimiçi sohbet yok" }
+    var nothing: LocalizedStringKey { self == .unread ? "No unread chats" : "No chats online" }
 
     /// The open chat stays: beside it in a wide window it would vanish from the list as soon as it is read.
     func rows(_ rows: [ChatRow], open: String?) -> [ChatRow] {

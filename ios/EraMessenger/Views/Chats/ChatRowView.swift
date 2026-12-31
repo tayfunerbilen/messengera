@@ -57,8 +57,8 @@ struct ChatRowView: View {
     private var spoken: String {
         [
             row.name, row.status,
-            row.unread > 0 ? "\(row.unread) okunmamış mesaj" : row.isMarkedUnread ? "okunmadı" : "",
-            row.preview.kind == .typing ? "" : row.preview.spoken, time, row.isPinned ? "sabitlendi" : "", row.isMuted ? "sessizde" : "",
+            row.unread > 0 ? String(localized: "\(row.unread) unread messages") : row.isMarkedUnread ? String(localized: "unread") : "",
+            row.preview.kind == .typing ? "" : row.preview.spoken, time, row.isPinned ? String(localized: "pinned") : "", row.isMuted ? String(localized: "muted") : "",
         ].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
@@ -79,7 +79,7 @@ private struct PreviewLine: View {
         case .question: Text(verbatim: preview.text).foregroundStyle(Color(.label))
         case .typing: Text(verbatim: preview.text).foregroundStyle(Color.accentText)
         case .missedCall: Text(verbatim: preview.text).foregroundStyle(Color.danger)
-        case .draft: Text("\(Text("Taslak:").foregroundStyle(Color.accentText)) \(preview.text)")
+        case .draft: Text("\(Text("Draft:").foregroundStyle(Color.accentText)) \(preview.text)")
         default: Text(verbatim: preview.text)
         }
     }
@@ -102,12 +102,12 @@ private extension ChatPreview {
     /// The signs before the text, in words.
     var spoken: String {
         switch kind {
-        case .question: "soru: \(text)"
-        case .draft: "taslak: \(text)"
-        case .failed: "gönderilemedi: \(text)"
-        case .voice: "sesli mesaj: \(text)"
+        case .question: String(localized: "question: \(text)")
+        case .draft: String(localized: "draft: \(text)")
+        case .failed: String(localized: "not sent: \(text)")
+        case .voice: String(localized: "voice message: \(text)")
         case .files(let word): text.localizedStandardContains(word) ? text : "\(word): \(text)"
-        case .own(let tick): ["Sen: \(text)", tick?.spoken].compactMap(\.self).joined(separator: ", ")
+        case .own(let tick): [String(localized: "You: \(text)"), tick?.spoken].compactMap(\.self).joined(separator: ", ")
         case .message, .typing, .missedCall, .call: text
         }
     }

@@ -5,12 +5,12 @@ import LocalAuthentication
 enum Biometry {
     private static var type = read()
 
-    /// "Face ID", "Touch ID", or "Parola" when neither is set up.
+    /// "Face ID", "Touch ID", or "Passcode" when neither is set up.
     static var name: String {
         switch type {
         case .faceID: "Face ID"
         case .touchID: "Touch ID"
-        default: "Parola"
+        default: String(localized: "Passcode")
         }
     }
     static var symbol: String {

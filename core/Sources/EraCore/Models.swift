@@ -112,14 +112,26 @@ public struct Attachment: Codable, Sendable, Hashable, Identifiable {
 }
 
 public extension [Attachment] {
-    /// "Fotoğraf", "3 video", "rapor.pdf", "4 dosya": what stands in a chat list and a notification when there are no words.
+    /// "Photo", "3 videos", "report.pdf", "4 files": what stands in a chat list and a notification when there are no words.
     var summary: String {
         guard let first else { return "" }
         let kinds = Set(map(\.kind))
-        guard kinds.count == 1 else { return "\(count) dosya" }
-        let word = switch first.kind { case .image: "Fotoğraf"; case .video: "Video"; case .audio: "Ses kaydı"; case .file: first.name }
-        guard count > 1 else { return word }
-        return first.kind == .file ? "\(count) dosya" : "\(count) \(word.lowercased(with: Locale(identifier: "tr_TR")))"
+        let files = tx("\(count) files", tr: "\(count) dosya")
+        guard kinds.count == 1 else { return files }
+        guard count > 1 else {
+            return switch first.kind {
+            case .image: tx("Photo", tr: "Fotoğraf")
+            case .video: "Video"
+            case .audio: tx("Audio", tr: "Ses kaydı")
+            case .file: first.name
+            }
+        }
+        return switch first.kind {
+        case .image: tx("\(count) photos", tr: "\(count) fotoğraf")
+        case .video: tx("\(count) videos", tr: "\(count) video")
+        case .audio: tx("\(count) audio files", tr: "\(count) ses kaydı")
+        case .file: files
+        }
     }
 }
 
@@ -344,7 +356,7 @@ public struct DecisionReceipt: Codable, Sendable, Hashable {
     public var decisionId: String
     public var requestId: String
     public var result: Result
-    /// Turkish, ready to show.
+    /// In the language of the phone, ready to show.
     public var message: String
     public init(decisionId: String, requestId: String, result: Result, message: String) {
         self.decisionId = decisionId; self.requestId = requestId; self.result = result; self.message = message

@@ -51,7 +51,7 @@ struct AnswerArea<Buttons: View>: View {
     private func play(_ haptic: Haptic) { if model.calls.call?.phase != .listening { haptic.play() } }
 }
 
-/// "Hayır" and the yes of a question. A dangerous yes is never the button that invites.
+/// "No" and the yes of a question. A dangerous yes is never the button that invites.
 struct AnswerButtons: View {
     /// On the call screen everything is white on dark.
     enum Surface { case chat, call }
@@ -67,17 +67,17 @@ struct AnswerButtons: View {
     var body: some View {
         let isHigh = request.risk == .high
         AnswerLayout(stacks: typeSize.isAccessibilitySize) {
-            Button("Hayır", action: onNo).buttonStyle(.decision(.neutral, on: surface, isSending: sending == false))
+            Button("No", action: onNo).buttonStyle(.decision(.neutral, on: surface, isSending: sending == false))
             Button(action: onYes) {
                 if isHigh {
-                    HStack(spacing: Space.m) { Image(systemName: Biometry.symbol); Text("Onayla") }
+                    HStack(spacing: Space.m) { Image(systemName: Biometry.symbol); Text("Approve") }
                 } else {
                     Text(verbatim: request.yesTitle)
                 }
             }
             .buttonStyle(.decision(isHigh ? .danger : .primary, on: surface, isSending: sending == true))
-            .accessibilityLabel(isHigh ? Text(verbatim: "\(Biometry.name) ile onayla") : Text(verbatim: request.yesTitle))
-            .accessibilityHint(isHigh ? Text("Bu geri alınamaz") : Text(verbatim: ""))
+            .accessibilityLabel(isHigh ? Text("Approve with \(Biometry.name)") : Text(verbatim: request.yesTitle))
+            .accessibilityHint(isHigh ? Text("This can't be undone") : Text(verbatim: ""))
         }
     }
 }

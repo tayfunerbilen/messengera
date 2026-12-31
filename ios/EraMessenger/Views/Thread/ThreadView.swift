@@ -15,7 +15,7 @@ struct ThreadView: View {
             .followsGit(of: thread)
             .modifier(ShownStep(thread: thread))
             .modifier(InfoPresentation(session: thread.id, isPresented: $isInfoShown))
-            // A pinned message was chosen there, a notification was tapped, or "Mesaj" in a call.
+            // A pinned message was chosen there, a notification was tapped, or "Message" in a call.
             .onChange(of: model.chatRequests) { isInfoShown = false }
     }
 }

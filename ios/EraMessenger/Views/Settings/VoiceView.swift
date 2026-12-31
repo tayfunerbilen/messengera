@@ -9,8 +9,8 @@ struct VoiceList {
     let phone: [VoiceOption]
 
     init(_ macData: Data?) {
-        mac = (Demo.macVoices ?? Voices.macVoices(macData)).map { VoiceOption(id: Voices.macPrefix + $0.id, name: $0.name, quality: .premium, label: $0.isFemale ? "Kadın" : "Erkek") }
-        phone = Demo.voices ?? Voices.turkish()
+        mac = (Demo.macVoices ?? Voices.macVoices(macData)).map { VoiceOption(id: Voices.macPrefix + $0.id, name: $0.name, quality: .premium, label: $0.isFemale ? String(localized: "Female") : String(localized: "Male")) }
+        phone = Demo.voices ?? Voices.ofPhone()
     }
 
     func chosen(_ id: String) -> VoiceOption? { mac.first { $0.id == id } ?? Voices.selected(from: phone, id: id) }
@@ -28,16 +28,16 @@ struct VoiceView: View {
     var body: some View {
         let chosen = voices.chosen(voiceId)?.id
         List {
-            if !voices.mac.isEmpty { Section("Doğal sesler") { rows(voices.mac, chosen) } }
+            if !voices.mac.isEmpty { Section("Natural voices") { rows(voices.mac, chosen) } }
             Section {
                 rows(voices.phone, chosen)
-                if voices.mac.isEmpty, !Voices.missing(from: voices.phone).isEmpty { NavigationLink("Daha iyi ses indir", value: SettingsPage.betterVoice) }
+                if voices.mac.isEmpty, !Voices.missing(from: voices.phone).isEmpty { NavigationLink("Get a better voice", value: SettingsPage.betterVoice) }
             } header: {
-                if !voices.mac.isEmpty { Text("iPhone sesleri") }
+                if !voices.mac.isEmpty { Text("iPhone voices") }
             }
-            Section("Konuşma hızı") {
+            Section("Speaking rate") {
                 Slider(value: $rate, in: Voices.rates, step: 0.1) {
-                    Text("Konuşma hızı")
+                    Text("Speaking rate")
                 } minimumValueLabel: {
                     Image(systemName: "tortoise").foregroundStyle(Color.meta).accessibilityHidden(true)
                 } maximumValueLabel: {
@@ -48,7 +48,7 @@ struct VoiceView: View {
             }
         }
         .onCanvas()
-        .navigationTitle("Ses")
+        .navigationTitle("Voice")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
         .onChange(of: macData) { load() }
@@ -122,31 +122,31 @@ struct BetterVoiceView: View {
     var body: some View {
         List {
             Section {
-                step(1, "\(speechSettings) ayarını aç")
-                step(2, "Sesler'e, sonra Türkçe'ye dokun")
-                step(3, "Cem ya da Yelda için Gelişmiş sesi indir")
+                step(1, speechSettings)
+                step(2, "Tap Voices, then English")
+                step(3, "Download the Premium voice for Ava or Zoe")
             }
             Section {
-                Button("Ayarları aç") {
-                    Voices.want(Voices.missing(from: Voices.turkish()))
+                Button("Open Settings") {
+                    Voices.want(Voices.missing(from: Voices.ofPhone()))
                     Task { await openSettings() }
                 }
             }
         }
         .onCanvas()
-        .navigationTitle("Daha iyi ses")
+        .navigationTitle("Better voice")
         .navigationBarTitleDisplayMode(.inline)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            if Voices.adoptWanted(from: Voices.turkish()) { dismiss() }
+            if Voices.adoptWanted(from: Voices.ofPhone()) { dismiss() }
         }
     }
 
-    private func step(_ number: Int, _ text: String) -> some View {
+    private func step(_ number: Int, _ text: LocalizedStringKey) -> some View {
         // Large text gets the whole width, under its number.
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.s)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.m))
         return layout {
             Image(systemName: "\(number).circle.fill").foregroundStyle(Color.accentColor)
-            Text(verbatim: text)
+            Text(text)
         }
         .accessibilityElement(children: .combine)
     }
@@ -158,7 +158,7 @@ struct BetterVoiceView: View {
         await UIApplication.shared.open(url)
     }
 
-    private var speechSettings: String {
-        if #available(iOS 26, *) { "Erişilebilirlik'te Oku ve Seslendir" } else { "Erişilebilirlik'te Seslendirilen İçerik" }
+    private var speechSettings: LocalizedStringKey {
+        if #available(iOS 26, *) { "In Accessibility, open Read & Speak" } else { "In Accessibility, open Spoken Content" }
     }
 }

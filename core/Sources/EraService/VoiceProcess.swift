@@ -3,12 +3,15 @@ import Foundation
 
 /// Turns one sentence at a time into sound. A new one replaces the one before. Used on one queue only.
 protocol SoundEngine: AnyObject {
-    var isInstalled: Bool { get }
-    var isAwake: Bool { get }
+    /// Of every model that is installed, in all languages.
+    var voices: [MacVoice] { get }
+    /// Ready for this voice.
+    func isAwake(_ voice: String) -> Bool
     /// Id of the sentence, kind of the frame (`VoiceWorkerScript`) and its content.
     var received: ((UInt32, UInt8, Data) -> Void)? { get set }
     var ended: (() -> Void)? { get set }
-    func wake() -> Bool
+    /// Only one model is loaded at a time: another one ends it, and `ended` is called.
+    func wake(_ voice: String) -> Bool
     func rest()
     /// An empty text only stops.
     func make(id: UInt32, voice: String, text: String)
@@ -22,26 +25,31 @@ final class VoiceProcess: SoundEngine, @unchecked Sendable {
     private var process: Process?
     private var input: FileHandle?
     private var buffer = Data()
-    /// After a crash the GPU is left alone until the service starts again.
-    private var usesGPU = true
+    private var model: VoiceModel?
+    /// After a crash of a model the GPU is left alone until the service starts again.
+    private var offGPU: Set<String> = []
     var received: ((UInt32, UInt8, Data) -> Void)?
     var ended: (() -> Void)?
 
     init(home: EraHome, log: EraLog, queue: DispatchQueue) { self.home = home; self.log = log; q = queue }
 
-    var isInstalled: Bool { VoiceModel.isInstalled(home) }
-    var isAwake: Bool { process?.isRunning == true }
+    var voices: [MacVoice] { VoiceModel.installed(home).flatMap(\.voices) }
+    func isAwake(_ voice: String) -> Bool { process?.isRunning == true && model?.voices.contains { $0.id == voice } == true }
 
-    func wake() -> Bool {
-        if isAwake { return true }
-        guard isInstalled else { return false }
-        do { try Data(VoiceWorkerScript.text.utf8).write(to: VoiceModel.script(home), options: .atomic) } catch { return false }
-        let p = Process(), i = Pipe(), o = Pipe()
-        p.executableURL = VoiceModel.python(home)
+    func wake(_ voice: String) -> Bool {
+        if isAwake(voice) { return true }
+        guard let m = VoiceModel.of(voice: voice), m.isInstalled(home) else { return false }
+        do { try Data(m.script.utf8).write(to: m.scriptFile(home), options: .atomic) } catch { return false }
+        if process != nil {
+            rest()
+            ended?()
+        }
+        let folder = m.home(home), p = Process(), i = Pipe(), o = Pipe()
+        p.executableURL = m.python(home)
         // Isolated: neither the environment nor the current folder decides what is imported.
-        p.arguments = ["-I", VoiceModel.script(home).path, home.voice.path] + (usesGPU ? [] : ["cpu"])
+        p.arguments = ["-I", m.scriptFile(home).path, folder.path] + (offGPU.contains(m.id) ? ["cpu"] : [])
         p.environment = ["PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory(), "HF_HUB_OFFLINE": "1"]
-        p.currentDirectoryURL = home.voice
+        p.currentDirectoryURL = folder
         p.standardInput = i
         p.standardOutput = o
         p.standardError = FileHandle.nullDevice
@@ -56,6 +64,7 @@ final class VoiceProcess: SoundEngine, @unchecked Sendable {
         }
         buffer = Data()
         process = p
+        model = m
         input = i.fileHandleForWriting
         return true
     }
@@ -76,7 +85,7 @@ final class VoiceProcess: SoundEngine, @unchecked Sendable {
     private func gone(_ p: Process?) {
         guard let p, process === p else { return }
         log.write("the voice ended by itself")
-        usesGPU = false
+        if let model { offGPU.insert(model.id) }
         process = nil
         input = nil
         ended?()

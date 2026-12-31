@@ -16,14 +16,12 @@ final class VoiceSample: NSObject {
         return s
     }()
 
-    private static let text = "Merhaba, form hazır. Göndermeden önce onayını almak istedim."
-
     func play(_ id: String, rate: Double) {
         stop()
         if id.hasPrefix(Voices.macPrefix) {
             guard playRecording(String(id.dropFirst(Voices.macPrefix.count)), rate: rate) else { return }
         } else {
-            let u = AVSpeechUtterance(string: Self.text)
+            let u = AVSpeechUtterance(string: OwnSpeech.sample)
             u.voice = AVSpeechSynthesisVoice(identifier: id)
             u.rate = AVSpeechUtteranceDefaultSpeechRate * Float(rate)
             synthesizer.speak(u)
@@ -32,7 +30,7 @@ final class VoiceSample: NSObject {
     }
 
     private func playRecording(_ voice: String, rate: Double) -> Bool {
-        guard let d = Voices.recording(Self.text, voice: voice), let b = VoiceDecoder()?.decode(d), let samples = b.floatChannelData?[0] else { return false }
+        guard let d = Voices.recording(OwnSpeech.sample, voice: voice), let b = VoiceDecoder()?.decode(d), let samples = b.floatChannelData?[0] else { return false }
         let session = AVAudioSession.sharedInstance()
         // A running call keeps its session. Otherwise the sample is heard with the silent switch on, like every sample here.
         if session.category != .playAndRecord { try? session.setCategory(.playback, options: .duckOthers) }

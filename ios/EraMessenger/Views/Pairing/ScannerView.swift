@@ -24,7 +24,7 @@ struct ScannerView: View {
         }
         .ignoresSafeArea()
         .safeAreaInset(edge: .top) {
-            Button("Kapat", systemImage: "xmark") { dismiss() }
+            Button("Close", systemImage: "xmark") { dismiss() }
                 .labelStyle(.iconOnly).font(.body.weight(.semibold)).foregroundStyle(.white)
                 .frame(width: Hit.min, height: Hit.min)
                 .floatingOverPhoto(in: .circle)

@@ -49,14 +49,14 @@ struct ChatMediaView: View {
             case .files: List(files) { KeptFileRow(file: $0) }.onCanvas()
             }
         }
-        .navigationTitle("Medya ve dosyalar")
+        .navigationTitle("Media and files")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !photos.isEmpty, !files.isEmpty {
                 ToolbarItem(placement: .principal) {
-                    Picker("Medya ve dosyalar", selection: Binding { shown } set: { page = $0 }) {
-                        Text("Medya").tag(Page.media)
-                        Text("Dosyalar").tag(Page.files)
+                    Picker("Media and files", selection: Binding { shown } set: { page = $0 }) {
+                        Text("Media").tag(Page.media)
+                        Text("Files").tag(Page.files)
                     }
                     .pickerStyle(.segmented).fixedSize()
                 }

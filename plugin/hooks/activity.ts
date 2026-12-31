@@ -1,3 +1,5 @@
+import { language, tx } from './language'
+
 /** What the session does now. Only `writing` shows the three dots on the phone. */
 export type Phase =
   | 'waitingForYou'
@@ -70,14 +72,14 @@ export class Doing {
   }
 }
 
-export const THINKING = 'Düşünüyor'
+export const thinking = () => tx('Thinking', 'Düşünüyor')
 
-const GENERAL: readonly [tool: RegExp, text: string][] = [
-  [/^(Read|Grep|Glob|LSP)$/, 'Dosyalara bakıyor'],
-  [/^(Edit|MultiEdit|Write|NotebookEdit)$/, 'Dosyaları düzenliyor'],
-  [/^(WebSearch|WebFetch)$|^mcp__.*(browser|chrome|playwright)/i, 'İnternette araştırıyor'],
-  [/^(Agent|Task)$/, 'Yardımcıları çalışıyor'],
-  [/^Bash$/, 'Komut çalıştırıyor'],
+const GENERAL: readonly [tool: RegExp, english: string, turkish: string][] = [
+  [/^(Read|Grep|Glob|LSP)$/, 'Looking at files', 'Dosyalara bakıyor'],
+  [/^(Edit|MultiEdit|Write|NotebookEdit)$/, 'Editing files', 'Dosyaları düzenliyor'],
+  [/^(WebSearch|WebFetch)$|^mcp__.*(browser|chrome|playwright)/i, 'Searching the web', 'İnternette araştırıyor'],
+  [/^(Agent|Task)$/, 'Helpers are working', 'Yardımcıları çalışıyor'],
+  [/^Bash$/, 'Running a command', 'Komut çalıştırıyor'],
 ]
 
 /** Claude describes these itself, in words for people. */
@@ -90,7 +92,7 @@ const LONGEST_WORD = 24
 const KEY = /(?=[\w-]*[a-z])(?=[\w-]*\d[\w-]*\d)[\w-]{12,}/i
 const ENGLISH = /\b(the|and|for|with|run|check|list|show|find|get|read|search|add|update|fix|install|build|create|to|of|from|into)\b/
 
-// Turkish words, and nothing else. The same rule as in ActivityText.swift, for lines that are in small letters already.
+// Words for people in the language of the phone, and nothing else. The same rule as in ActivityText.swift, for lines that are in small letters already.
 /** A Turkish letter, or a longer word with an ending that English and commands do not have. */
 const TURKISH = /[çğıöşüâîû]|\b[a-z]{3,}(ler|leri|lere|lerin|lerini|larini|yor|mek|mak|meyi|mayi)\b|\b(test|dosya|sonu[cç]|paket|sayfa|ekran|kod|sunucu)(ler|lar|u|yu|i|yi|a|ya)\b/
 /** Signs of commands, an option, a file name or an address, a name in code. */
@@ -100,46 +102,88 @@ const PROGRAM =
   /(?<![\p{L}\d_])(git|npm|npx|pnpm|yarn|bun|deno|node|python\d?|pip\d?|ruby|gem|cargo|go|java|swift|xcodebuild|xcrun|simctl|make|cmake|docker|kubectl|helm|terraform|brew|apt|psql|mysql|sqlite\d?|redis-cli|mongo|curl|wget|ssh|scp|rsync|sudo|su|rm|mv|cp|ls|cd|cat|sed|awk|grep|find|kill|killall|pkill|chmod|chown|mkdir|rmdir|touch|echo|export|env|bash|zsh|sh|osascript|launchctl|defaults|codesign|openssl|claude|gh|aws|gcloud|vercel|railway)(?![\p{L}\d_])/u
 const SECRET = /parola|[sş]ifre|anahtar|token|jeton|secret|password|passphrase|gizli|(?<!\p{L})pin(?!\p{L})|kimlik bilgi|credential/u
 
+/** How a line in English begins. Commands are made of English words too, so one of these or a small word like "the" has to be there. */
+const VERBS = new Set(
+  ('add adjust analyse analyze apply archive ask back build change check clean clear close collect combine commit compare compile compress configure confirm connect convert copy count create debug delete deploy ' +
+    'describe design detect download draft draw edit enable explain explore export extract fetch fill find finish fix format gather generate get give help identify import improve inspect install investigate ' +
+    'launch learn list load locate look mark measure merge migrate monitor move open optimize organize pack plan prepare preview print publish pull push put read rebuild record refactor remove rename ' +
+    'render repair replace research reset resize restart restore resume review rewrite run save scan search see send set shorten show sign sort split start stop summarize switch sync take test tidy trace ' +
+    'train translate trim try turn update upgrade upload validate verify view wait watch write').split(' '),
+)
+const DOUBLED = /^(commit|cut|get|plan|put|reset|run|scan|set|stop|trim)$/
+const SMALL_WORDS = /\b(the|a|an|all|for|with|and|of|in|on|from|into|its|their|your|this|that)\b/
+/** Program names that are no words for people in English. "Find", "go" and "make" are. */
+const ENGLISH_PROGRAM =
+  /\b(git|npm|npx|pnpm|yarn|bun|deno|node|python\d?|pip\d?|xcodebuild|xcrun|simctl|cmake|docker|kubectl|helm|terraform|brew|cargo|vercel|apt|psql|mysql|sqlite\d?|redis-cli|mongo|curl|wget|ssh|scp|rsync|sudo|su|rm|mv|cp|ls|cd|sed|awk|grep|killall|pkill|chmod|chown|mkdir|rmdir|bash|zsh|sh|osascript|launchctl|codesign|openssl|gh|aws|gcloud)\b/
+const ENGLISH_SECRET = /\b(keys?|passcode|pass|otp|login code|recovery code)\b/
+/** Letters and digits in one word that is no "mp4": "hunter2". */
+const MIXED = /\b(?=\w*[a-z])(?=\w*\d)\w{7,}\b/
+
 /** The description of a step as the phone may show it, or undefined: a lock screen is no place for a command, a path or a password. */
 function shown(description: unknown, command: unknown): string | undefined {
   if (typeof description !== 'string') return undefined
   const line = description.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
   // Not by the rules of Turkish: "Install" would get a Turkish letter.
   const words = line.replace(/İ/g, 'i').toLowerCase()
+  if ([TECHNICAL, KEY, SECRET].some(sign => sign.test(words)) || words.split(' ').some(word => word.length > LONGEST_WORD)) return undefined
+  const typed = typeof command === 'string' ? command.replace(/\s+/g, ' ').trim().toLowerCase() : ''
+  return language() === 'tr' ? shownTurkish(line, words, typed) : shownEnglish(line, words, typed)
+}
+
+function shownTurkish(line: string, words: string, typed: string) {
   // Commands have no end, so it is not enough to look for them: the words have to look Turkish.
-  if (!TURKISH.test(words) || [TECHNICAL, KEY, PROGRAM, SECRET].some(sign => sign.test(words)) || words.split(' ').some(word => word.length > LONGEST_WORD)) return undefined
+  if (!TURKISH.test(words) || PROGRAM.test(words)) return undefined
   if (!/[çğıöşüâîû]/.test(words) && ENGLISH.test(words)) return undefined
-  if (typeof command === 'string' && command.trim().split(/\s/)[0]?.toLowerCase() === words.split(' ')[0]) return undefined
+  return typed.split(' ')[0] === words.split(' ')[0] ? undefined : cut(line)
+}
+
+/** "Run the tests" is "Running the tests" while it happens. */
+function shownEnglish(line: string, words: string, typed: string) {
+  const [first = '', ...others] = words.split(' ')
+  const isVerb = VERBS.has(first)
+  if (!isVerb && (PROGRAM.test(first) || (!/^[a-z]{2,}ing$/.test(first) && !SMALL_WORDS.test(words)))) return undefined
+  // The command itself is no description, even if it is made of plain words.
+  if (others.length === 0 || typed.includes(words) || [ENGLISH_PROGRAM, ENGLISH_SECRET, MIXED].some(sign => sign.test(words))) return undefined
+  // "Review of the login page" names a thing.
+  if (!isVerb || /^o[fn]$/.test(others[0] ?? '')) return cut(line)
+  const doing = DOUBLED.test(first) ? `${first}${first.at(-1)}ing` : `${/[^e]e$/.test(first) ? first.slice(0, -1) : first}ing`
+  return cut(`${doing[0]!.toUpperCase()}${doing.slice(1)}${line.slice(first.length)}`)
+}
+
+function cut(line: string) {
   if (line.length <= LONGEST) return line
   const head = line.slice(0, LONGEST)
   return `${head.slice(0, Math.max(head.lastIndexOf(' '), LONGEST - LONGEST_WORD)).replace(/[\s.,;:]+$/, '')}…`
 }
 
-const general = (tool: string) => GENERAL.find(([name]) => name.test(tool))?.[1] ?? 'Bir araç kullanıyor'
+function general(tool: string) {
+  const [, english, turkish] = GENERAL.find(([name]) => name.test(tool)) ?? [undefined, 'Using a tool', 'Bir araç kullanıyor']
+  return tx(english, turkish)
+}
 
 /** The line for the tools of one step. */
 export function activityText(tools: readonly { name: string; input?: unknown }[]): { text: string; tool?: string } {
   for (const { name, input } of tools) {
     const { description: given, command } = (input ?? {}) as { description?: unknown; command?: unknown }
     const description = isDescribed(name) ? shown(given, command) : undefined
-    if (description) return { text: `Şu an: ${description}`, tool: name }
+    if (description) return { text: `${tx('Now', 'Şu an')}: ${description}`, tool: name }
   }
   const first = tools[0]?.name
-  return first === undefined ? { text: THINKING } : { text: general(first), tool: first }
+  return first === undefined ? { text: thinking() } : { text: general(first), tool: first }
 }
 
 /** What is done, and what was done. */
-const STEPS: readonly [tool: RegExp, kind: Step['kind'], now: string, done: string][] = [
-  [/^(Read|LSP)$/, 'read', 'Dosya okuyor', 'Dosya okudu'],
-  [/^(Grep|Glob)$/, 'search', 'Dosyalarda arıyor', 'Dosyalarda aradı'],
-  [/^(Edit|MultiEdit|NotebookEdit)$/, 'edit', 'Dosya düzenliyor', 'Dosya düzenledi'],
-  [/^Write$/, 'edit', 'Dosya yazıyor', 'Dosya yazdı'],
-  [/^WebSearch$/, 'web', 'İnternette arıyor', 'İnternette aradı'],
-  [/^WebFetch$/, 'web', 'Sayfa okuyor', 'Sayfa okudu'],
-  [/^(Agent|Task)$/, 'agent', 'Yardımcı çalışıyor', 'Yardımcı çalıştı'],
-  [/^(Bash|Monitor)$/, 'run', 'Komut çalıştırıyor', 'Komut çalıştırdı'],
-  [/^(TodoWrite|Task(Create|Update|List|Get))$|__update_plan$/, 'plan', 'Planı güncelliyor', 'Planı güncelledi'],
-  [/^ToolSearch$/, 'other', 'Araç hazırlıyor', 'Araç hazırladı'],
+const STEPS: readonly [tool: RegExp, kind: Step['kind'], now: string, done: string, nowInTurkish: string, doneInTurkish: string][] = [
+  [/^(Read|LSP)$/, 'read', 'Reading a file', 'Read a file', 'Dosya okuyor', 'Dosya okudu'],
+  [/^(Grep|Glob)$/, 'search', 'Searching files', 'Searched files', 'Dosyalarda arıyor', 'Dosyalarda aradı'],
+  [/^(Edit|MultiEdit|NotebookEdit)$/, 'edit', 'Editing a file', 'Edited a file', 'Dosya düzenliyor', 'Dosya düzenledi'],
+  [/^Write$/, 'edit', 'Writing a file', 'Wrote a file', 'Dosya yazıyor', 'Dosya yazdı'],
+  [/^WebSearch$/, 'web', 'Searching the web', 'Searched the web', 'İnternette arıyor', 'İnternette aradı'],
+  [/^WebFetch$/, 'web', 'Reading a page', 'Read a page', 'Sayfa okuyor', 'Sayfa okudu'],
+  [/^(Agent|Task)$/, 'agent', 'Helper is working', 'Helper finished', 'Yardımcı çalışıyor', 'Yardımcı çalıştı'],
+  [/^(Bash|Monitor)$/, 'run', 'Running a command', 'Ran a command', 'Komut çalıştırıyor', 'Komut çalıştırdı'],
+  [/^(TodoWrite|Task(Create|Update|List|Get))$|__update_plan$/, 'plan', 'Updating the plan', 'Updated the plan', 'Planı güncelliyor', 'Planı güncelledi'],
+  [/^ToolSearch$/, 'other', 'Getting a tool ready', 'Got a tool ready', 'Araç hazırlıyor', 'Araç hazırladı'],
 ]
 
 /** The phone shows a call and the files that were sent in ways of their own. */
@@ -180,9 +224,9 @@ const serviceOf = (tool: string) => clean(tool.split('__')[1]?.replace(/^claude_
 export function stepOf(id: number, tool: string, given: unknown, isDone = false): Step | undefined {
   if (isOwn(tool)) return undefined
   const input = (given ?? {}) as Record<string, unknown>
-  const [, kind, now, done] = STEPS.find(([name]) => name.test(tool)) ?? [undefined, 'other' as const, 'Araç kullanıyor', 'Araç kullandı']
+  const [, kind, now, done, nowInTurkish, doneInTurkish] = STEPS.find(([name]) => name.test(tool)) ?? [undefined, 'other' as const, 'Using a tool', 'Used a tool', 'Araç kullanıyor', 'Araç kullandı']
   // Claude's own words for a command say more than any of ours.
   const words = kind === 'run' ? clean(input.description) : undefined
   const object = words ? undefined : tool.startsWith('mcp__') && kind === 'other' ? serviceOf(tool) : (objectOf(tool, input) ?? (kind === 'other' && tool !== 'ToolSearch' ? clean(tool) : undefined))
-  return { id, kind, text: words ?? (isDone ? done : now), ...(object ? { object } : {}), isDone }
+  return { id, kind, text: words ?? (isDone ? tx(done, doneInTurkish) : tx(now, nowInTurkish)), ...(object ? { object } : {}), isDone }
 }

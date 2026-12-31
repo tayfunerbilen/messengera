@@ -14,7 +14,7 @@ private func socketAddress(_ path: String) throws -> sockaddr_un {
     var a = sockaddr_un()
     a.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8), room = MemoryLayout.size(ofValue: a.sun_path)
-    guard bytes.count < room else { throw EraFailure("ERA_HOME yolu çok uzun: \(path)") }
+    guard bytes.count < room else { throw EraFailure(tx("The path of ERA_HOME is too long: \(path)", tr: "ERA_HOME yolu çok uzun: \(path)")) }
     withUnsafeMutableBytes(of: &a.sun_path) { $0.copyBytes(from: bytes) }
     a.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
     return a
@@ -58,12 +58,12 @@ final class SocketServer: @unchecked Sendable {
     /// The caller holds the service lock, so an existing socket file is a leftover.
     func start() throws {
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw EraFailure("Soket açılamadı.") }
+        guard fd >= 0 else { throw EraFailure(tx("The socket couldn't be opened.", tr: "Soket açılamadı.")) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         unlink(path)
         let bound = try withAddress(path) { bind(fd, $0, $1) }
         // Nobody can connect before `listen`.
-        guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 64) == 0 else { throw EraFailure("Soket açılamadı: \(path)") }
+        guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 64) == 0 else { throw EraFailure(tx("The socket couldn't be opened: \(path)", tr: "Soket açılamadı: \(path)")) }
         let s = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         s.setEventHandler { [weak self] in self?.accept() }
         s.setCancelHandler { [fd] in close(fd) }
@@ -152,7 +152,7 @@ final class SocketServer: @unchecked Sendable {
             running = Task { [self] in
                 var reply = SocketReply(), out: JSONValue
                 do {
-                    guard let c = try? EraJSON.decode(SocketCommand.self, from: line) else { throw EraFailure("Komut anlaşılamadı.") }
+                    guard let c = try? EraJSON.decode(SocketCommand.self, from: line) else { throw EraFailure(tx("The command wasn't understood.", tr: "Komut anlaşılamadı.")) }
                     reply = try await handler(c)
                     out = .object(["ok": .bool(true), "result": reply.body])
                 } catch let e as EraFailure {
@@ -160,7 +160,7 @@ final class SocketServer: @unchecked Sendable {
                 } catch let e as DecodingError {
                     out = .object(["ok": .bool(false), "error": .string(Self.explain(e))])
                 } catch {
-                    out = .object(["ok": .bool(false), "error": .string("Beklenmeyen hata: \(error.localizedDescription)")])
+                    out = .object(["ok": .bool(false), "error": .string(tx("Unexpected error: \(error.localizedDescription)", tr: "Beklenmeyen hata: \(error.localizedDescription)"))])
                 }
                 let finished = reply.finished
                 let data = ((try? EraJSON.encode(out)) ?? Data("{\"ok\":false}".utf8)) + [10]
@@ -175,10 +175,10 @@ final class SocketServer: @unchecked Sendable {
 
         private static func explain(_ e: DecodingError) -> String {
             switch e {
-            case .keyNotFound(let k, _): "Eksik alan: \(k.stringValue)"
+            case .keyNotFound(let k, _): tx("Missing field: \(k.stringValue)", tr: "Eksik alan: \(k.stringValue)")
             case .typeMismatch(_, let c), .valueNotFound(_, let c), .dataCorrupted(let c):
-                "Geçersiz alan: \(c.codingPath.map(\.stringValue).joined(separator: "."))"
-            @unknown default: "Geçersiz istek."
+                tx("Invalid field: ", tr: "Geçersiz alan: ") + c.codingPath.map(\.stringValue).joined(separator: ".")
+            @unknown default: tx("Invalid request.", tr: "Geçersiz istek.")
             }
         }
     }
@@ -205,7 +205,7 @@ struct SocketClient: Sendable {
             data.append(contentsOf: chunk[0..<n])
         }
         let reply = try EraJSON.decode(JSONValue.self, from: data)
-        guard reply["ok"] == .bool(true) else { throw Failure.refused(reply["error"]?.string ?? "Bilinmeyen hata") }
+        guard reply["ok"] == .bool(true) else { throw Failure.refused(reply["error"]?.string ?? tx("Unknown error", tr: "Bilinmeyen hata")) }
         return reply["result"] ?? .object([:])
     }
 

@@ -2,14 +2,14 @@ import EraCore
 import SwiftUI
 
 extension Tuning {
-    /// "Yüksek". A level that Claude Code brings along later keeps its own word.
+    /// "High". A level that Claude Code brings along later keeps its own word.
     static func title(ofEffort level: String) -> String {
         switch level {
-        case "low": String(localized: "Düşük")
-        case "medium": String(localized: "Orta")
-        case "high": String(localized: "Yüksek")
-        case "xhigh": String(localized: "Çok yüksek")
-        case "max": String(localized: "En yüksek")
+        case "low": String(localized: "Low")
+        case "medium": String(localized: "Medium")
+        case "high": String(localized: "High")
+        case "xhigh": String(localized: "Very high")
+        case "max": String(localized: "Maximum")
         default: level.prefix(1).uppercased() + level.dropFirst()
         }
     }
@@ -25,7 +25,7 @@ extension Tuning {
         return (words + (numbers.isEmpty ? [] : [numbers.joined(separator: ".")])).joined(separator: " ")
     }
 
-    static let ultracodeMeaning = String(localized: "Claude büyük işleri aynı anda birçok yardımcıya böler. Daha titiz çalışır, kullanım limitini de daha hızlı tüketir.")
+    static let ultracodeMeaning = String(localized: "Claude splits big jobs among many helpers that work at once. It's more thorough, and it uses up your limit faster.")
 }
 
 /// Every model that Claude Code has, as a menu behind any row. Those with a newer one of their kind stand apart.
@@ -40,7 +40,7 @@ struct ModelMenu<Row: View>: View {
         let older = options.models.filter { $0.isOlder == true }
         Menu {
             choices(options.models.filter { $0.isOlder != true })
-            if !older.isEmpty { Menu("Önceki modeller") { choices(older) } }
+            if !older.isEmpty { Menu("Earlier models") { choices(older) } }
         } label: { row }
     }
 
@@ -49,7 +49,7 @@ struct ModelMenu<Row: View>: View {
         return ForEach(models) { m in
             Toggle(isOn: Binding { m == chosen } set: { _ in if m != chosen { choose(m) } }) {
                 Text(verbatim: m.name)
-                if m == best { Text("En güçlü") }
+                if m == best { Text("Most capable") }
             }
         }
     }

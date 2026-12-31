@@ -1,7 +1,8 @@
+import EraCore
 import Foundation
 
 public struct EraFailure: Error, Sendable, Equatable, CustomStringConvertible {
-    /// Turkish, ready to show.
+    /// In the language of the user, ready to show.
     public let message: String
     public init(_ message: String) { self.message = message }
     public var description: String { message }
@@ -39,6 +40,13 @@ public struct EraHome: Sendable, Hashable {
     public var model: URL { root.appendingPathComponent("models/ggml-large-v3-turbo.bin") }
     /// The model that speaks, with its own Python.
     public var voice: URL { root.appendingPathComponent("voice") }
+    /// The language of the paired phone, for the commands: each of them is a program of its own.
+    public var languageFile: URL { root.appendingPathComponent("language") }
+    /// Nil without a phone, or when `ERA_LANGUAGE` says something else: then it is the one of this Mac.
+    public var language: Language? {
+        guard ProcessInfo.processInfo.environment["ERA_LANGUAGE"].flatMap(Language.init(rawValue:)) == nil else { return nil }
+        return (try? String(contentsOf: languageFile, encoding: .utf8)).flatMap { Language(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
     public func relayState(room: String) -> URL { root.appendingPathComponent("relay-\(room).json") }
 
     public func prepare() throws {

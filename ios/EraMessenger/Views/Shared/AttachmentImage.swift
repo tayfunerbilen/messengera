@@ -31,7 +31,7 @@ struct AttachmentImage: View {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.badge.exclamationmark").font(.title2)
                     Text(verbatim: text).font(.footnote).multilineTextAlignment(.center)
-                    if canRetry { Button("Yeniden dene") { attempt += 1 }.font(.footnote.weight(.semibold)).frame(minHeight: Hit.min) }
+                    if canRetry { Button("Try again") { attempt += 1 }.font(.footnote.weight(.semibold)).frame(minHeight: Hit.min) }
                 }
                 .foregroundStyle(Color.meta).padding(8)
             }
@@ -43,7 +43,7 @@ struct AttachmentImage: View {
         // Large pictures of other pages would fill the memory.
         .onDisappear { if isZoomable { phase = .loading } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: "\(attachment.number) numaralı fotoğraf"))
+        .accessibilityLabel(Text("Photo \(attachment.number)"))
     }
 
     /// Nil when nobody waits for it any more.
@@ -58,7 +58,7 @@ struct AttachmentImage: View {
     }
 }
 
-/// The number the user says aloud: "2 numarayı seçtim".
+/// The number the user says aloud: "I picked number 2".
 struct NumberBadge: View {
     let number: Int
     @ScaledMetric(relativeTo: .subheadline) private var side = 26.0

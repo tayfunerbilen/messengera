@@ -15,7 +15,7 @@ struct RoundCrop: View {
         ZStack {
             CropScroll(view: scroll)
                 .accessibilityElement()
-                .accessibilityLabel("Fotoğraf")
+                .accessibilityLabel("Photo")
                 .accessibilityAddTraits(.isImage)
             GeometryReader { g in
                 let hole = CropScrollView.hole(in: g.size)
@@ -30,9 +30,9 @@ struct RoundCrop: View {
         .background(.black)
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Button("Vazgeç") { dismiss() }
+                Button("Cancel") { dismiss() }
                 Spacer()
-                Button("Seç") {
+                Button("Choose") {
                     onDone(scroll.cropped())
                     dismiss()
                 }

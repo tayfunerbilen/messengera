@@ -1,4 +1,5 @@
 import CryptoKit
+import EraCore
 import Foundation
 
 enum WhisperModel {
@@ -26,9 +27,9 @@ enum WhisperModel {
         try await Fetch(file: part, progress: progress).run(url)
         guard try sha256(of: part) == checksum else {
             try? FileManager.default.removeItem(at: part)
-            throw EraFailure("İnen model dosyası bozuk. Tekrar dene.")
+            throw EraFailure(tx("The downloaded model is damaged. Try again.", tr: "İnen model dosyası bozuk. Tekrar dene."))
         }
-        guard rename(part.path, target.path) == 0 else { throw EraFailure("Model yerine konamadı: \(target.path)") }
+        guard rename(part.path, target.path) == 0 else { throw EraFailure(tx("The model couldn't be moved into place: \(target.path)", tr: "Model yerine konamadı: \(target.path)")) }
     }
 
     private final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -65,20 +66,20 @@ enum WhisperModel {
             case 200: do { try handle.truncate(atOffset: 0); have = 0 } catch { problem = error; return .cancel }
             // Everything is here already.
             case 416: return .cancel
-            default: problem = EraFailure("Model indirilemedi (HTTP \(code))."); return .cancel
+            default: problem = EraFailure(tx("The model couldn't be downloaded (HTTP \(code)).", tr: "Model indirilemedi (HTTP \(code)).")); return .cancel
             }
             total = have + max(0, response.expectedContentLength)
             return .allow
         }
         func urlSession(_ s: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-            do { try handle.write(contentsOf: data) } catch { problem = EraFailure("Diske yazılamadı. Yer kalmamış olabilir."); dataTask.cancel(); return }
+            do { try handle.write(contentsOf: data) } catch { problem = EraFailure(tx("Couldn't write to the disk. It may be full.", tr: "Diske yazılamadı. Yer kalmamış olabilir.")); dataTask.cancel(); return }
             have += Int64(data.count)
             progress(have, total)
         }
         func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             let isComplete = (task.response as? HTTPURLResponse)?.statusCode == 416
             if let problem { done?.resume(throwing: problem) }
-            else if error != nil, !isComplete { done?.resume(throwing: EraFailure("İndirme yarıda kaldı. Tekrar çalıştırırsan kaldığı yerden sürer.")) }
+            else if error != nil, !isComplete { done?.resume(throwing: EraFailure(tx("The download was cut off. Run the command again to pick up where it stopped.", tr: "İndirme yarıda kaldı. Tekrar çalıştırırsan kaldığı yerden sürer."))) }
             else { done?.resume() }
             done = nil
         }

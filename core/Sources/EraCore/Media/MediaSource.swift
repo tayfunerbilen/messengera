@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-/// A reason in Turkish, without the name of the file.
+/// A reason in the language of the user, without the name of the file.
 public struct MediaRefusal: Error, Equatable {
     public var reason: String
     public init(_ reason: String) { self.reason = reason }
@@ -23,7 +23,7 @@ public struct MediaDesk: Sendable {
     package func file(_ ext: String) -> URL { folder.appendingPathComponent("\(UUID().uuidString).\(ext)") }
     package func check() throws {
         try Task.checkCancellation()
-        guard end.timeIntervalSinceNow > 0 else { throw MediaRefusal("Dönüştürmesi çok uzun sürdü.") }
+        guard end.timeIntervalSinceNow > 0 else { throw MediaRefusal(tx("Converting it took too long.", tr: "Dönüştürmesi çok uzun sürdü.")) }
     }
 }
 
@@ -31,7 +31,9 @@ public struct MediaDesk: Sendable {
 public enum VideoMaker {
     /// Longer ones cannot be made to fit and still be worth watching.
     public static let maxSeconds = 15 * 60.0
-    public static let tooLong = MediaRefusal("Video çok uzun; 14 MB'a sığması için en fazla 15 dakika olabilir.")
+    public static var tooLong: MediaRefusal {
+        MediaRefusal(tx("The video is too long. To fit into 14 MB it can be 15 minutes at most.", tr: "Video çok uzun; 14 MB'a sığması için en fazla 15 dakika olabilir."))
+    }
 
     /// What fits already is not encoded again. Throws `Transcoder.Failure` when AVFoundation cannot do it.
     public static func make(_ source: MediaSource, mustEncode: Bool = false, desk: MediaDesk) async throws -> URL {
@@ -48,7 +50,7 @@ public enum VideoMaker {
             if made <= desk.limit { return result }
             share *= min(0.85, 0.92 * Double(desk.limit) / Double(max(made, 1)))
         }
-        throw MediaRefusal("Video 14 MB'a sığdırılamadı.")
+        throw MediaRefusal(tx("The video couldn't be made to fit into 14 MB.", tr: "Video 14 MB'a sığdırılamadı."))
     }
 
     package static func size(_ url: URL) -> Int { (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0 }

@@ -106,7 +106,7 @@ final class SessionStarts {
         request = nil
         progress = .sending
         Task {
-            guard let ready = try? await upload(m, files) else { return end(.failed("Mesaj gönderilemedi. Bağlantını kontrol et.")) }
+            guard let ready = try? await upload(m, files) else { return end(.failed(String(localized: "Message not sent. Check your connection."))) }
             guard original?.message.id == m.id else { return }
             message = ready
             ask(for: StartRequest(id: m.id, projectId: chosenProject?.id, projectName: name, appId: currentApp?.id, text: ready.text,
@@ -196,21 +196,21 @@ final class SessionStarts {
         patience?.cancel()
         patience = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(seconds))) != nil, let self else { return }
-            end(.failed(isUnheard ? "Mac'inden cevap gelmedi" : Self.words(.notOpened)))
+            end(.failed(isUnheard ? String(localized: "No answer from your Mac") : Self.words(.notOpened)))
         }
     }
 
     static func words(_ f: StartState.Failure?) -> String {
         switch f {
-        case .folder: "Bu klasör artık yok"
-        case .folderAccess: "Mac'in bu klasöre izin vermedi. Mac'inde Sistem Ayarları'ndan izin ver."
-        case .appClosed: "Seçtiğin Claude Mac'inde kapanmış"
-        case .appAccess: "Mac'in bu hesaba izin vermedi. Mac'inde Sistem Ayarları'ndan izin ver."
-        case .newFolder: "Mac'in yeni proje için klasör açamadı"
-        case .noClaude: "Mac'inde Claude Code bulunamadı"
-        case .noPlugin: "Mac'indeki Claude'da callme eklentisi yok"
-        case .notOpened: "Claude sohbeti açmadı. Mac'inde açık olduğuna bak."
-        case .other, nil: "Sohbet başlatılamadı"
+        case .folder: String(localized: "This folder no longer exists")
+        case .folderAccess: String(localized: "Your Mac blocked access to this folder. Allow it in System Settings on your Mac.")
+        case .appClosed: String(localized: "The Claude you picked was closed on your Mac")
+        case .appAccess: String(localized: "Your Mac blocked access to this account. Allow it in System Settings on your Mac.")
+        case .newFolder: String(localized: "Your Mac couldn't create a folder for the new project")
+        case .noClaude: String(localized: "Claude Code wasn't found on your Mac")
+        case .noPlugin: String(localized: "Claude on your Mac doesn't have the callme plugin")
+        case .notOpened: String(localized: "Claude didn't open the chat. Make sure it's open on your Mac.")
+        case .other, nil: String(localized: "Couldn't start the chat")
         }
     }
 
@@ -224,15 +224,15 @@ final class SessionStarts {
     func demo(_ screen: String) {
         settings = StartSettings(isAutomatic: false)
         guard screen != "new-chat-loading" else { return }
-        let names = ["demir-tasarim-web", "fatura-api", "kargo-bot", "basvuru-otomasyonu", "rapor-araci", "yedek"]
-        let personal = ClaudeApp(id: "a", name: "ayse@ornek.com", chats: [], projects: ["kargo-bot", "basvuru-otomasyonu"])
-        let work = ClaudeApp(id: "b", name: "ayse@demirtasarim.com", chats: [], projects: ["demir-tasarim-web", "fatura-api", "rapor-araci", "yedek"], needsMac: true)
-        options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: "~/Projeler") }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents", models: Demo.models)
+        let names = [tx("acme-website", tr: "demir-tasarim-web"), tx("billing-api", tr: "fatura-api"), tx("weather-app", tr: "kargo-bot"), tx("form-helper", tr: "basvuru-otomasyonu"), tx("report-tool", tr: "rapor-araci"), tx("backups", tr: "yedek")]
+        let personal = ClaudeApp(id: "a", name: tx("alex@example.com", tr: "ayse@ornek.com"), chats: [], projects: [tx("weather-app", tr: "kargo-bot"), tx("form-helper", tr: "basvuru-otomasyonu")])
+        let work = ClaudeApp(id: "b", name: tx("work@example.com", tr: "ayse@demirtasarim.example"), chats: [], projects: [tx("acme-website", tr: "demir-tasarim-web"), tx("billing-api", tr: "fatura-api"), tx("report-tool", tr: "rapor-araci"), tx("backups", tr: "yedek")], needsMac: true)
+        options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: tx("~/Projects", tr: "~/Projeler")) }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents", models: Demo.models)
         app = "b"
-        if screen == "new-chat-project" { (project, app, permissions, tuning) = ("kargo-bot", "a", .bypass, Tuning(effort: "high", ultracode: true)) }
+        if screen == "new-chat-project" { (project, app, permissions, tuning) = (tx("weather-app", tr: "kargo-bot"), "a", .bypass, Tuning(effort: "high", ultracode: true)) }
         guard ["new-chat-opening", "new-chat-mac", "new-chat-failed"].contains(screen) else { return }
-        message = ChatMessage(sessionId: "demo", author: .user, text: "Müşterilerin randevu alabildiği basit bir site yap. Taslağı fotoğrafta.",
-                              attachments: [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: "taslak.png", mime: "image/png", size: 240_000, width: 1200, height: 900)], delivery: .sending)
+        message = ChatMessage(sessionId: "demo", author: .user, text: tx("Build a simple site where customers can book appointments. The sketch is in the photo.", tr: "Müşterilerin randevu alabildiği basit bir site yap. Taslağı fotoğrafta."),
+                              attachments: [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: tx("sketch.png", tr: "taslak.png"), mime: "image/png", size: 240_000, width: 1200, height: 900)], delivery: .sending)
         original = (message!, [])
         progress = screen == "new-chat-mac" ? .waitsForMac : screen == "new-chat-failed" ? .failed(Self.words(.notOpened)) : .opening
     }

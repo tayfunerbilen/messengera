@@ -158,7 +158,7 @@ private struct CallBackground: View {
         .onTapGesture { model.calls.interrupt() }
         .accessibilityElement()
         .accessibilityHidden(!isSpeaking)
-        .accessibilityLabel("Sözünü kes")
+        .accessibilityLabel("Interrupt")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.calls.interrupt() }
         .accessibilitySortPriority(-1)

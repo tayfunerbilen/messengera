@@ -29,7 +29,7 @@ public enum QuestionDetector {
     /// "Neden? Çünkü …"
     private static func answersItself(_ sentences: [String], after q: Int) -> Bool {
         guard q + 1 < sentences.count else { return false }
-        return Text.matches(Text.folded(sentences[q]), "^(neden|nicin|niye|nasil|why|how|so what|peki neden|ne degisti|what changed|sonuc)\\b.{0,40}\\?")
+        return Text.matches(Text.folded(sentences[q]), "^(neden|nicin|niye|nasil|why|how|so what|the (result|catch|fix|problem|reason|cause)|what (does|did) (this|that|it) mean|peki neden|ne degisti|what changed|sonuc)\\b.{0,40}\\?")
             || Text.matches(Text.folded(sentences[q + 1]), "^(cunku|because|evet|hayir|yes|no)\\b")
     }
 
@@ -49,10 +49,15 @@ public enum QuestionDetector {
         "\\blet me know (which|what|how|whether|your (choice|decision|preference))\\b",
         "\\b(waiting (for|on) (your|you)|i need your (approval|input|decision|confirmation|go-ahead)|please (confirm|choose|pick|decide|approve)|your (call|decision)[.!]?$|tell me (which|how|whether))\\b",
         "\\bonce you (confirm|approve|decide)\\b",
+        waitsForGo,
     ]
+
+    /// "Let me know if I should go ahead" reads like a courtesy and still waits.
+    private static let waitsForGo = "\\blet me know (if|when|whether) (i (should|can|may)|you('re| are) (ok|okay|happy|fine) with|you approve|it's (ok|okay|fine) to)\\b|\\b(just )?(say the word|give me the (go|green light|go-ahead))\\b|\\bi'll wait for your\\b|\\b(up to you|ready when you are)[.]?$"
 
     private static func isCourtesy(_ s: String) -> Bool {
         let t = Text.trimmed(Text.folded(s))
+        if Text.matches(t, waitsForGo) { return false }
         return courtesy.contains { Text.matches(t, $0) }
     }
 
@@ -60,7 +65,7 @@ public enum QuestionDetector {
         // "Is there anything else?"
         "\\bbaska (bir )?(sey|istedigin|istediginiz|sorun|sorunuz|konu|yardim|degisiklik)\\w*",
         "\\b(yardimci olabilecegim|yardimci olmami)\\b|\\b(eklemek|degistirmek|sormak) istedigin(iz)? (bir )?(baska )?(bir )?sey\\b",
-        "\\banything else\\b|\\bany (other )?questions\\b|\\bhow (else )?can i help\\b|\\bwhat('s| is) next\\b|\\bwhat would you like (to do|to work on|me to do) next\\b",
+        "\\banything else\\b|\\b(something|someone) else\\b.*\\?|\\bany (other |more |further )?questions\\b|\\bhow (else )?can i help\\b|\\bwhat('s| is) next\\b|\\bwhat would you like (to do|to work on|me to do) next\\b",
         "\\b(let me know|haber ver|soyle|soylemen yeterli|yazman yeterli)\\b.*\\b(if|istersen|isterseniz|olursa|gerekirse|takil\\w*|any)\\b",
         "\\bif (you|there|anything)\\b.*\\blet me know\\b|\\b(istersen|isterseniz|olursa|gerekirse|takilirsan|sorun olursa)\\b.*\\b(haber ver|soyle|yaz|sor|bildir)\\w*",
         // Offers of more work after the job is done.

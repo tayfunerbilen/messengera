@@ -6,7 +6,7 @@ import Foundation
 actor DevPhone {
     static let help = """
     era dev-phone --home <folder> [--pair-file <file>] [--name <text>] [--bundle-id <id>]
-                  [--voip-token <hex>] [--alert-token <hex>] [--environment sandbox|production] [--voice <id>]
+                  [--voip-token <hex>] [--alert-token <hex>] [--environment sandbox|production] [--voice <id>] [--language en|tr]
 
     Test tool. Pairs from a file that holds an era://pair URL (or from the stdin command), connects,
     and prints everything it receives as JSON lines. Commands are JSON lines on stdin; "id" is echoed back.
@@ -14,7 +14,7 @@ actor DevPhone {
       {"cmd":"pair","url":"era://pair?d=…"}
       {"cmd":"answer"}  {"cmd":"decline"}  {"cmd":"hangup"}  {"cmd":"end","reason":"unanswered"}
       {"cmd":"say","wav":"/path.wav"}      any format afconvert reads; "turn" overrides the current turn
-      {"cmd":"say","text":"evet"}          spoken with the macOS voice Yelda
+      {"cmd":"say","text":"yes"}           spoken with a macOS voice of the language of this phone
       {"cmd":"talk","wav":"/path.wav"}     the same in real time, piece by piece, as the app does; waits for the end of the last text ("over":true: speaks
                                            into it) and for the first sound of the answer. "live":false sends the recording as a whole
       {"cmd":"listen"}                     waits until the last text would have been heard and counts the gaps in its sound
@@ -66,7 +66,7 @@ actor DevPhone {
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
-        let o = try Options(args, values: ["home", "pair-file", "name", "bundle-id", "voip-token", "alert-token", "environment", "voice"])
+        let o = try Options(args, values: ["home", "pair-file", "name", "bundle-id", "voip-token", "language", "alert-token", "environment", "voice"])
         guard let home = o["home"] else { throw EraFailure("--home is required") }
         let phone = try DevPhone(folder: URL(fileURLWithPath: (home as NSString).expandingTildeInPath), options: o)
         let (lines, yield) = AsyncStream.makeStream(of: String.self)
@@ -96,6 +96,7 @@ actor DevPhone {
         }
         if let v = o["name"] { saved.hello.deviceName = v }
         if let v = o["bundle-id"] { saved.hello.bundleId = v }
+        if let v = o["language"] { saved.hello.language = Language(rawValue: v) }
         if let v = o["voip-token"] { saved.hello.voipToken = v }
         if let v = o["alert-token"] { saved.hello.alertToken = v }
         if let v = o["voice"] { saved.hello.voice = v }
@@ -332,7 +333,7 @@ actor DevPhone {
         defer { try? FileManager.default.removeItem(at: spoken); try? FileManager.default.removeItem(at: wav) }
         var source = c.wav.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
         if source == nil, let t = c.text {
-            guard await Tools.run("/usr/bin/say", ["-v", "Yelda", "-o", spoken.path, "--", t], timeout: 30).status == 0 else { throw EraFailure("say failed") }
+            guard await Tools.run("/usr/bin/say", ["-v", saved.hello.language == .en ? "Samantha" : "Yelda", "-o", spoken.path, "--", t], timeout: 30).status == 0 else { throw EraFailure("say failed") }
             source = spoken
         }
         guard let source else { throw EraFailure("wav or text is required") }

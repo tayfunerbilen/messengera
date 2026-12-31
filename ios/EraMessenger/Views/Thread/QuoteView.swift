@@ -27,7 +27,7 @@ struct QuoteView: View {
                 Capsule().fill(Color.quoteAccent(isOwn: false)).frame(width: 3)
                 words(Color.quoteAccent(isOwn: false), lines: 1).frame(maxWidth: .infinity, alignment: .leading)
                 if let onClose {
-                    Button("Kapat", systemImage: "xmark", action: onClose)
+                    Button("Close", systemImage: "xmark", action: onClose)
                         .labelStyle(.iconOnly).font(.footnote.weight(.semibold)).foregroundStyle(Color.meta)
                         .frame(width: Hit.min, height: Hit.min).contentShape(.rect)
                         .padding(.vertical, -Space.s)
@@ -43,10 +43,10 @@ struct QuoteView: View {
             Text(verbatim: quote.text.oneLine).font(.quoteText).foregroundStyle(Color.meta).lineLimit(lines)
         }
         .accessibilityElement()
-        .accessibilityLabel(Text(verbatim: "Şuna yanıt: \(author), \(quote.text)"))
+        .accessibilityLabel(Text("Reply to \(author): \(quote.text)"))
     }
 
-    private var author: String { quote.author == .user ? "Sen" : agentName }
+    private var author: String { quote.author == .user ? String(localized: "You") : agentName }
 }
 
 /// Stacks a quote and the text below it. Both are as wide as the wider one, and no wider: the bubble stays as small as its words.

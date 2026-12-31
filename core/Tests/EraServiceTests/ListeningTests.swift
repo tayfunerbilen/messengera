@@ -41,7 +41,7 @@ private final class AheadSpeaker: SpeechMaker, @unchecked Sendable {
     private var texts: [String] = []
     var ahead: [String] { lock.withLock { texts } }
     let voices = [MacVoice(id: "v", name: "Yazgı 1", isFemale: true)]
-    func prepare() {}
+    func prepare(voice: String) {}
     func makeAhead(_ text: String, voice: String) { lock.withLock { texts.append(text) } }
     func speak(_ text: String, voice: String) -> AsyncThrowingStream<SpeechPiece, Error> {
         AsyncThrowingStream { $0.yield(SpeechPiece(audio: Data([1, 0, 0xf8]))); $0.finish() }

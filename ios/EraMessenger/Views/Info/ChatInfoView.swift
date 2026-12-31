@@ -39,7 +39,7 @@ struct ChatInfoView: View {
                 Section {
                     // From the rows: `state` is not observed, and the switch would jump back.
                     PinRow(isPinned: model.store.rows.first { $0.id == session }?.isPinned == true) { model.setPinned($0, chat: session) }
-                    Button { deleting = model.store.rows.first { $0.id == session } } label: { InfoLabel(title: "Sohbeti sil", symbol: "trash") }
+                    Button { deleting = model.store.rows.first { $0.id == session } } label: { InfoLabel(title: "Delete chat", symbol: "trash") }
                         .foregroundStyle(Color.danger)
                         .deleteChatDialog($deleting) { row in
                             if showsMessage { dismiss() }
@@ -51,7 +51,7 @@ struct ChatInfoView: View {
         .listSectionSpacing(Space.xxl)
         .onCanvas()
         .followsGit(of: thread)
-        .navigationTitle("Bilgi")
+        .navigationTitle("Info")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(edit != nil)
         .interactiveDismissDisabled(edit != nil)
@@ -64,11 +64,11 @@ struct ChatInfoView: View {
 
     @ToolbarContentBuilder private func buttons(_ thread: ThreadModel) -> some ToolbarContent {
         if edit != nil {
-            ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { change { edit = nil } } }
-            ToolbarItem(placement: .confirmationAction) { Button("Bitti", action: save) }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { change { edit = nil } } }
+            ToolbarItem(placement: .confirmationAction) { Button("Done", action: save) }
         } else {
-            if isSheet { ToolbarItem(placement: .cancellationAction) { Button("Kapat", systemImage: "xmark") { dismiss() } } }
-            ToolbarItem(placement: .primaryAction) { Button("Düzenle") { problem = nil; change { edit = ChatEdit(name: thread.name) } } }
+            if isSheet { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
+            ToolbarItem(placement: .primaryAction) { Button("Edit") { problem = nil; change { edit = ChatEdit(name: thread.name) } } }
         }
     }
 
@@ -126,9 +126,9 @@ private struct ChatInfoButtons: View {
         let layout = isLarge ? AnyLayout(VStackLayout(spacing: Space.m)) : AnyLayout(HStackLayout(spacing: Space.xxl))
         FloatingGroup {
             layout {
-                if let onMessage { Button("Mesaj", systemImage: "message", action: onMessage) }
-                Button("Ara", systemImage: "phone") { model.call(thread.id) }.disabled(!thread.canCall && model.calls.call == nil)
-                Button("Bul", systemImage: "magnifyingglass", action: onSearch)
+                if let onMessage { Button("Message", systemImage: "message", action: onMessage) }
+                Button("Call", systemImage: "phone") { model.call(thread.id) }.disabled(!thread.canCall && model.calls.call == nil)
+                Button("Find", systemImage: "magnifyingglass", action: onSearch)
             }
         }
         .buttonStyle(InfoButtonStyle(isWide: isLarge))
@@ -180,10 +180,10 @@ private struct KeptSection: View {
         if files > 0 || !thread.pinned.isEmpty {
             Section {
                 if files > 0 {
-                    NavigationLink { ChatMediaView(thread: thread) } label: { InfoRow(title: "Medya ve dosyalar", symbol: "photo", value: "\(files)") }
+                    NavigationLink { ChatMediaView(thread: thread) } label: { InfoRow(title: "Media and files", symbol: "photo", value: "\(files)") }
                 }
                 if !thread.pinned.isEmpty {
-                    NavigationLink { AllPinsView(thread: thread, onOpen: onOpen) } label: { InfoRow(title: "Sabitlenen mesajlar", symbol: "pin", value: "\(thread.pinned.count)") }
+                    NavigationLink { AllPinsView(thread: thread, onOpen: onOpen) } label: { InfoRow(title: "Pinned messages", symbol: "pin", value: "\(thread.pinned.count)") }
                 }
             }
         }
@@ -199,14 +199,14 @@ private struct SoundSection: View {
         let calls = model.store.calls.filter { $0.call.sessionId == thread.id }
         Section {
             Menu {
-                if thread.isMuted { Button("Sesi aç", systemImage: "bell") { model.mute(thread.id, until: nil) } } else { MuteChoices { model.mute(thread.id, until: $0) } }
+                if thread.isMuted { Button("Unmute", systemImage: "bell") { model.mute(thread.id, until: nil) } } else { MuteChoices { model.mute(thread.id, until: $0) } }
             } label: {
-                InfoRow(title: "Bildirimler", symbol: thread.isMuted ? "bell.slash" : "bell", value: thread.isMuted ? "Sessiz" : "Açık", hasMenu: true)
+                InfoRow(title: "Notifications", symbol: thread.isMuted ? "bell.slash" : "bell", value: thread.isMuted ? String(localized: "Muted") : String(localized: "On"), hasMenu: true)
             }
             .foregroundStyle(Color(.label))
             if !calls.isEmpty {
                 NavigationLink { ChatCallsView(session: thread.id) } label: {
-                    InfoRow(title: "Aramalar", symbol: "phone.arrow.up.right", value: "\(calls.reduce(0) { $0 + $1.count })")
+                    InfoRow(title: "Calls", symbol: "phone.arrow.up.right", value: "\(calls.reduce(0) { $0 + $1.count })")
                 }
             }
         }
@@ -223,7 +223,7 @@ private struct MacSection: View {
     var body: some View {
         Section {
             PermissionMenu(mode: permissions) { model.setPermissions($0, of: session) } row: {
-                InfoRow(title: "İzinler", symbol: permissions.symbol, value: permissions.title, hasMenu: true)
+                InfoRow(title: "Permissions", symbol: permissions.symbol, value: permissions.title, hasMenu: true)
             }
             .foregroundStyle(Color(.label))
             .disabled(!model.link.isMacReachable)
@@ -231,16 +231,16 @@ private struct MacSection: View {
             Text(verbatim: permissions.meaning).foregroundStyle(Color.meta)
         }
         Section {
-            Button { isAsking = true } label: { InfoLabel(title: "Mac'te Claude'da aç", symbol: "macbook") }
+            Button { isAsking = true } label: { InfoLabel(title: "Open in Claude on your Mac", symbol: "macbook") }
                 .foregroundStyle(Color(.label))
                 .disabled(!model.link.isMacReachable)
-                .confirmationDialog("Mac'te Claude'da açılsın mı?", isPresented: $isAsking, titleVisibility: .visible) {
-                    Button("Mac'te aç") { model.openOnMac(session) }
+                .confirmationDialog("Open in Claude on your Mac?", isPresented: $isAsking, titleVisibility: .visible) {
+                    Button("Open on Mac") { model.openOnMac(session) }
                 } message: {
-                    Text("Sohbet orada kaldığı yerden devam eder. Buradan yeniden yazabilmen için önce Mac'te bir kez yazman gerekir.")
+                    Text("The chat picks up there where it left off. Before you can write from here again, you need to type something in it on your Mac.")
                 }
         } footer: {
-            Text("Bu sohbet Mac'inde arka planda çalışıyor.").foregroundStyle(Color.meta)
+            Text("This chat is running in the background on your Mac.").foregroundStyle(Color.meta)
         }
     }
 }
@@ -250,7 +250,7 @@ private struct PinRow: View {
     let set: (Bool) -> Void
 
     var body: some View {
-        Toggle(isOn: Binding { isPinned } set: { set($0) }) { InfoLabel(title: "Başa sabitle", symbol: "pin") }
+        Toggle(isOn: Binding { isPinned } set: { set($0) }) { InfoLabel(title: "Pin to top", symbol: "pin") }
     }
 }
 

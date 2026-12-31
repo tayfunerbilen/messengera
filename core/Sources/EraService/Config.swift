@@ -76,6 +76,6 @@ public struct SettingsStore: Sendable {
     private func read<T: Decodable>(_ type: T.Type, _ url: URL) throws -> T? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do { return try EraJSON.decode(type, from: Data(contentsOf: url)) }
-        catch { throw EraFailure("\(url.lastPathComponent) okunamadı ya da bozuk: \(url.path)") }
+        catch { throw EraFailure(tx("\(url.lastPathComponent) can't be read or is damaged: \(url.path)", tr: "\(url.lastPathComponent) okunamadı ya da bozuk: \(url.path)")) }
     }
 }

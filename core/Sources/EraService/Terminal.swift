@@ -20,7 +20,8 @@ enum Terminal {
     }
 
     static func confirm(_ question: String, default yes: Bool) -> Bool {
-        guard let a = ask("\(question) (\(yes ? "E/h" : "e/H"))")?.lowercased(with: Locale(identifier: "tr")) else { return yes }
+        let choice = yes ? tx("Y/n", tr: "E/h") : tx("y/N", tr: "e/H")
+        guard let a = ask("\(question) (\(choice))")?.lowercased(with: Language.current.locale) else { return yes }
         return ["e", "evet", "y", "yes"].contains(a)
     }
 
@@ -35,15 +36,16 @@ enum Terminal {
 
     static func ago(_ t: Millis, now: Millis = .now) -> String {
         let s = max(0, now - t) / 1000
-        return s < 60 ? "az önce" : s < 3600 ? "\(s / 60) dk önce" : s < 86_400 ? "\(s / 3600) sa önce" : "\(s / 86_400) gün önce"
+        return s < 60 ? tx("just now", tr: "az önce") : s < 3600 ? tx("\(s / 60) min ago", tr: "\(s / 60) dk önce")
+            : s < 86_400 ? tx("\(s / 3600) h ago", tr: "\(s / 3600) sa önce") : tx("\(s / 86_400) \(s < 172_800 ? "day" : "days") ago", tr: "\(s / 86_400) gün önce")
     }
     static func until(_ t: Millis, now: Millis = .now) -> String {
         let s = max(0, t - now) / 1000
-        return s < 60 ? "\(s) sn sonra" : s < 3600 ? "\((s + 59) / 60) dk sonra" : "\(s / 3600) sa sonra"
+        return s < 60 ? tx("in \(s) s", tr: "\(s) sn sonra") : s < 3600 ? tx("in \((s + 59) / 60) min", tr: "\((s + 59) / 60) dk sonra") : tx("in \(s / 3600) h", tr: "\(s / 3600) sa sonra")
     }
     static func size(_ bytes: Int64) -> String {
         let mb = Double(bytes) / 1_000_000
-        return mb >= 1000 ? String(format: "%.2f GB", mb / 1000).replacingOccurrences(of: ".", with: ",") : "\(Int(mb)) MB"
+        return mb >= 1000 ? String(format: "%.2f GB", mb / 1000).replacingOccurrences(of: ".", with: Language.current == .tr ? "," : ".") : "\(Int(mb)) MB"
     }
 }
 
@@ -62,9 +64,9 @@ struct Options {
             if a == "--" { isOnlyWords = true; continue }
             let parts = a.dropFirst(2).split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             if knownFlags.contains(parts[0]), parts.count == 1 { flags.insert(parts[0]); continue }
-            guard known.contains(parts[0]) else { throw EraFailure("Bilinmeyen seçenek: --\(parts[0]). Yardım: era help") }
+            guard known.contains(parts[0]) else { throw EraFailure(tx("Unknown option: --\(parts[0]). For help: era help", tr: "Bilinmeyen seçenek: --\(parts[0]). Yardım: era help")) }
             if parts.count == 2 { values[parts[0], default: []].append(parts[1]); continue }
-            guard i < args.count else { throw EraFailure("--\(parts[0]) bir değer bekliyor.") }
+            guard i < args.count else { throw EraFailure(tx("--\(parts[0]) needs a value.", tr: "--\(parts[0]) bir değer bekliyor.")) }
             values[parts[0], default: []].append(args[i])
             i += 1
         }

@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'claude-code/testing'
+import { describe, expect, mock, test, type TestBody } from 'claude-code/testing'
 
 const HOME = '/Users/a'
 const PICTURE = `${HOME}/.era/inbox/0b8f6c1e-3a52-4d0e-9f3b-6f1f2a7c9d10.jpg`
@@ -112,4 +112,84 @@ describe('a new conversation', () => {
       expect(commands.includes('session')).toEqual(isTurnedOn)
     })
   }
+})
+
+describe('the language of the phone', () => {
+  /** A session with calls on. `reply`: what the service says of the language now. */
+  const running = async (...[$, on, { kept, mac = 'en-US' }]: [...Parameters<TestBody>, { kept?: string; mac?: string }]) => {
+    const state: Record<string, unknown> = { isOn: true, language: kept }
+    const service: { language?: string } = {}
+    const seen: { command?: string; status?: string; titles: (string | undefined)[] } = { titles: [] }
+    const ran = (argv: readonly string[]) => ({
+      exitCode: 0,
+      stdout: argv[1] === 'read' ? `(\n    "${mac}",\n    "de-DE"\n)\n` : JSON.stringify({ enabled: true, phonePaired: true, messages: [], ...service }),
+      stderr: '',
+    })
+    on('state.get', (_, e) => ({ value: { value: state[e.key], version: 1 } }))
+    on('state.set', (_, e) => {
+      state[e.key] = e.value
+      return { value: { isSet: true, version: 1 } }
+    })
+    mock.env(on, { HOME })
+    mock.clock(on)
+    on('fs.exists', () => ({ value: true }))
+    on('session.id', () => ({ value: 's1' }))
+    on('session.cwd', () => ({ value: '/work' }))
+    on('session.messages', () => ({ value: [] }))
+    on('ui.status', (_, e) => {
+      seen.status = e.text
+      return { value: undefined }
+    })
+    on('command.register', (_, e) => {
+      seen.command = e.argumentHint
+      return { value: {} }
+    })
+    on('tool.register', (_, e) => {
+      seen.titles.push(e.title)
+      return { value: {} }
+    })
+    on('process.run', (_, e) => ({ value: ran(e.argv) }))
+    on('process.spawn', async function* (_, e) {
+      if (e.argv[2] === 'inbox') await new Promise(() => undefined)
+      yield { stream: 'stdout' as const, text: ran(e.argv).stdout }
+      return { value: { code: 0, signal: null } }
+    })
+    on('session.start', () => ({ cwd: '/work' }))
+    on('classic.UserPromptSubmit', () => ({}))
+    on('classic.SessionStart', () => ({}))
+    const hears = async () => (await $.classic.UserPromptSubmit({ prompt: 'a' })).additionalContext ?? []
+    const command = async (args: string) => (await $.command.run({ command: 'callme', args })).text
+    return { state, service, seen, hears, command, begin: () => $.session.start({ cwd: '/work', isInteractive: false }) }
+  }
+
+  test('until the service names it, it is that of macOS', async ($, on) => {
+    const { seen, service, begin, command } = await running($, on, { mac: 'tr-TR' })
+    service.language = 'en'
+    await begin()
+    expect(seen).toMatchObject({ command: '[on|off|durum|burada]', titles: ['Telefonla sor', 'Telefona gönder'], status: 'calls on' })
+    expect(await command('status')).toBe('Calls are on in this session.\nThe Messengera service is running.\nAn iPhone is paired.\nUsage: /callme on, /callme off, /callme status or /callme here')
+    expect(await command('durum')).toBe(await command('status'))
+    expect(await command('here')).toBe('No subagent is waiting for a permission on your phone.')
+  })
+
+  test('an older service speaks Turkish', async ($, on) => {
+    const { seen, begin, command } = await running($, on, {})
+    await begin()
+    expect(seen).toMatchObject({ command: '[on|off|status|here]', status: 'aramalar açık' })
+    expect(await command('status')).toBe('Bu oturumda aramalar açık.\nMessengera servisi çalışıyor.\nTelefon eşleştirilmiş.\nKullanım: /callme on, /callme off, /callme durum veya /callme burada')
+  })
+
+  test('Claude hears once that it has changed', async ($, on) => {
+    const { state, service, begin, hears, command } = await running($, on, { kept: 'en' })
+    service.language = 'en'
+    await begin()
+    expect(await hears()).toEqual([])
+    service.language = 'tr'
+    await command('status')
+    const told = await hears()
+    expect(told).toHaveLength(1)
+    expect(told[0]).toContain('set to Turkish now')
+    expect(state.language).toBe('tr')
+    expect(await hears()).toEqual([])
+  })
 })

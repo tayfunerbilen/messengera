@@ -185,8 +185,8 @@ struct MessageBubble: View {
     private var footer: BubbleFooter { BubbleFooter(at: message.createdAt, tick: tick == .failed ? nil : tick, isSpoken: message.isSpoken) }
 
     private var spoken: String {
-        let quote = message.quote.map { "Şuna yanıt: \($0.author == .user ? "Sen" : name), \($0.text)" }
-        return [isMine ? "Sen" : name, quote, message.summary, When.time(message.createdAt), message.isSpoken ? nil : tick?.spoken]
+        let quote = message.quote.map { String(localized: "Reply to \($0.author == .user ? String(localized: "You") : name): \($0.text)") }
+        return [isMine ? String(localized: "You") : name, quote, message.summary, When.time(message.createdAt), message.isSpoken ? nil : tick?.spoken]
             .compactMap(\.self).joined(separator: ", ")
     }
 }
@@ -307,7 +307,7 @@ struct ShowAllButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button("Tamamını gör", action: action)
+        Button("Read more", action: action)
             .buttonStyle(.borderless).tint(.accentText)
             .font(.rowText.weight(.semibold))
             .frame(minHeight: Hit.min)
@@ -335,11 +335,11 @@ struct AnswerBubble: View {
             BubbleText(text: AttributedString(answer.text), footer: footer)
                 .bubbleFooter(footer)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: ["Sen", answer.text, When.time(answer.at), isFailed ? Tick.failed.spoken : answer.tick?.spoken].compactMap(\.self).joined(separator: ", ")))
+                .accessibilityLabel(Text(verbatim: [String(localized: "You"), answer.text, When.time(answer.at), isFailed ? Tick.failed.spoken : answer.tick?.spoken].compactMap(\.self).joined(separator: ", ")))
         } menu: {
-            Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = answer.text }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = answer.text }
             // As long as it has not reached the Mac.
-            if answer.canChange { Button("Cevabı değiştir", systemImage: "arrow.uturn.backward") { model.changeDecision(on: answer.requestId) } }
+            if answer.canChange { Button("Change answer", systemImage: "arrow.uturn.backward") { model.changeDecision(on: answer.requestId) } }
         }
     }
 
@@ -374,7 +374,7 @@ struct CallBubble: View {
             .accessibilityAddTraits(canCall ? .isButton : [])
             .accessibilityAction { if canCall { callBack() } }
         } menu: {
-            if canCall { Button("Ara", systemImage: "phone", action: callBack) }
+            if canCall { Button("Call", systemImage: "phone", action: callBack) }
         }
     }
 

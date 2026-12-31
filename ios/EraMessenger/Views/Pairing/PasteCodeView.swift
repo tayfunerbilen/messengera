@@ -16,7 +16,7 @@ struct PasteCodeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.xl) {
                     VStack(alignment: .leading, spacing: Space.l) {
-                        TextField("Kod", text: $text, axis: .vertical)
+                        TextField("Code", text: $text, axis: .vertical)
                             .lineLimit(3...6)
                             .font(.command)
                             .textInputAutocapitalization(.never)
@@ -30,7 +30,7 @@ struct PasteCodeView: View {
                     if let error {
                         Text(verbatim: error).font(.quoteText).foregroundStyle(Color.danger).padding(.horizontal, Space.xl).padding(.top, -Space.m)
                     }
-                    Button("Bağla") { Task { await connect() } }
+                    Button("Connect") { Task { await connect() } }
                         .buttonStyle(.decision(.primary, isSending: isBusy))
                         .disabled(text.trimmed.isEmpty)
                 }
@@ -40,9 +40,9 @@ struct PasteCodeView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .background(Color.canvas)
-            .navigationTitle("Kodu yapıştır")
+            .navigationTitle("Paste the code")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .disabled(isBusy)
         }
         .interactiveDismissDisabled(isBusy)
@@ -73,8 +73,8 @@ struct PasteCodeView: View {
 }
 
 extension PairingCode {
-    static let wrongScan = "Bu kod geçersiz. Mac'indeki kodu okut."
-    static let wrongPaste = "Bu kod geçersiz. Mac'indeki kodu yapıştır."
+    static let wrongScan = String(localized: "That's not a valid code. Scan the one on your Mac.")
+    static let wrongPaste = String(localized: "That's not a valid code. Paste the one from your Mac.")
 
     /// Terminals wrap long lines, so line breaks and spaces are removed.
     init?(pasted: String) {

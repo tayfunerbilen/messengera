@@ -246,7 +246,7 @@ final class CallSound: @unchecked Sendable {
     func stopSpeech() { drop(); report() }
     /// The system took the sound away. The same text may be said again afterwards.
     /// Whoever has talked for long has the end of an answer here: it goes to the Mac as it is. A short one is said again, because
-    /// "Evet, ama önce…" cut after "Evet" would be an approval.
+    /// "Yes, but first…" cut after "Yes" would be an approval.
     func interrupt() {
         if let spoken = recorder?.spoken, spoken >= Self.kept, let words = lastWords() { heard(words) }
         drop()

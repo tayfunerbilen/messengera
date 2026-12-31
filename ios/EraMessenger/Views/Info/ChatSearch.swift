@@ -25,16 +25,16 @@ struct ChatSearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .overlay {
             if !query.isEmpty, let found, found.query == query, found.hits.isEmpty {
-                ContentUnavailableView("“\(query)” için sonuç yok", systemImage: "magnifyingglass")
+                ContentUnavailableView("No results for “\(query)”", systemImage: "magnifyingglass")
             }
         }
-        .searchable(text: $text, isPresented: $isTyping, placement: .navigationBarDrawer(displayMode: .always), prompt: "Mesajlarda ara")
+        .searchable(text: $text, isPresented: $isTyping, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search messages")
         .task(id: query) {
             guard !query.isEmpty else { return found = nil }
             let hits = await model.store.search(query, in: session)
             if !Task.isCancelled { found = (query, hits) }
         }
-        .navigationTitle("Bul")
+        .navigationTitle("Find")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

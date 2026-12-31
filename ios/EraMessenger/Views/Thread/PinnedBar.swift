@@ -31,9 +31,9 @@ struct PinnedBar: View {
             }
             .buttonStyle(.plain)
             .padding(.horizontal, Space.l).padding(.vertical, Space.s)
-            .contextMenu { Button("Sabitlemeyi kaldır", systemImage: "pin.slash") { onUnpin(message.id) } }
+            .contextMenu { Button("Unpin message", systemImage: "pin.slash") { onUnpin(message.id) } }
             .animation(.fade, value: message.id)
-            .accessibilityLabel(Text(verbatim: "Sabitlenen mesaj \(messages.count - current) / \(messages.count): \(message.text)"))
+            .accessibilityLabel(Text("Pinned message \(messages.count - current) of \(messages.count): \(message.text)"))
         }
     }
 

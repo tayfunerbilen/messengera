@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Yeni arama": whom to call.
+/// "New call": whom to call.
 struct NewCallSheet: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var isPresented: Bool
@@ -42,22 +42,22 @@ private struct CallableChats: View {
                     .contentShape(.rect)
                 }
                 .rowInsets(vertical: 9)
-                .accessibilityValue(row.isOnline ? "çevrimiçi" : "çevrimdışı")
+                .accessibilityValue(row.isOnline ? "online" : "offline")
                 .alignmentGuide(.listRowSeparatorLeading) { _ in AvatarSize.call + Space.l }
                 .listRowSeparator(row.id == found.first?.id ? .hidden : .automatic, edges: .top)
             }
             .listStyle(.plain)
             .overlay {
                 if all.isEmpty {
-                    ContentUnavailableView { Text("Henüz sohbet yok").font(.title3.bold()) } description: { Text("Claude'a **/callme on** yaz") }
+                    ContentUnavailableView { Text("No chats yet").font(.title3.bold()) } description: { Text("Type **/callme on** in Claude") }
                 } else if found.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Ara")
-            .navigationTitle("Yeni arama")
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .navigationTitle("New call")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Vazgeç", systemImage: "xmark") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
         }
     }
 }

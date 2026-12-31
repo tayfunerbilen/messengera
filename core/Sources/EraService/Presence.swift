@@ -114,7 +114,7 @@ extension Service {
 
     /// Changes nothing but the activity.
     func updateActivity(_ i: ActivityInput) throws {
-        guard let s = session(i.sessionId) else { throw EraFailure("Bu sohbet tanınmıyor.") }
+        guard let s = session(i.sessionId) else { throw EraFailure(tx("This chat isn't known here.", tr: "Bu sohbet tanınmıyor.")) }
         guard !hasEnded(i.sessionId) else { throw EraFailure(Self.hasEnded) }
         seen(i.sessionId, pid: i.pid)
         life[i.sessionId, default: Life()].tellsActivity = true
@@ -375,7 +375,7 @@ extension Service {
         func isMuted(_ s: StoredSession) -> Bool { (s.info.settings?.mutedUntil ?? 0) > now }
         guard let s = held.max(by: { (isMuted($0) ? 0 : 1, life[$0.info.id]?.changedAt ?? 0) < (isMuted($1) ? 0 : 1, life[$1.info.id]?.changedAt ?? 0) }) else { return }
         window.isTold = true
-        alert(title: s.info.name, body: "Mac'inde bir izin penceresi açık. Onaylanana kadar bekliyorum.", sessionId: s.info.id,
+        alert(title: s.info.name, body: tx("A permission window is open on your Mac. I'm waiting until it's answered.", tr: "Mac'inde bir izin penceresi açık. Onaylanana kadar bekliyorum."), sessionId: s.info.id,
               collapseId: Self.alertId(window.firstSeenAt ?? now), kind: .message, urgency: .urgent)
     }
 

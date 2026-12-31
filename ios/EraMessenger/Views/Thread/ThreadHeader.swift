@@ -124,7 +124,7 @@ private struct CallButton: View {
         Button { model.call(thread.id) } label: { ComposerSymbol(name: "phone").foregroundStyle(Color.accentColor) }
             .buttonStyle(.plain)
             .disabled(!thread.canCall && model.calls.call == nil)
-            .accessibilityLabel("Ara")
-            .accessibilityShowsLargeContentViewer { Label("Ara", systemImage: "phone") }
+            .accessibilityLabel("Call")
+            .accessibilityShowsLargeContentViewer { Label("Call", systemImage: "phone") }
     }
 }

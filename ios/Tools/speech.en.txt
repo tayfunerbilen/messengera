@@ -1,0 +1,8 @@
+Hi, the form is ready. I wanted to check with you before I send it.
+I can't hear you because this app isn't allowed to use the microphone. I'll hang up for now. You can write to me in the chat.
+I didn't catch that. Could you say it again?
+I can't hear you, so I'll hang up for now. You can write to me in the chat.
+What you said didn't reach your Mac. Could you say it again?
+I can't reach your Mac right now. I'll go on as soon as it's back.
+Your Mac isn't answering. I'll wait a little longer.
+The sound cut out. Could you say that again?

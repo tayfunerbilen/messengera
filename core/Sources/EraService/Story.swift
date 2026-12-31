@@ -96,7 +96,7 @@ extension Service {
     private func facts(_ id: String) async -> String {
         guard let s = session(id) else { return "" }
         let clock = Date(timeIntervalSince1970: Double(now) / 1000)
-        func time(_ d: Date) -> String { d.formatted(Date.FormatStyle(date: .complete, time: .shortened, locale: Locale(identifier: "tr_TR"))) }
+        func time(_ d: Date) -> String { d.formatted(Date.FormatStyle(date: .complete, time: .shortened, locale: Language.current.locale)) }
         var out = ["Now: \(time(clock))", "Session: \(s.info.name)"]
         let doing = shown(id)
         out.append("The session itself: \(doing.phase.isBusy ? "works right now\(doing.text.map { " (\($0))" } ?? "")" : "waits, does nothing at the moment")")

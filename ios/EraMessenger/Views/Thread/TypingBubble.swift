@@ -10,7 +10,7 @@ struct TypingBubble: View {
             .frame(width: 60, height: 38)
             .bubbleSurface(isOwn: false)
             .accessibilityElement()
-            .accessibilityLabel("yazıyor")
+            .accessibilityLabel("typing")
             .transition(reduceMotion ? .opacity : .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
     }
 }

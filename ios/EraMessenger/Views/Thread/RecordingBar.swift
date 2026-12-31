@@ -73,10 +73,10 @@ struct MicButton: View {
             hold.hold(at: finger ?? .zero).map(onAction)
         }
         .accessibilityElement()
-        .accessibilityLabel("Sesli mesaj kaydet")
+        .accessibilityLabel("Record a voice message")
         .accessibilityAddTraits([.isButton, .startsMediaSession])
         .accessibilityAction { onAction(.start) }
-        .accessibilityShowsLargeContentViewer { Label("Sesli mesaj kaydet", systemImage: "mic") }
+        .accessibilityShowsLargeContentViewer { Label("Record a voice message", systemImage: "mic") }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
@@ -129,7 +129,7 @@ struct HoldLine: View {
             RecordingDot()
             RecordedTime(recorder: recorder)
             Spacer(minLength: 0)
-            Label("iptal için kaydır", systemImage: "chevron.left")
+            Label("slide to cancel", systemImage: "chevron.left")
                 .labelStyle(HintStyle())
                 .foregroundStyle(Color.meta)
                 .offset(x: min(0, drag.width) * 0.7)
@@ -165,7 +165,7 @@ struct RecordingLine: View {
                 PlayedWaveform(id: id, levels: VoiceRecorder.summary(recorder.levels), seconds: seconds)
                 PlayedTime(id: id, seconds: seconds).font(.rowText.monospacedDigit())
             } else {
-                Button("Kaydı durdur", systemImage: "stop.fill") { recorder.interrupt() }
+                Button("Stop recording", systemImage: "stop.fill") { recorder.interrupt() }
                     .labelStyle(.iconOnly).font(.footnote)
                     .foregroundStyle(Color.danger)
                     .frame(width: 30, height: 30)

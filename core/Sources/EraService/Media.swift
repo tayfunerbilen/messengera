@@ -72,11 +72,11 @@ enum Media {
             }
         }
         try desk.check()
-        guard let ffmpeg else { throw needsFFmpeg("Video") }
+        guard let ffmpeg else { throw needsFFmpeg(tx("The video", tr: "Video")) }
         let found = await ffmpeg.probe(url)
         guard let codec = found.video else {
             if found.sound != nil { return nil }
-            throw Refusal("Video açılamadı; dosya bozuk olabilir.")
+            throw Refusal(tx("The video couldn't be opened. The file may be damaged.", tr: "Video açılamadı; dosya bozuk olabilir."))
         }
         // Copying loses nothing and takes a moment.
         let canCopy = !mustEncode && (codec.hasPrefix("h264") || codec.hasPrefix("hevc")) && !["yuv422", "yuv444", "yuvj444"].contains(where: codec.contains)
@@ -89,16 +89,17 @@ enum Media {
         try desk.check()
         guard let made = await ffmpeg.encodeVideo(url), let source = await MediaSource(made), source.canDecodeVideo else {
             try desk.check()
-            throw Refusal("Video açılamadı; dosya bozuk olabilir.")
+            throw Refusal(tx("The video couldn't be opened. The file may be damaged.", tr: "Video açılamadı; dosya bozuk olabilir."))
         }
         // It was cut there.
         guard source.seconds <= maxVideoSeconds + 0.5 else { throw tooLongVideo }
-        do { return try await finish(source, name: url, desk: desk) } catch is Transcoder.Failure { throw Refusal("Video dönüştürülemedi.") }
+        do { return try await finish(source, name: url, desk: desk) } catch is Transcoder.Failure { throw Refusal(tx("The video couldn't be converted.", tr: "Video dönüştürülemedi.")) }
     }
 
     private static var tooLongVideo: Refusal { VideoMaker.tooLong }
     private static func needsFFmpeg(_ what: String) -> Refusal {
-        Refusal("\(what) açılamadı. Bozuk değilse bu türü çevirmek için Mac'te ffmpeg kurulu olmalı: brew install ffmpeg.")
+        Refusal(tx("\(what) couldn't be opened. If it isn't damaged, this format needs ffmpeg on the Mac: brew install ffmpeg.",
+                   tr: "\(what) açılamadı. Bozuk değilse bu türü çevirmek için Mac'te ffmpeg kurulu olmalı: brew install ffmpeg."))
     }
 
     private static func finish(_ source: MediaSource, name url: URL, mustEncode: Bool = false, desk: Desk) async throws -> Prepared {
@@ -116,17 +117,17 @@ enum Media {
             do { return try await shrink(source, name: url, desk: desk) } catch is Transcoder.Failure {}
         }
         try desk.check()
-        guard let ffmpeg else { throw needsFFmpeg("Ses") }
+        guard let ffmpeg else { throw needsFFmpeg(tx("The recording", tr: "Ses")) }
         guard let file = await ffmpeg.encodeSound(url), let source = await MediaSource(file), !source.sounds.isEmpty else {
             try desk.check()
-            throw Refusal("Ses açılamadı; dosya bozuk olabilir.")
+            throw Refusal(tx("The recording couldn't be opened. The file may be damaged.", tr: "Ses açılamadı; dosya bozuk olabilir."))
         }
         guard source.seconds <= maxSoundSeconds + 0.5 else { throw tooLongSound }
         if size(file) <= desk.limit, let made = try await heard(source, name: url, type: .m4a, desk: desk) { return made }
-        do { return try await shrink(source, name: url, desk: desk) } catch is Transcoder.Failure { throw Refusal("Ses dönüştürülemedi.") }
+        do { return try await shrink(source, name: url, desk: desk) } catch is Transcoder.Failure { throw Refusal(tx("The recording couldn't be converted.", tr: "Ses dönüştürülemedi.")) }
     }
 
-    private static var tooLongSound: Refusal { Refusal("Ses çok uzun; 14 MB'a sığması için en fazla 1 saat 45 dakika olabilir.") }
+    private static var tooLongSound: Refusal { Refusal(tx("The recording is too long. To fit into 14 MB it can be 1 hour 45 minutes at most.", tr: "Ses çok uzun; 14 MB'a sığması için en fazla 1 saat 45 dakika olabilir.")) }
 
     private static func shrink(_ source: MediaSource, name url: URL, desk: Desk) async throws -> Prepared {
         guard source.seconds <= maxSoundSeconds + 0.5 else { throw tooLongSound }
@@ -141,7 +142,7 @@ enum Media {
             }
             bitrate = Double(plan.bitrate) * 0.95
         }
-        throw Refusal("Ses 14 MB'a sığdırılamadı.")
+        throw Refusal(tx("The recording couldn't be made to fit into 14 MB.", tr: "Ses 14 MB'a sığdırılamadı."))
     }
 
     /// Listens to all of it: for the waveform, for the exact length, and to be sure that it is a sound. Nil when it is not.

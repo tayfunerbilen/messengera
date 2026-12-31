@@ -2,7 +2,8 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { Outcome } from '../hooks/era'
 import { callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, speakable, stoppedDraft, waitsPrompt, waitsVerdict, windowDraft } from '../hooks/requests'
-import { asPrompt, CALL_USER, callResult, denial, fromPhone, RELAY, RULE, RULE_FOR_AGENTS, wroteInstead, wroteUnclear, wroteWhileBusy } from '../hooks/words'
+import { asPrompt, CALL_USER, callResult, denial, fromPhone, RELAY, rule, ruleForAgents, wroteInstead, wroteUnclear, wroteWhileBusy } from '../hooks/words'
+import { inEnglish } from './speaking'
 
 const said = (verdict: Outcome['verdict'], more: Partial<Outcome> = {}): Outcome => ({ verdict, spoken: true, ...more })
 
@@ -20,7 +21,38 @@ describe('a turn that ends with a question', () => {
   ]
   for (const [answer, question] of asks) test(`asks: ${question}`, () => expect(openQuestion(answer)).toBe(question))
 
+  // Claude writes in the language of the user, whatever the phone speaks.
+  const asksInEnglish = [
+    'I need your approval before I push to main.',
+    'I\'m waiting for your go-ahead.',
+    'Paused here, waiting on you.',
+    'Once you approve, I\'ll publish it.',
+    'I’ll send it as soon as you’ve confirmed.',
+    'Say the word and I\'ll delete the old table.',
+    'It\'s your call.',
+    'Your call.',
+    'Please confirm the amount.',
+    'Sign in on the page and let me know.',
+    'Let me know when you\'re signed in.',
+    'Let me know whether to keep the old one.',
+    'Take a look, then tell me which one you prefer.',
+    'Should I use something else instead?',
+  ]
+  for (const answer of asksInEnglish) test(`asks: ${answer}`, () => expect(openQuestion(`The form is ready.\n\n${answer}`)).toBe(answer))
+
   const silent = [
+    'I published it after your approval.',
+    'Your call ended at 3 PM, and the log shows why.',
+    'The tests tell me which request failed, and I fixed it.',
+    'Let me know how it goes.',
+    'Let me know what you think.',
+    'If something looks off, let me know.',
+    'Anything odd, just tell me.',
+    'I\'ll let you know when it\'s done.',
+    'It is no longer waiting for your answer.',
+    'It showed “waiting for your approval” although nobody was asked.',
+    'All done. Is there anything else you\'d like me to change?',
+    'When you approve a request on the phone, the window closes.',
     'Testler geçti, iş bitti.',
     'Neden yavaştı? Çünkü her satırda sorgu vardı.\n\nDüzelttim.\n\nTestler geçti.\nSüre yarıya indi.\nDeğişiklik kaydedildi.\nBaşka sorun yok.',
     'Hepsi tamam. Başka bir isteğin var mı?',
@@ -124,7 +156,7 @@ describe('call_user', () => {
 
   test('the description fits into what the model is sent', () => {
     expect(CALL_USER.description.length).toBeLessThan(4096)
-    expect(RULE).toContain(RELAY)
+    expect(rule()).toContain(RELAY)
   })
 })
 
@@ -275,7 +307,7 @@ describe('what was read out in a call and confirmed', () => {
   })
 
   test('is known from the rule on', () => {
-    for (const rule of [RULE, RULE_FOR_AGENTS]) expect(rule).toContain('[Telefonda okundu ve kullanıcı onayladı: ')
+    for (const text of [rule(), ruleForAgents()]) expect(text).toContain('[Telefonda okundu ve kullanıcı onayladı: ')
   })
 })
 
@@ -296,4 +328,67 @@ describe('the notes of the service', () => {
     })
   }
   test('cost nothing when there are none', () => expect(fromPhone('Selam').split('\n')).toHaveLength(1))
+})
+
+describe('in English', () => {
+  test('what the phone shows and says', inEnglish(() => {
+    expect(permissionDraft('Bash', { command: 'ls', description: 'List the files.' })).toMatchObject({ summary: 'Purpose: List the files.', prompt: 'Do you allow this?' })
+    expect(permissionDraft('Edit', { file_path: '/a', old_string: 'x', new_string: 'y' }).detail).toBe('/a\n\nOld:\nx\n\nNew:\ny')
+    expect(permissionDraft('ExitPlanMode', { plan: '# Plan' })).toMatchObject({ title: 'Plan approval', prompt: 'Do you approve the plan?' })
+    expect(permissionDraft('AskUserQuestion', { questions: [{ question: 'Which one?' }] }).title).toBe('I have a question')
+    expect(permissionDraft('Write', { file_path: '/a', content: 'x'.repeat(30_000) }).detail).toContain('more characters')
+    expect(stoppedDraft('See https://a.b/c. Shall I?', 'Shall I?')).toMatchObject({ title: 'Waiting for your answer', summary: 'See link Shall I?' })
+    expect(windowDraft({ server: 'form', message: 'Your **number**' })).toMatchObject({ summary: 'form needs something from you: Your number', prompt: 'Can you take a look at your Mac?', yesLabel: 'Yes, I\'ll look' })
+    expect(callDraft({ summary: 'Ready.', question: 'Send it?' }, '/work').title).toBe('Claude is waiting for you')
+  }))
+
+  test('answers read like typed messages', inEnglish(() => {
+    expect(asPrompt(said('allow'), 'Send it?')).toBe('My answer to your question “Send it?”: Yes, I approve.')
+    expect(asPrompt(said('deny'))).toBe('No, I don\'t approve.')
+    expect(wroteWhileBusy('make it blue')).toBe('(I wrote this from my phone while you were working; it approves nothing that you asked afterwards.) make it blue')
+    expect(wroteWhileBusy('[Said on the phone] Make it blue.')).toContain('(I said this on the phone while')
+    expect(wroteWhileBusy('[Said on the phone] Yes. [Read out on the phone and approved by the user: “I delete the table.”]')).toContain('my approval is only for what was read out')
+  }))
+
+  test('the rules name the language and both forms of the notes', inEnglish(() => {
+    for (const text of [rule(), ruleForAgents()]) {
+      expect(text).toContain('natural spoken English')
+      expect(text).toContain('"Yes, send it"')
+      expect(text).not.toContain('Turkish')
+      expect(text).toContain('[Read out on the phone and approved by the user: “…”]')
+      expect(text).toContain('[Telefonda okundu ve kullanıcı onayladı: “…”]')
+    }
+    expect(rule()).toContain('in English, short, without paths or commands')
+    expect(callResult({ status: 'expired' })).toContain('say in English')
+  }))
+  test('and in Turkish they name Turkish', () => {
+    for (const text of [rule(), ruleForAgents()]) expect(text).toContain('"Evet, gönder"')
+    expect(rule()).toContain('in Turkish, short, without paths or commands: the user')
+  })
+})
+
+/** Whatever the phone speaks now: words from before may still be on their way. */
+describe('the English notes of the service', () => {
+  const notes = [
+    ['[Said on the phone] Run the tests.', 'said in a call'],
+    ['[Voice message, transcribed] Run the tests.', 'a voice message'],
+    ['[Reply to your message: “Done.”]\n\nThanks', 'quotes the message of yours'],
+    ['[Adding to my earlier message: “Look.”]\n\nAnd this', 'quotes an earlier message of the user'],
+    ['What is this?\n\n[I sent 2 pictures from my phone, look at the files: /a.jpg, /b.jpg]', 'look at each with Read'],
+    ['It jumps.\n\n[I sent a video from my phone, 11 seconds long. Frames from the video, in order: /a.jpg. The video itself: /a.mp4]', 'take more frames'],
+    ['Yes. [Read out on the phone and approved by the user: “I delete the table.”]', 'This IS their approval'],
+    ['Yes. [Not approved: “I publish the page.” Don\'t do this. Ask again if it\'s needed.]', 'what was not approved'],
+    ['Sure. [The approval covers only what was read out. Ask separately for any other risky step.]', 'not other risky steps'],
+  ] as const
+  for (const [text, meaning] of notes) {
+    test(text.slice(0, 40), () => {
+      expect(fromPhone(text)).toContain(meaning)
+      expect(fromPhone(text).split('\n')).toHaveLength(2)
+    })
+  }
+  test('only the exact words are an approval', () => {
+    const allow = (text: string) => callResult({ status: 'decided', outcome: said('allow', { text }) })
+    expect(allow('Yes. [Read out on the phone and approved by the user: “I delete the table.”]')).toContain('and what the note quotes')
+    expect(allow('Yes. [Not approved: “I publish the page.”]')).toContain('and nothing beyond it')
+  })
 })

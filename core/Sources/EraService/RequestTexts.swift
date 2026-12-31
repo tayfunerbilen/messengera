@@ -2,6 +2,9 @@ import EraCore
 import EraVoice
 import Foundation
 
+/// Every form of a text. What is stored or on its way may be older than the last change of the language.
+func inEveryLanguage(_ text: @autoclosure () -> String) -> [String] { Language.allCases.map { l in Language.$override.withValue(l) { text() } } }
+
 /// Fills in what the caller left out, so the phone always has something to show and ask.
 /// A missing summary stays empty: "Sana bir sorum var" would only take up room above the question. `Composer` says what a call needs.
 struct RequestTexts {
@@ -12,7 +15,9 @@ struct RequestTexts {
     var newDetail: String?
 
     static let maxDetail = 30_000
-    static let waits = "Cevabını bekliyor"
+    static var waits: String { tx("Waiting for your answer", tr: "Cevabını bekliyor") }
+    /// Also when it was written before the language changed, or by a plugin that has not heard of the change yet.
+    static func isWaits(_ title: String) -> Bool { inEveryLanguage(waits).contains(title) }
 
     init(_ i: RequestInput, sessionName: String) {
         func given(_ s: String?) -> String? {
@@ -23,13 +28,13 @@ struct RequestTexts {
         let question = i.questions?.first?.id
         let defaults: (title: String, prompt: String)
         switch i.kind {
-        case .call: defaults = (Self.waits, "Nasıl devam edeyim?")
-        case .permission: defaults = (tool.title, "İzin veriyor musun?")
+        case .call: defaults = (Self.waits, tx("How should I go on?", tr: "Nasıl devam edeyim?"))
+        case .permission: defaults = (tool.title, tx("Do you allow it?", tr: "İzin veriyor musun?"))
         case .question:
             let n = i.questions?.count ?? 0
-            defaults = (n > 1 ? "\(n) soru" : "Soru", question ?? "Hangisini tercih edersin?")
-        case .plan: defaults = ("Plan onayı", "Bu planı onaylıyor musun?")
-        case .stopped, .talk: defaults = (Self.waits, given(i.detail).flatMap(Self.lastQuestion) ?? "Nasıl devam edeyim?")
+            defaults = (n > 1 ? tx("\(n) questions", tr: "\(n) soru") : tx("Question", tr: "Soru"), question ?? tx("Which one do you prefer?", tr: "Hangisini tercih edersin?"))
+        case .plan: defaults = (tx("Plan approval", tr: "Plan onayı"), tx("Do you approve this plan?", tr: "Bu planı onaylıyor musun?"))
+        case .stopped, .talk: defaults = (Self.waits, given(i.detail).flatMap(Self.lastQuestion) ?? tx("How should I go on?", tr: "Nasıl devam edeyim?"))
         }
         title = Self.cut(given(i.title) ?? defaults.title, 120)
         prompt = Self.cut(given(i.prompt) ?? defaults.prompt, 2_000)
@@ -37,7 +42,7 @@ struct RequestTexts {
         newDetail = i.newDetail.map { Self.cut($0.trimmingCharacters(in: .whitespacesAndNewlines), Self.maxDetail) }
         detail = tool.detail.map { d in
             d.count <= Self.maxDetail ? d
-                : String(d.prefix(Self.maxDetail)) + "\n\n[… \(d.count - Self.maxDetail) karakter daha var; tamamı Mac'te görünüyor]"
+                : String(d.prefix(Self.maxDetail)) + "\n\n" + tx("[… \(d.count - Self.maxDetail) more characters; you can see all of it on your Mac]", tr: "[… \(d.count - Self.maxDetail) karakter daha var; tamamı Mac'te görünüyor]")
         }
     }
 
@@ -73,8 +78,8 @@ struct RequestTexts {
         // Of a change the lines are shown with their marks, as in every other tool.
         let given = (name == "Edit" && input?["new_string"] != nil ? toolDetail(name, input) : nil) ?? detail ?? toolDetail(name, input), isEmpty = given.map { ["{}", "\(name ?? "")\n{}"].contains($0.trimmingCharacters(in: .whitespacesAndNewlines)) } == true
         let detail = isEmpty ? nil : given
-        let about = input?["description"]?.string.map { "Amacı: \($0.trimmingCharacters(in: CharacterSet(charactersIn: " .\n")))." }
-        guard let wish = ActionText.wish(tool: name, detail: detail) else { return ("İzin gerekiyor", "Devam etmek için iznin gerekiyor.", detail) }
+        let about = input?["description"]?.string.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " .\n")) }.map { tx("Purpose: \($0).", tr: "Amacı: \($0).") }
+        guard let wish = ActionText.wish(tool: name, detail: detail) else { return (tx("Needs permission", tr: "İzin gerekiyor"), tx("I need your permission to go on.", tr: "Devam etmek için iznin gerekiyor."), detail) }
         return (wish, about ?? "", detail)
     }
 
@@ -92,22 +97,22 @@ struct RequestTexts {
         }
     }
 
-    /// The bracketed parts are written for the agent.
+    /// The bracketed parts are written for the agent, in the language that was spoken then. The words of `ApprovalNote`, of the service and of the plugin.
     static func withoutNotes(_ text: String) -> String {
-        text.replacingOccurrences(of: #" \[(Kullanıcının kendi sözleri|Bu bir yönlendirme|Kullanıcı karar vermeden|Telefonda söylendi|Telefonda okundu|Onaylanmadı|Onay yalnızca)[^\]]*\]"#, with: "", options: .regularExpression)
+        text.replacingOccurrences(of: #" \[(Kullanıcının kendi sözleri|Bu bir yönlendirme|Kullanıcı karar vermeden|Telefonda söylendi|Telefonda okundu|Onaylanmadı|Onay yalnızca|The user|This is an instruction|This is guidance|This is a direction|Said on the phone|Read out|Read aloud|Not approved|The approval|Approval|The yes)[^\]]*\]"#, with: "", options: .regularExpression)
     }
 
     /// For `EraRequest.outcome`: what was understood, in plain words.
     static func describe(_ o: Outcome) -> String {
         let text = o.text.map(withoutNotes)
         switch o.verdict {
-        case .allow: return "Onayladın" + (text.map { ": \($0)" } ?? "")
-        case .deny: return "Reddettin" + (text.map { ": \($0)" } ?? "")
-        case .instruct: return "Notun: \(text ?? "")"
+        case .allow: return tx("You approved", tr: "Onayladın") + (text.map { ": \($0)" } ?? "")
+        case .deny: return tx("You declined", tr: "Reddettin") + (text.map { ": \($0)" } ?? "")
+        case .instruct: return tx("Your note: \(text ?? "")", tr: "Notun: \(text ?? "")")
         case .answer:
-            if let l = o.choiceLabel { return "Seçimin: \(l)" }
+            if let l = o.choiceLabel { return tx("You chose: \(l)", tr: "Seçimin: \(l)") }
             if let a = o.answers, !a.isEmpty { return a.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.joined(separator: ", "))" }.joined(separator: "\n") }
-            return "Cevabın: \(text ?? "")"
+            return tx("Your answer: \(text ?? "")", tr: "Cevabın: \(text ?? "")")
         }
     }
 }
@@ -129,11 +134,11 @@ struct AlertText {
             if lines.count != 1 { isWhole = false }
         } else if kind == .yesno || kind == .decide {
             // "Göndereyim mi?" alone does not say what.
-            rest = !r.summary.isEmpty ? r.summary : r.title == RequestTexts.waits ? nil : r.title
+            rest = !r.summary.isEmpty ? r.summary : RequestTexts.isWaits(r.title) ? nil : r.title
             if r.detail != nil { isWhole = false }
         }
         body = [r.prompt, rest].compactMap { $0 }.joined(separator: "\n")
     }
 
-    static func yesTitle(_ r: EraRequest) -> String { r.yesLabel ?? (r.kind == .permission ? "İzin ver" : "Evet") }
+    static func yesTitle(_ r: EraRequest) -> String { r.yesLabel ?? (r.kind == .permission ? tx("Allow", tr: "İzin ver") : tx("Yes", tr: "Evet")) }
 }

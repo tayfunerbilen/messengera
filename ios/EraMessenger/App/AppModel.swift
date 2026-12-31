@@ -34,7 +34,7 @@ final class AppModel {
     var tab = Tab.chats { didSet { followScreen() } }
     /// Counts taps on the tab that is already open: its list goes back to the top.
     private(set) var tabTaps = 0
-    /// Moves on at midnight, so that "21:27" becomes "Dün" on a screen that stayed open.
+    /// Moves on at midnight, so that "21:27" becomes "Yesterday" on a screen that stayed open.
     var today = Date.now
     /// The open chat. Kept while the window changes between one and two columns.
     var chat: String? { didSet { followScreen() } }
@@ -46,7 +46,7 @@ final class AppModel {
     var isViewerOpen = false
     /// Also on a phone that is not wide: a film is seen best sideways. A call stays upright.
     var canTurn: Bool { isViewerOpen && !(isCallShown && callStage != nil) }
-    /// The user wants to call or to record, and iOS does not let the app hear them: "Mikrofon kapalı".
+    /// The user wants to call or to record, and iOS does not let the app hear them: "Microphone is off".
     var needsMicrophone = false
     /// A pairing link opened from outside waits for a confirmation.
     var offeredPairing: PairingCode?
@@ -111,7 +111,7 @@ final class AppModel {
         store = ChatStore(url: demo == nil ? dir.appending(path: "chats.json") : nil, state: demo)
         store.problem = link.problem
         calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults)
-        let cache = URL.cachesDirectory.appending(path: demo == nil ? "images" : "demo-images")
+        let cache = URL.cachesDirectory.appending(path: demo == nil ? "images" : "demo-images-\(Language.current)")
         avatars = AvatarStore(folder: demo == nil ? dir.appending(path: "avatars") : URL.cachesDirectory.appending(path: "demo-avatars"))
         previews = AvatarStore(folder: demo == nil ? dir.appending(path: "previews") : URL.cachesDirectory.appending(path: "demo-previews"))
         images = ImageStore(folder: cache, outgoing: demo == nil ? dir.appending(path: "outgoing") : nil) { [weak link] id in
@@ -366,7 +366,7 @@ final class AppModel {
         guard let keys else { return nil }
         return PhoneHello(deviceName: UIDevice.current.name, appVersion: Self.version, bundleId: Bundle.main.bundleIdentifier ?? "",
                           voipToken: hasTokens ? push?.token : nil, alertToken: hasTokens ? alertToken : nil, pushEnvironment: PushEnvironment.current,
-                          tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults))
+                          tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults), language: .current)
     }
 
     /// The Mac reads with the new voice from the next sentence on.
@@ -384,7 +384,7 @@ final class AppModel {
             if let v = p.video {
                 Attachment(id: p.id, number: i + 1, name: "video-\(i + 1).mp4", mime: "video/mp4", size: v.data.count, width: p.width, height: p.height, durationMs: v.durationMs, poster: v.poster)
             } else {
-                Attachment(id: p.id, number: i + 1, name: "fotoğraf-\(i + 1).jpg", mime: "image/jpeg", size: p.data.count, width: p.width, height: p.height)
+                Attachment(id: p.id, number: i + 1, name: String(localized: "photo-\(i + 1).jpg"), mime: "image/jpeg", size: p.data.count, width: p.width, height: p.height)
             }
         }
         if session == Self.newChat {
@@ -399,7 +399,7 @@ final class AppModel {
         guard session == Self.newChat || store.canSend(session) else { return Self.closed }
         var m = message(to: session)
         m.voice = r.note
-        m.attachments = [Attachment(id: UUID().uuidString.lowercased(), number: 1, name: "sesli-mesaj.m4a", mime: VoiceNote.mime, size: r.data.count)]
+        m.attachments = [Attachment(id: UUID().uuidString.lowercased(), number: 1, name: String(localized: "voice-message.m4a"), mime: VoiceNote.mime, size: r.data.count)]
         if session == Self.newChat {
             startedPhotos = []
             return await start(m, files: [(m.attachments[0].id, r.data)])
@@ -584,9 +584,9 @@ final class AppModel {
     func askModels() { link.send(.modelQuery, ttl: 15) }
     func tune(_ wish: Tuning, of session: String) { link.send(.setTuning(TuningChange(sessionId: session, tuning: wish)), ttl: 60) }
 
-    static let tooLong = "Mesaj çok uzun"
-    static let closed = "Mesaj gönderilemedi"
-    static let noRoom = "Yer kalmadığı için kaydedilemedi"
+    static let tooLong = String(localized: "Message too long")
+    static let closed = String(localized: "Message not sent")
+    static let noRoom = String(localized: "Couldn't save because there's no space left")
 
     /// A message that did not get through.
     func delete(_ m: ChatMessage) {
@@ -631,7 +631,7 @@ final class AppModel {
             for _ in 0..<80 where store.state.requests[id] == nil { try? await Task.sleep(for: .milliseconds(100)) }
             guard let r = store.state.requests[id] else { return false }
             guard r.actionHash == alert.actionHash, r.risk < .high, r.takesYesNo else {
-                problem = "Soru değişti. Yeniden okuyup cevapla."
+                problem = String(localized: "The question has changed. Read it again before you answer.")
                 return false
             }
             problem = await decide(yes ? .allow : .deny, on: r)
@@ -662,7 +662,7 @@ final class AppModel {
         return link.status == .connected
     }
 
-    /// "Okundu". What was shown may not have reached the app itself.
+    /// "Read". What was shown may not have reached the app itself.
     func markRead(_ session: String, upTo: Date) {
         loadPairing()
         store.update { $0.markRead(session, upTo: Millis(upTo.timeIntervalSince1970 * 1000)) }
@@ -763,10 +763,10 @@ final class AppModel {
 
     /// Signs and sends. Returns a text for the user when it did not work, and nothing when they cancelled it themselves.
     func decide(_ answer: Answer, on shown: EraRequest) async -> String? {
-        guard let card = store.card(shown.id), card.phase.isActionable else { return "Bu soru kapandı." }
+        guard let card = store.card(shown.id), card.phase.isActionable else { return String(localized: "This question is closed.") }
         // The user must decide about exactly what was on the screen, and the screen must show what the hash covers.
-        guard card.request.actionHash == shown.actionHash else { return "Soru değişti. Yeniden okuyup cevapla." }
-        guard shown.computeActionHash() == shown.actionHash else { return "Soru doğrulanamadı. Mac'inden cevapla." }
+        guard card.request.actionHash == shown.actionHash else { return String(localized: "The question has changed. Read it again before you answer.") }
+        guard shown.computeActionHash() == shown.actionHash else { return String(localized: "Couldn't verify the question. Answer it on your Mac.") }
         guard isLive else {
             store.update { $0.decided(shown.decision(answer)) }
             return nil
@@ -819,7 +819,7 @@ final class AppModel {
         followCall()
     }
 
-    /// "Tekrar ara" on the screen of a call that was not answered.
+    /// "Call again" on the screen of a call that was not answered.
     func callAgain() {
         guard let ring = calls.ended?.ring else { return }
         closeEndedCall()
@@ -879,7 +879,7 @@ final class AppModel {
         } else if calls.ended == nil {
             isCallShown = false
         }
-        if !isActive, s.notice != nil, !s.isOutgoing || s.seconds != nil { notify("Arama kesildi", in: s.ring.sessionId, name: s.ring.callerName) }
+        if !isActive, s.notice != nil, !s.isOutgoing || s.seconds != nil { notify(String(localized: "Call dropped"), in: s.ring.sessionId, name: s.ring.callerName) }
         Task {
             try? await Task.sleep(for: .seconds(6))
             await calls.goodbye?.value
@@ -988,10 +988,10 @@ final class AppModel {
     static func pairingError(_ error: Error) -> String {
         switch error {
         case let e as KeyError: e.message
-        case RelayError.http(404): "Kodun süresi dolmuş. Mac'inde yeni kod aç."
-        case RelayError.http(429): "Çok fazla deneme oldu. Birkaç dakika sonra yeniden dene."
-        case is Keychain.Failure: "Kaydedilemedi. iPhone'u yeniden başlatıp dene."
-        default: "Mac'ine ulaşılamadı. Yeniden dene."
+        case RelayError.http(404): String(localized: "This code has expired. Get a new one on your Mac.")
+        case RelayError.http(429): String(localized: "Too many attempts. Try again in a few minutes.")
+        case is Keychain.Failure: String(localized: "Couldn't save. Restart your iPhone and try again.")
+        default: String(localized: "Couldn't reach your Mac. Try again.")
         }
     }
 

@@ -53,16 +53,16 @@ private struct CallList: View {
         .overlay {
             if calls.isEmpty {
                 ContentUnavailableView {
-                    Text("Henüz arama yok").font(.title3.bold())
+                    Text("No calls yet").font(.title3.bold())
                 } actions: {
-                    Button("Yeni arama", action: onNew).fontWeight(.semibold)
+                    Button("New call", action: onNew).fontWeight(.semibold)
                 }
             }
         }
         .scrollsToTop(.calls)
-        .tabTitle("Aramalar")
+        .tabTitle("Calls")
         .toolbar(removing: .sidebarToggle)
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Yeni arama", systemImage: "phone.badge.plus", action: onNew) } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("New call", systemImage: "phone.badge.plus", action: onNew) } }
     }
 }
 
@@ -79,7 +79,7 @@ private struct CallListRow: View {
             .buttonStyle(RowButtonStyle())
             .disabled(!row.canCall)
             .overlay(alignment: .trailing) {
-                Button("Bilgi", systemImage: "info.circle") { onInfo(row.call.sessionId) }
+                Button("Info", systemImage: "info.circle") { onInfo(row.call.sessionId) }
                     .labelStyle(.iconOnly).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(.tint)
                     .frame(width: Hit.min, alignment: .trailing).frame(maxHeight: .infinity)
                     .contentShape(.rect)
@@ -87,17 +87,17 @@ private struct CallListRow: View {
                     .accessibilityHidden(true)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityAction(named: "Bilgi") { onInfo(row.call.sessionId) }
+            .accessibilityAction(named: "Info") { onInfo(row.call.sessionId) }
             .rowInsets(vertical: CallRowView.margin)
             .listRowBackground(isInfoOpen ? Color(.tertiarySystemFill) : nil)
             .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
             .alignmentGuide(.listRowSeparatorLeading) { _ in AvatarSize.call + Space.l }
-            .swipeActions { Button("Sil", systemImage: "trash", role: .destructive, action: remove) }
+            .swipeActions { Button("Delete", systemImage: "trash", role: .destructive, action: remove) }
             .contextMenu {
-                if row.canCall { Button("Ara", systemImage: "phone", action: call) }
-                Button("Mesaj", systemImage: "message") { model.open(session: row.call.sessionId) }
+                if row.canCall { Button("Call", systemImage: "phone", action: call) }
+                Button("Message", systemImage: "message") { model.open(session: row.call.sessionId) }
                 Divider()
-                Button("Sil", systemImage: "trash", role: .destructive, action: remove)
+                Button("Delete", systemImage: "trash", role: .destructive, action: remove)
             }
     }
 

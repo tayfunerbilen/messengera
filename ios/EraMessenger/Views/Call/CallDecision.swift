@@ -96,7 +96,7 @@ private struct CallChoices: View {
     }
 }
 
-/// "2. Büyük görselli": chooses the picture on the screen.
+/// "2. Big picture": chooses the picture on the screen.
 struct PictureChoice: View {
     let note: CallNote
     let picture: String?

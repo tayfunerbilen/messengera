@@ -23,21 +23,21 @@ struct CallRecord: Codable, Hashable, Identifiable, Sendable {
 
     var isMissed: Bool { result == .missed }
 
-    /// In the chat: "Cevapsız arama", "Sesli arama · 2 dk".
+    /// In the chat: "Missed call", "Voice call · 2 min".
     var title: String {
         switch result {
-        case .missed: "Cevapsız arama"
-        case .unreachable: "Ulaşılamadı"
-        case .answered, .dismissed: seconds.map { "Sesli arama · \(CallTime.short($0))" } ?? "Sesli arama"
+        case .missed: String(localized: "Missed call")
+        case .unreachable: String(localized: "No answer")
+        case .answered, .dismissed: seconds.map { String(localized: "Voice call · \(CallTime.short($0))") } ?? String(localized: "Voice call")
         }
     }
 
     /// In the call list, below the name.
     var detail: String {
         switch result {
-        case .missed: "Cevapsız"
-        case .unreachable: "Ulaşılamadı"
-        case .answered, .dismissed: (isOutgoing ? "Giden" : "Gelen") + (seconds.map { " · \(CallTime.short($0))" } ?? "")
+        case .missed: String(localized: "Missed")
+        case .unreachable: String(localized: "No answer")
+        case .answered, .dismissed: (isOutgoing ? String(localized: "Outgoing") : String(localized: "Incoming")) + (seconds.map { " · \(CallTime.short($0))" } ?? "")
         }
     }
 }
@@ -63,14 +63,16 @@ extension CallRecord {
 }
 
 enum CallTime {
-    /// "45 sn", "2 dk", "1 sa 5 dk"
+    /// "45 sec", "2 min", "1 hr 5 min"
     static func short(_ seconds: Int) -> String {
         switch seconds {
-        case ..<60: "\(seconds) sn"
-        case ..<3600: "\(seconds / 60) dk"
-        default: "\(seconds / 3600) sa" + (seconds % 3600 >= 60 ? " \(seconds % 3600 / 60) dk" : "")
+        case ..<60: String(localized: "\(seconds) sec")
+        case ..<3600: minutes(seconds / 60)
+        default: hours(seconds / 3600) + (seconds % 3600 >= 60 ? " " + minutes(seconds % 3600 / 60) : "")
         }
     }
+    private static func minutes(_ n: Int) -> String { String(localized: "\(n) min") }
+    private static func hours(_ n: Int) -> String { String(localized: "\(n) hr") }
 
     /// On the call screen: "0:12".
     static func clock(_ seconds: Int) -> String {

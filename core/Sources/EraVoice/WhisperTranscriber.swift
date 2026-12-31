@@ -29,7 +29,11 @@ public struct WhisperTranscriber: Transcriber {
     }
 
     /// Written like the text we want back: Whisper copies spelling and punctuation from its prompt.
-    static let vocabulary = "Yazılımcı konuşuyor. Commit'i, commit'ler, push, build, branch'i, main'e, pull request, merge, deploy, API, env, backend, frontend, "
+    static var vocabulary: String {
+        tx("A developer is talking. Commit it, commits, push, build, branch, main, pull request, merge, deploy, API, env, backend, frontend, migration, production, staging, component, refactor, header, footer, localhost, logs.",
+           tr: turkishVocabulary)
+    }
+    private static let turkishVocabulary = "Yazılımcı konuşuyor. Commit'i, commit'ler, push, build, branch'i, main'e, pull request, merge, deploy, API, env, backend, frontend, "
         + "migration, production'a, staging'e, component, refactor, header, footer, local'de, log'lar."
 
     /// Brings the model into the file cache, so the first real answer is not the slow one.
@@ -61,7 +65,7 @@ public struct WhisperTranscriber: Transcriber {
         // A recording takes the server a fraction of a second. When it does not answer in a few, `whisper-cli` still has time.
         if let server, let text = try? await server.text(of: wav, prompt: prompt, timeout: 6) { return text }
         try Task.checkCancellation()
-        return try await Tool.run(whisperPath, ["-m", modelPath, "-l", "tr", "-nt", "--no-prints", "-t", "8", "--prompt", prompt, wav.path], timeout: timeout)
+        return try await Tool.run(whisperPath, ["-m", modelPath, "-l", Language.current.rawValue, "-nt", "--no-prints", "-t", "8", "--prompt", prompt, wav.path], timeout: timeout)
     }
 
     static func prompt(terms: [String]) -> String {
@@ -86,16 +90,22 @@ public struct WhisperTranscriber: Transcriber {
         "bir sonraki videoda", "sonraki videoda gorus", "gorusmek uzere", "hosca kalin", "hoscakalin", "sesli betimleme", "ceviri ve altyazi", "seslendiren",
         "thanks for watching", "thank you for watching", "subtitles by", "amara org",
     ]
+    private static let englishInventions = [
+        "please subscribe", "like and subscribe", "subscribe to my channel", "subscribe to the channel", "forget to subscribe", "in the next video", "in the next one", "see you next video", "captions by", "transcribed by", "transcription by", "subtitles made by",
+        "thanks for listening", "thank you for listening", "copyright", "www",
+    ]
     /// Harmless as part of an answer, meaningless alone.
     private static let emptyAlone: Set<String> = ["tesekkurler", "tesekkur ederim", "sagolun", "mk", "m k", "altyazi m k", "you", "thank you", "bye"]
+    private static let englishEmptyAlone = emptyAlone.union(["thank you very much", "thank you so much", "thank you thank you", "bye bye", "so", "the", "oh", "a"])
 
     private static func isHallucination(_ words: [String]) -> Bool {
         let joined = words.joined(separator: " ")
+        if Language.current == .en, englishEmptyAlone.contains(joined) || words.count <= 12 && englishInventions.contains(where: { joined.contains($0) }) { return true }
         return emptyAlone.contains(joined) || inventions.contains { joined.contains($0) } && words.count <= 12
     }
 
     private static func isEcho(_ words: [String], of prompt: String) -> Bool {
-        if words.starts(with: ["yazilimci", "konusuyor"]) { return true }
+        if words.starts(with: ["yazilimci", "konusuyor"]) || words.starts(with: ["a", "developer", "is", "talking"]) { return true }
         // Four words in exactly the prompt's order are nobody's answer.
         guard words.count >= 4 else { return false }
         return " \(Text.words(prompt).joined(separator: " ")) ".contains(" \(words.joined(separator: " ")) ")
@@ -108,6 +118,8 @@ public struct WhisperTranscriber: Transcriber {
 
     /// Fixes English terms that Whisper writes the Turkish way.
     static func repairTerms(_ text: String, context: String = "") -> String {
+        // In English these are words of their own.
+        if Language.current == .en { return Text.replace(text, "\\b([Cc])omit(s|ted|ting)?\\b", "$1ommit$2") }
         var t = text
         // "komite" is also a Turkish word, so it needs something about version control nearby.
         let folded = Text.folded(t + " " + context)
@@ -150,6 +162,8 @@ enum Vocabulary {
         if w.count > 11, w.contains(where: \.isNumber) { return false }
         let hasCapital = w.first!.isUppercase && !isFirst
         let isCompound = w.dropFirst().contains { $0.isUppercase } || Text.matches(w, "^\\w+[._-]\\w+$")
+        if Language.current == .en { return (hasCapital || isCompound) && !w.contains(where: { "'’".contains($0) }) }
+        // Between Turkish words.
         let isEnglish = Text.matches(w.lowercased(), "[wxq]|sh|th|ck|oo|ee")
         return hasCapital || isCompound || isEnglish
     }

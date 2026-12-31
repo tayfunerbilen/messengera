@@ -9,7 +9,7 @@ struct AllPinsView: View {
     var body: some View {
         List(thread.pinned.reversed()) { PinnedRow(message: $0, session: thread.id, onOpen: onOpen) }
             .onCanvas()
-            .navigationTitle("Sabitlenen mesajlar")
+            .navigationTitle("Pinned messages")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: thread.pinned.isEmpty) { if thread.pinned.isEmpty { dismiss() } }
     }
@@ -33,8 +33,8 @@ private struct PinnedRow: View {
             }
             .contentShape(.rect)
         }
-        .swipeActions { Button("Kaldır", systemImage: "pin.slash", action: unpin).tint(.swipeOrange) }
-        .contextMenu { Button("Sabitlemeyi kaldır", systemImage: "pin.slash", action: unpin) }
+        .swipeActions { Button("Unpin", systemImage: "pin.slash", action: unpin).tint(.swipeOrange) }
+        .contextMenu { Button("Unpin message", systemImage: "pin.slash", action: unpin) }
     }
 
     private func unpin() { model.setPinned(false, message: message.id, in: session) }

@@ -32,9 +32,9 @@ struct ChatsView: View {
             } else if let found {
                 // The rows themselves are today's: a chat that was read meanwhile has no number any more.
                 let rows = model.store.rows.filter { found.chats.contains($0.id) }
-                if !rows.isEmpty { Section("Sohbetler") { chats(rows) } }
+                if !rows.isEmpty { Section("Chats") { chats(rows) } }
                 if !found.messages.isEmpty {
-                    Section("Mesajlar") {
+                    Section("Messages") {
                         ForEach(found.messages) { hit in
                             Button { model.open(session: hit.chat, at: hit.id) } label: { SearchHitView(hit: hit, query: found.query) }
                                 .selectionDisabled()
@@ -58,19 +58,19 @@ struct ChatsView: View {
             let hits = await model.store.search(query)
             if !Task.isCancelled { found = Found(query: query, chats: Set(hits.chats.map(\.id)), messages: hits.messages) }
         }
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Ara")
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .renameAlert($renaming) { model.rename($0.id, to: $1) }
         .scrollsToTop(.chats)
-        .tabTitle("Sohbetler")
+        .tabTitle("Chats")
         // Both columns always stay, so the button would do nothing.
         .toolbar(removing: .sidebarToggle)
         .toolbar {
             if model.starts.isPossible {
-                ToolbarItem(placement: .primaryAction) { Button("Yeni sohbet", systemImage: "plus") { model.open(session: AppModel.newChat) } }
+                ToolbarItem(placement: .primaryAction) { Button("New chat", systemImage: "plus") { model.open(session: AppModel.newChat) } }
             }
         }
         .task(id: model.link.problem) {
-            // Otherwise every opening of the app would flash "Bağlanıyor…".
+            // Otherwise every opening of the app would flash "Connecting…".
             if model.link.problem != nil { try? await Task.sleep(for: .seconds(1)) }
             if !Task.isCancelled { problem = model.link.problem }
         }
@@ -90,14 +90,14 @@ struct ChatsView: View {
     /// The Mac has not told yet which chats there are.
     private var isLoading: Bool { model.store.rows.isEmpty && model.store.macName.isEmpty }
 
-    /// While the chats are loading a spinner says the same as "Bağlanıyor…".
+    /// While the chats are loading a spinner says the same as "Connecting…".
     private var line: ConnectionProblem? { problem == .refused || isLoading && problem == .connecting ? nil : problem }
 
     @ViewBuilder private func empty(_ query: String) -> some View {
         if !query.isEmpty {
             if let found, found.query == query, found.chats.isEmpty, found.messages.isEmpty {
                 // Not `.search`: that one adds advice.
-                ContentUnavailableView("“\(query)” için sonuç yok", systemImage: "magnifyingglass")
+                ContentUnavailableView("No results for “\(query)”", systemImage: "magnifyingglass")
             }
         } else if isLoading {
             if model.link.problem == nil || model.link.problem == .connecting { ProgressView() }
@@ -132,25 +132,25 @@ private struct ChatListRow: View {
             // The system's own would be the accent colour, on which half of the row cannot be read.
             .listRowBackground(isBesideChat || isOpen ? Color(.systemBackground).overlay(Color(isOpen ? .tertiarySystemFill : .clear)) : nil)
             .swipeActions(edge: .leading) {
-                readButton(row.isUnread ? "Okundu" : "Okunmadı").tint(.brand)
-                pinButton(row.isPinned ? "Kaldır" : "Sabitle", action: pin).tint(.swipeOrange)
+                readButton(row.isUnread ? "Read" : "Unread").tint(.brand)
+                pinButton(row.isPinned ? "Unpin" : "Pin", action: pin).tint(.swipeOrange)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 // Not `role: .destructive`: the row would vanish before the user has confirmed.
-                Button("Sil", systemImage: "trash") { deleting = row }.tint(.red)
-                Button(row.isMuted ? "Sesi aç" : "Sessiz", systemImage: row.isMuted ? "bell" : "bell.slash") {
+                Button("Delete", systemImage: "trash") { deleting = row }.tint(.red)
+                Button(row.isMuted ? "Unmute" : "Mute", systemImage: row.isMuted ? "bell" : "bell.slash") {
                     if row.isMuted { model.mute(row.id, until: nil) } else { isMuting = true }
                 }
                 .tint(.swipeIndigo)
             }
             .contextMenu {
-                readButton(row.isUnread ? "Okundu işaretle" : "Okunmadı işaretle")
-                pinButton(row.isPinned ? "Sabitlemeyi kaldır" : "Sabitle", action: pin)
+                readButton(row.isUnread ? "Mark as read" : "Mark as unread")
+                pinButton(row.isPinned ? "Unpin chat" : "Pin chat", action: pin)
                 MuteMenu(isMuted: row.isMuted) { model.mute(row.id, until: $0) }
                 callButton
                 renameButton
                 Divider()
-                Button("Sil", systemImage: "trash", role: .destructive) { deleting = row }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = row }
             }
             // The others come from the swipes.
             .accessibilityActions {
@@ -158,9 +158,9 @@ private struct ChatListRow: View {
                 renameButton
             }
             .deleteChatDialog($deleting) { model.delete(chat: $0.id) }
-            .confirmationDialog("Sessize al", isPresented: $isMuting, titleVisibility: .visible) {
+            .confirmationDialog("Mute notifications", isPresented: $isMuting, titleVisibility: .visible) {
                 MuteChoices { model.mute(row.id, until: $0) }
-                Button("Vazgeç", role: .cancel) {}
+                Button("Cancel", role: .cancel) {}
             }
     }
 
@@ -177,16 +177,16 @@ private struct ChatListRow: View {
     private func pin() { model.setPinned(!row.isPinned, chat: row.id) }
 
     private var callButton: some View {
-        Button("Ara", systemImage: "phone") { model.call(row.id) }.disabled(!row.canCall && model.calls.call == nil)
+        Button("Call", systemImage: "phone") { model.call(row.id) }.disabled(!row.canCall && model.calls.call == nil)
     }
 
-    private var renameButton: some View { Button("Adı değiştir…", systemImage: "pencil") { renaming = row } }
+    private var renameButton: some View { Button("Rename…", systemImage: "pencil") { renaming = row } }
 }
 
 private struct RefusedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Mac'inle bağlantı kesildi")
+            Text("Your Mac was disconnected")
             ReconnectButton()
         }
         .listRowSeparator(.hidden, edges: .top)
@@ -199,13 +199,13 @@ private struct EmptyChats: View {
 
     var body: some View {
         ContentUnavailableView {
-            Text("Henüz sohbet yok").font(.title3.bold())
+            Text("No chats yet").font(.title3.bold())
         } description: {
             // In large text the line would end after the stroke.
             if canStart {
-                Text("Yukarıdaki + ile başlat")
+                Text("Tap + above to start one")
             } else {
-                Text(typeSize.isAccessibilitySize ? "Claude'a\n**/callme on** yaz" : "Claude'a **/callme on** yaz")
+                Text(typeSize.isAccessibilitySize ? "Type\n**/callme on** in Claude" : "Type **/callme on** in Claude")
             }
         }
     }

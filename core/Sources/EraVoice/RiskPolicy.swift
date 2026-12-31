@@ -316,13 +316,14 @@ enum WordRisk {
 
     /// "İstersen sonra silersin", written by the agent: the user may do it, nobody is about to. "Silebilirsin" and "silip doldururum" stay.
     static func withoutUsersPart(_ text: String) -> String {
-        Text.replace(text, "(?i)\\b(istersen|dilersen)( (?!ve\\b|ile\\b|\\w+[iıuü](p|m)\\b)\\w+){0,3} (?!\\w*[ea]bilirsin)\\w+[eaıiuü]rs[iıuü]n([iıuü]z)?\\b", "")
+        let text = Text.replace(text, "(?i)(\\bif you('d)? (want|like|prefer)( to)?,? )?\\byou (can|could|may|might want to) (?!see\\b)[^.,;:!?\\n]{0,80}?\\b(later|yourself|any ?time|at some point|if you('d)? (want|like|prefer))\\b", "")
+        return Text.replace(text, "(?i)\\b(istersen|dilersen)( (?!ve\\b|ile\\b|\\w+[iıuü](p|m)\\b)\\w+){0,3} (?!\\w*[ea]bilirsin)\\w+[eaıiuü]rs[iıuü]n([iıuü]z)?\\b", "")
     }
 
     /// A short "Göndereyim mi?" after a sentence about an e-mail or a post.
     static func sendsWhatWasDescribed(prompt: String, everything: String) -> Bool {
-        Text.matches(withoutScreenParts(Text.folded(Text.sentences(prompt).last ?? prompt)), "^\\W*(\\w+\\W+){0,2}(\(want("gonder|yoll[au]|ilet|paylas"))|\(throwOrSend))(\\W+\\w+){0,4}\\W*$")
-            && Text.matches(Text.folded(everything), "\\b(\(outgoing)|mesaj|\(networks))")
+        Text.matches(withoutScreenParts(Text.folded(Text.sentences(prompt).last ?? prompt)), "^\\W*(\\w+('\\w+)?\\W+){0,6}(send|post|share|publish|forward|email) (it|this|that|them|these|those|all)\\b(\\W+\\w+){0,4}\\W*$|^\\W*(\\w+\\W+){0,2}(\(want("gonder|yoll[au]|ilet|paylas"))|\(throwOrSend))(\\W+\\w+){0,4}\\W*$")
+            && Text.matches(Text.folded(everything), "\\b(\(outgoing)|mesaj|messages?\\b|replies|reply|invoices?|invit\\w+|newsletter|proposals?|quotes?|contracts?|tweet|post\\b|\(networks))")
     }
 
     /// "Kullanılmayan 3 tablo var. Kaldıralım mı?": the verb stands alone or with a stand-in such as "bunları" or "eskileri", the object in another sentence.
@@ -356,6 +357,8 @@ enum WordRisk {
         let things = "files?|folder|director|table|record|data|dosya|klasor|tablo|kayit|veri"
         // "Şifreyi form ile gönder" and "şifreler formla gönderilecek" are not about a form.
         let means = "\\w+(y[iu]|l[ea]r[iu]?)\\W{1,3}(\(screen))(l[ea]\\b|\\W{1,3}(ile|uzerinden|olarak|icinde)\\b)"
+        // "The delete function", "your remove handler": with an article it is the name of a thing.
+        let sentence = Text.replace(sentence, "\\b(the|a|an|your|our|my|this|that|another) (\(verb)) (function|method|handler|confirmation|option|action|flow|route|call|logic|state|label|key|row|column|command|feature|test)s?\\b", "$1")
         return Text.replace(sentence, "\\b(?!\(means))((\(verb))\\W{1,3}(\(button))|(\(noun))\\W{1,3}(\(screen)))\\w*+(?!\\W+(\(things)))", "")
     }
 
@@ -420,7 +423,7 @@ enum WordRisk {
         let filler = "simdi|hemen|once|peki|o|zaman|ben|artik|istersen|isterseniz|da|de|tamamen|topluca|birlikte|tek|seferde|ister|misin|onlari|bunlari|sunlari|onu|bunu|sunu|\\d+|ikisini|ucunu|dordunu|besini"
             + "|(eski|gereksiz|fazla(lik)?|bos|kullanilmayan|kullanilmamis|kalan|diger|artan|olan|silinen|biten)(l[ea]r)?s?[iu](ni)?|(eski|gereksiz|bos|kullanilmayan)"
         return "^\\W*((\(filler))\\W+){0,5}(\(want("kaldir|temizl[ei]|bosalt|sifirl[ai]|resetl[ei]|ucur|dusur|(yok|imha|drop|reset) e[dt]")))(\\W+(m[iu]\\w*|\(filler)|onayliyor|musun|uygun|olur|tamam)){0,5}\\W*$"
-            + "|\\b(remove|clear|clean up|get rid of|reset|discard) (them|it|these|those|this|all)( (all|now|too))?\\W*$"
+            + "|\\b(remove|clear|clean up|get rid of|reset|discard) (them|it|these|those|this|all|both)( (all|now|too))?\\W*$|\\b(remove|clear|drop|empty|wipe|trash) (them|these|those|all|both)( (of )?(them|these|those|all|now|too))*\\W*$"
     }()
     private static let secrets = "sifre|parola|password|(?<!design )token|secret|credential|api key|private key|(api|gizli|erisim|ssh|ozel) anahtar|kimlik bilgi|giris bilgi"
     private static let secretList = "\\b(\(secrets))\(anyForm)\(space)liste(ler|si|leri)?(n?i)?\\b\(gap(3))\(want("ver"))"
@@ -451,16 +454,18 @@ enum WordRisk {
         "(?<!\\b(console|debug|print)[ .])" + about("log|gecmis", whole, 3, want("temizl[ei]|bosalt|sifirl[ai]|ucur")) + "|\\b(hepsi(ni)?|her sey(i|ler)?|tumu(nu)?|tamami(ni)?)\(gap(1))(\(clearing))",
         "\\b(yok|imha) e[dt](\(endings)|\(nounEndings))?\\b|\\bcope (\(throwOrSend)|\(want("tasi|gonder|yoll[au]")))|\\bcop kutusu\\w*\(gap(2))(\(throwOrSend)|\(want("tasi|bosalt")))|\\bdisk\\w*('\\w+)?\(gap(1))\(want("formatl[ai]|bicimlendir"))",
         "\\bkalici olarak\(gap(1))(kaldir|kapat|temizl|yok|gid|kaybol)|\\bgeri (alinamaz|getirilemez|donusu (yok|olma))|\\bveri kaybi (olur|olacak|olabilir|yasan|riski)|\\birreversibl\\w+|\\b(can't|cannot|can not) be undone",
-        "\\b(delete|deletes|deleting|deletion|erase|erasing|wipe|purge|destroy)\\b|\\btruncate (table|the)\\b|\\bdrop(ping)? (the )?(\\w+ )?(table|database|column|schema|collection)|\\bdrop('?la\\w*| e[dt]\\w*)",
+        "\\b(delete|deletes|deleting|deletion|erase|erasing|wipe|purge|destroy)\\b|\\btruncate (table|the)\\b|\\bdrop(ping)? (the )?(\\w+ ){0,3}(tables?|database|column|schema|collection)|\\bdrop('?la\\w*| e[dt]\\w*)",
         "\\bdiscard(ing)? (\\w+ ){0,3}(changes|work|edits|commits?|files?|branch\\w*|stash\\w*)\\b(?!\\W{1,3}(button|icon|dialog|modal|label))|\\bterminat(e|ing) (\\w+ ){0,3}(servers?|instances?|services?|databases?|containers?|deployments?|environments?|clusters?|accounts?)\\b",
         "\\b(be|being|get|getting) (\\w+ )?(deleted|erased|wiped|purged|destroyed|dropped|discarded|terminated)\\b|(?<!\\b(\(englishParts))s? (in|on|of|from|around|under|above|below) the )\\b(files?|folders?|tables?|data|database|branch\\w*|users?|records?|accounts?|backups?|bucket|rows?)( (?!(\(englishParts))s?\\b)\\w+){0,2} (be|being) (\\w+ )?(removed|cleared|emptied|reset|cleaned)\\b",
         "\\b(remov(e|ing)|clear(ing)?|clean(ing)? up|reset(ting)?|empty(ing)?|get rid of) (the |all |old |these |this )*(\\w+ )?(files?|folders?|director\\w+|tables?|data|database|branch\\w*|users?|records?|accounts?|backups?|bucket|rows?)\\b",
         "\\brm\\s+[-\\w./~*]|\\bgit clean -|\\bbranch -d\\b|\\bdropdb\\b|\\b(migrate|db|database)[ :](reset|fresh|drop|wipe)\\b",
+        "\\b(remov(e|es|ing)|clear(s|ing)?|clean(ing)? (up|out)|reset(s|ting)?|empt(y|ies|ying)|get(ting)? rid of|nuk(e|ing)|trash(ing)?|throw(ing)? (away|out)) ((the|all|old|these|this|those|your|our|my|every|any|both|unused|of) )*([\\w'-]+ )?([\\w'-]+ )?(files?|folders?|director(y|ies)|tables?|databases?|branch(es)?|users?|records?|accounts?|backups?|buckets?|customers?|repo(sitory|s)?|volumes?|containers?|servers?|stash(es)?)\\b(?! (\(englishParts)|page|screen|name|field|list|view|menu|style|width|height)s?\\b)",
+        "\\b(shut(ting)?|tak(e|ing)|bring(ing)?|tear(ing)?) (it |them |((the|our|your) )?(\\w+ )?(site|server|service|database|app|environment|cluster|deployment)s? )?down( (the|our|your) (\\w+ )?(site|server|service|database|app|environment|cluster|deployment)s?)?\\b(?<!\\b(shutting|shut|taking|take|bringing|bring|tearing|tear) down)|\\b(shut|take|tear)(ting|ing)? down (the|our|your) (\\w+ )?(site|server|service|database|environment|cluster|deployment)s?\\b|\\boverwrit(e|ing) (the |all |your |our |existing |remote |production )*(\\w+ )?(files?|data|database|tables?|backups?|branch|history)\\b",
         // Rewriting history.
         "force[- ]?push|\\bpush\\w*('\\w+)?\\W+force\\b|push (-f|--force)|--force(?![\\w-])|\\bforce'?la\\w*|reset\\W+hard|hard reset|zorla (push|gonder)|gecmis\\w* (yeniden yaz|degistir)|(rewrit|overwrit)\\w+ (the )?(git |remote )?history",
         "\\b(gecmis|main|master|branch|commit)\(whole)\(gap(2))\(want("ez"))",
         // Publishing and going live.
-        want("yayi[nm]l[ai]"), "\\byayina \(want("al|cik|ver|gir|sok|koy"))|\\byayindan \(want("al|cek|kaldir"))|\\bpublish(ing)?\\b|\\b(be|being) (published|deployed|released)\\b|\\bgo(ing)? live\\b|\\bship it\\b|\\brelease (it|the|this|now|a new|v?\\d)",
+        want("yayi[nm]l[ai]"), "\\byayina \(want("al|cik|ver|gir|sok|koy"))|\\byayindan \(want("al|cek|kaldir"))|\\bpublish(ing)?\\b|\\b(be|being) (published|deployed|released)\\b|\\bgo(ing)? live\\b|\\bship(ping)? (it|this|that|them|the \\w+|v?\\d[\\d.]*)\\b(?! (to|on|in) (staging|preview))|\\broll(ing)? (it|this|them) out\\b|\\broll(ing)? out (the|a|this|v?\\d)|\\blaunch(ing)? (the |our |your )?(new )?(site|website|campaign|store|product)\\b|\\bmak(e|ing) (it|this|them|the \\w+) public\\b|\\brelease (it|the|this|now|a new|v?\\d)",
         "\\b(surum\(whole)|release('\\w+)?) \(want("cik|cikar"))|\\b(repo|depo|proje)\\w*('\\w+)?\(gap(2))(public|herkese acik)\\b|\\b(uygulama|surum|build)\\w*('\\w+)?\(gap(2))incelemeye \(want("gonder"))|\\b(make|making) (the |this )?repo\\w* public",
         "\\bd[ei]ploy\\w*('\\w+)? (islem\\w* |surec\\w* )?(\(want("e[dt]|al|yap|cik|gec|basl[ai]|baslat|calistir|gonder"))|\(throwOrSend))|\\bdeploy'?l[ai](\(endings))?\\b|\\bdeploy (to|it|this|now)\\b|\\b(will|i'll|let me|should i|shall i|can i|going to) deploy\\b|--prod\\b",
         "\(live)\(gap(3))(\(goLive))|\(want("al|cik|gonder|gec|aktar|yukl[eu]"))\(space)(m[iu]\(space))?\(live)|\\b(push|merge|ship|move|roll) (\\w+ ){0,3}to (prod|production|live)\\b|\\b((push|ship|put|take|bring|roll) (\\w+ ){1,3}|make (it|this|that|the \\w+) )live(?=\\s*([.,;:?!)]|$|(now|today|tonight|tomorrow|and|on|to|for|at)\\b))",
@@ -470,6 +475,7 @@ enum WordRisk {
         "\\b(para\(whole)(?! birim)|kart(tan|indan|imdan|inizdan|larindan))\(gap(3))\(want("gonder|transfer e[dt]|yatir|cek|yoll[au]|aktar|ode"))|\\b(havale|eft)\(anyForm)|\\b(para|banka) transfer\(whole) (islem\\w* )?\(want("yap|baslat|onayl[ai]"))|\\biade\(whole) (islem\\w* )?\(want("e[dt]|yap|baslat|onayl[ai]"))|\\bfatura\\w*\(gap(1))\(want("kes"))|\\bbagis yap|\\bsiparis\(whole) \(want("ver|onayl[ai]|gec|iptal e[dt]"))",
         "(\\b(tl|lira|dolar|euro|usd|eur)\\w*('\\w+)?|[₺$€]\\s?\\d[\\d.,]*)\(gap(3))\(want("cek|ode|tahsil e[dt]|gonder|yatir|aktar|yoll[au]|harc[ai]|transfer e[dt]"))|\\b(tl|lira|dolar|euro) (tutuyor|tutacak|karsiliginda)|\(want("al|kiral[ai]|baslat|yukselt")) m[iu]\\W+(\\w+\\W+){0,2}\\d[\\d.,]* (tl|lira|dolar|euro)",
         "\\babone \(want("ol|e[dt]"))|\\baboneli[kg]\\w*\(gap(1))\(want("iptal e[dt]|baslat|yenil[ei]"))|\\b(purchase|buy|refund|pay (for|the|it|them)|charge the|transfer (the )?(money|funds)|make (a|the) payment)\\b",
+        "\\bpay(ing)? (\\w+ ){0,3}(invoices?|bills?|subscription|\\d)|\\bcharg(e|ing) (your|my|their|his|her|our|every|all|customers?|\\W?\\d)|\\b(spend|pay|charge|wire|transfer|refund)\\w* (\\w+ ){0,3}([$€£]\\s?\\d|\\d[\\d.,]* (dollars|euros|pounds|bucks|usd|eur))|\\b(cancel|renew|start|upgrade)(ing)? (the |your |my |our )?(\\w+ )?(subscription|membership)\\b|\\bplac(e|ing) (the|an|your) order\\b",
         // Messages to other people.
         "\\b(\(outgoing))\\w*('\\w+)?\(far(6))(\(want("gonder|yoll[au]|ilet"))|\(throwOrSend)|\\bgonderim\\w* \(want("yap|baslat|basl[ai]")))|\(want("gonder|yoll[au]|ilet"))\(space)(\\w+\(space))?(\(outgoing))|\\b(\(outgoing))(\(marked)\(gap(3))|\(whole)\(space))\(want("paylas"))|\\b(\(outgoing))\(whole) (\\w+ )?\(goes)|\\b(\(outgoing)|duyuru|tweet|(?<!\\b(hata|commit|uyari|log|basari) )mesaj)\(whole)(\(space)(?!\(parts)|(saga|sola|ortaya)\\b)\\w+('\\w+)?){0,3}\(space)\(goes)|\\b(mail|sms|e-?posta)('?i)? at\\b(?! ((the|a|an|top|bottom|mobile)\\b|\\d))",
         "(?<!\\b(hata|commit|uyari|log|basari)\\W{1,2})\\bmesaj\\w*('\\w+)?\(gap(3))(\(want("gonder|yoll[au]|ilet"))|\(throwOrSend))",
@@ -477,6 +483,7 @@ enum WordRisk {
         "\\bsend(ing)? (the |an? |this |out )*(\\w+ ){0,3}(e-?mails?|mails?|messages?|invoices?|invit\\w+|newsletter)\\b|\\b(email|mail) (the|an?|this|it)( \\w+){0,4} to\\b|\\b(email|message) (them|him|her|the (customer|client|user)s?)\\b|\\b(e-?mails?|messages?|invoices?|invit\\w+|newsletter)( \\w+){0,3} (be|being) sent\\b",
         "\\btweet\\w*('\\w+)?\(gap(3))(\(want("gonder|paylas|yoll[au]"))|\(throwOrSend))|\\btweetl[ei](\(endings))?\\b|\\btweet (it|this|about|that)\\b|\\bpost(ing)? (\\w+ ){0,3}(to|on) (\(networks))",
         "\\b((\(networks))\\w*('\\w+)?|x'\\w+)\(gap(4))(\(want("paylas|gonder|yoll[au]|ilet"))|\(throwOrSend)|\\bpaylasim\\w* \(want("yap")))|\\b(slack|whatsapp|telegram|discord|linkedin|twitter|instagram)'?[dt][ea]n\\b\(gap(2))\(want("yaz"))|\\b(\(networks)|x)'?(y?[ea]|[dt][ea])\\b\(gap(4))(\(want("gonder|yaz|yukl[eu]|cik|yoll[au]"))|\(throwOrSend))|\(want("paylas|gonder|yaz|yukl[eu]"))\(space)(\(networks))",
+        "\\b(send|sending|forward|forwarding) ([\\w'-]+ ){1,5}to (the |our |all |all of |your |my |every )*(\\w+ )?(customers?|clients?|users?|subscribers?|everyone|everybody|team|press|investors?|members?|list|boss|recruiters?|candidates?)\\b|\\b(reply|respond)(ing)? to (the |our |your |a |all )*(customers?|clients?|users?|e-?mails?)\\b|\\b(notify|notifying|announc(e|ing)) (\\w+ ){0,3}(customers?|clients?|users?|subscribers?|everyone|everybody)\\b",
         // Handing out secrets.
         "(^|\\W)\\.env\\b\(gap(4))(\(handOut)|\(want("yukl[eu]|ver")))",
         about(secrets, anyForm, 3, handOut) + "|\\b(\(secrets))(\(marked)\(gap(3))\(want("yukl[eu]|yaz|ver|sifirl[ai]"))|\(whole)\(gap(2))\(want("veril")))|\(secretList)",
@@ -505,6 +512,10 @@ enum WordRisk {
 
     /// Somewhere the agent waits for a "go": "Devam edeyim mi?", "Ne yapayım?", "Onayını bekliyorum.", "İstersen silebilirim."
     static func asksForGoAhead(_ text: String) -> Bool {
+        if Text.sentences(Text.folded(text)).contains(where: { s in
+            s.contains("?") && Text.matches(s, "\\b(want|like|need) me to\\b|\\b(want|like) us to\\b|\\b(all good|sounds? (good|great|fine|right|ok(ay)?)|good to go|happy with|on board|okay with|ok with|mind if|alright (to|if)|safe to|good to)\\b|\\bshould (it|this|that) (go|be)\\b|\\byes or no\\b")
+                || Text.matches(s, "\\b(i('ll| will| can)) [^?]*\\b(if you('d| would)? (want|like|say so|agree|prefer)|when you('re| are) (ready|happy)|once you)\\b|\\b(just )?say (the word|so|yes|go)\\b|\\bgive me the (go|green light|word|ok)|\\b(your call|up to you|ready when you are|green light|sign[- ]?off|go-ahead)\\b")
+        }) { return true }
         let mine = "\\w{2,}(ayim|eyim|alim|elim|abilirim|ebilirim|arim|erim|irim|urum|iyorum|uyorum|acagim|ecegim)"
         return Text.sentences(Text.folded(text)).contains { s in
             s.contains("?") && Text.matches(s, "\\b\\w{2,}(ayim|eyim|alim|elim)\\b|\\b(yap|et|gonder|sil|kur|al|bas|ac|kapat|gec|basla)\\w*m[iu] ister|\\bister mi(sin|siniz)\\b|\\b(uygun|tamam|olur) m[iu]\\b|\\b(should|shall|can|may) (i|we)\\b|\\bdo you want\\b|\\bok(ay)? (to|if)\\b|\\bgo ahead\\b|\\bready\\b|\\bproceed\\b|\\bobjections?\\b|\\bsound (good|ok(ay)?)\\b|\\bcontinue\\b")
@@ -522,15 +533,20 @@ enum WordRisk {
         return !questions.isEmpty && questions.allSatisfy {
             Text.matches($0, "\\b(begen\\w*|calis(iyor|ti)\\w*|takil(iyor|di)\\w*|donuyor\\w*|nasil|gor(un)?uyor\\w*|gor(un)?(ebil|du)\\w*|duy(uyor|abil|du)\\w*|(aciliyor|acildi|geliyor|geldi|kesiliyor|kesebil\\w*|gidiyor|oluyor|oldu)\\w*|(hizli|yavas|okunakli|anlasilir|rahat) m[iu]\\w*|memnun\\w*|denedin|deneyebildin|fark et\\w*)\\b")
                 || Text.matches($0, "\\b(does (it|that|this)|is (it|that|this) (working|fast|slow)|how (does|is|was|do you like)|do you like|(can|could|did|do) you (see|hear|notice|try|like))\\b")
+                || Text.matches($0, "\\b(did (it|that|this) (work|help|fix)|are you (seeing|happy|able)|how('s| is| are| did| does| was)|(is|are) (\\w+ ){1,4}(working|loading|visible|readable|fast enough|slow|clear|loud enough)|(does|do) (\\w+ ){1,4}(work|look|feel|sound|load|stutter|lag))\\b")
         }
     }
 
     static func changes(_ prompt: String) -> Bool {
-        Text.matches(Text.folded(prompt), "\\b(gonder|commit|push|merge|kur(ayim|ulsun|alim)|install|yukle|migration|calistir|restart|yeniden baslat|send|submit|rebase|iptal|onayliyor)")
+        if Language.current == .en, Text.matches(Text.folded(prompt), "\\b(run|restart|start|stop|update|upgrade|downgrade|appl(y|ied)|cancel|migrate|share|post|ship|change|switch|replace|go ahead|proceed|continue)\\b") { return true }
+        return Text.matches(Text.folded(prompt), "\\b(gonder|commit|push|merge|kur(ayim|ulsun|alim)|install|yukle|migration|calistir|restart|yeniden baslat|send|submit|rebase|iptal|onayliyor)")
     }
 
     /// A spoken instruction that would start something risky. Prohibitions do not count.
     static func isRiskyInstruction(_ text: String) -> Bool {
+        if Lexicon.isEnglish(text) { return actions(English.withoutProhibitions(text)) }
+        // An English sentence in a Turkish call: "Drop the table, some rows are left."
+        if Text.language(of: text) == .en, actions(English.withoutProhibitions(text)) { return true }
         let words = Text.folded(text).split(whereSeparator: \.isWhitespace)
         let kept = words.indices.map { i in
             let word = words[i].trimmingCharacters(in: .punctuationCharacters)
@@ -555,11 +571,31 @@ enum WordRisk {
     /// Stems whose presence in an interpretation, but not in the user's words, means the model invented a danger or a consent.
     /// `mayRename`: "siliyorum" for what the text calls "kaldırmak" is no invention.
     static func invented(in instruction: String, notIn transcript: String, mayRename: Bool = false) -> Bool {
+        if Language.current == .en { return inventedInEnglish(instruction, transcript, mayRename) }
         // "Göndermeden önce" only says when; nobody orders the sending with it.
         var a = Text.replace(Text.folded(instruction), "\\w+m[ea]d[ea]n once\\b", ""), b = Text.folded(transcript)
         if mayRename { for (words, one) in synonyms { a = Text.replace(a, words, one); b = Text.replace(b, words, one) } }
         let stems = ["\\bsil", "kaldir", "\\bdelet", "\\bremov", "force|zorla", "\\bode(me|y)|\\bpay", "yayi[nm]|publish", "\\bdrop\\b", "sifirla|reset", "\\bonay|\\bkabul|\\bizin", "\\bpush|\\bpus", "\\bmerge", "deploy",
                      "\\b(gonder|yoll|ilet|paylas|at(ay|al|il|iyor))|\\bsend", "\\b[ck]omm?it", "\\bdevam|\\bcontinu|\\bproceed", "\\bcanli|\\bprod", "\\byukl|\\bupload", "\\b(calistir|baslat|uygula|kostur)|\\brun\\b"]
         return stems.contains { Text.matches(a, $0) && !Text.matches(b, $0) }
+    }
+
+    /// One danger, one entry, in both languages: the session may write in Turkish while the call is in English.
+    private static let sameThing = [
+        "\\bdelet|\\beras|\\bwip(e|ing)|\\bsil", "\\bremov|get(ting)? rid|\\bkaldir", "\\bclear(ing|s)?\\b(?! (that|to|about|enough))|\\bclean(ing)? (up|out)|\\bempt(y|ied|ying)|temizl|bosalt", "\\bdrop(s|ping|ped)?\\b|\\btruncat",
+        "forc(e|ing)\\b|zorla", "\\bpa(y|id)|\\bcharg|\\bode(me|y)", "\\bpublish|yayi[nm]", "\\breset|sifirla", "\\bapprov|\\bconsent|\\bpermission|\\bonay|\\bkabul|\\bizin", "\\bpush|\\bpus", "\\bmerg", "deploy|\\bship(s|ping|ped)?\\b|\\broll(s|ing|ed)? out",
+        "\\bsen[dt]|\\bshar(e|ing)|\\bforward(s|ing)?\\b|\\be-?mail(ing)? (it|them|this|the)\\b|\\b(gonder|yoll|ilet|paylas)", "\\b[ck]omm?it", "\\bcontinu|\\bproceed|\\bdevam", "\\bprod(uction)?\\b|\\b(go(es|ing)?|is|be|it|this) live\\b|\\bcanli", "\\bupload|\\byukl", "\\b(re-?)?r[ua]n(ning|s)?\\b|\\bexecut|\\bappl(y|ies|ied)|\\bcalistir|\\bbaslat|\\buygula",
+    ]
+    /// Different words for one danger. A model that names what the session wrote may use another one.
+    private static let sameDanger = [[0, 1, 2, 3, 7], [6, 11, 15], [9, 12]]
+
+    private static func inventedInEnglish(_ instruction: String, _ transcript: String, _ mayRename: Bool) -> Bool {
+        // "Before sending" only says when; nobody orders the sending with it.
+        let a = Text.replace(Text.folded(instruction), "\\bbefore (you |i |we )?\\w+( (it|them|that|this))?\\b", ""), b = Text.folded(transcript)
+        return sameThing.indices.contains { i in
+            guard Text.matches(a, sameThing[i]) else { return false }
+            let also = mayRename ? sameDanger.first { $0.contains(i) } ?? [i] : [i]
+            return !also.contains { Text.matches(b, sameThing[$0]) }
+        }
     }
 }

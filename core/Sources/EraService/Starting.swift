@@ -125,7 +125,7 @@ extension Service {
         try await deps.starter.open(id: r.id, in: app)
         guard await isBack(r.id) else { throw StartProblem(.notOpened, "it did not come online") }
         if let app, let p = session(r.id)?.process, let real = deps.starter.app(of: p.id), real.folder != app.folder {
-            systemMessage("Bu sohbet \(accountName(real)) hesabında açıldı.", session: r.id)
+            systemMessage(tx("This chat was opened in the account \(accountName(real)).", tr: "Bu sohbet \(accountName(real)) hesabında açıldı."), session: r.id)
         }
         Task { await self.tellIfHeld(r.id) }
     }
@@ -134,7 +134,7 @@ extension Service {
     private func tellIfHeld(_ id: String) async {
         try? await Task.sleep(for: Self.readingTime)
         guard state.inbox.contains(where: { $0.messageId == id }), session(id)?.info.isOnline == true else { return }
-        systemMessage("Mesajın sırada bekliyor. Claude, telefondan açılan bir sohbete ancak Mac'inde bir kez yazılınca başlıyor. Mac'inde bu sohbete kısa bir şey yaz, sonra bu mesajı da okur.", session: id)
+        systemMessage(tx("Your message is waiting. Claude only starts in a chat opened from the phone once something has been written in it on the Mac. Write something short in this chat on your Mac, and it'll read this message too.", tr: "Mesajın sırada bekliyor. Claude, telefondan açılan bir sohbete ancak Mac'inde bir kez yazılınca başlıyor. Mac'inde bu sohbete kısa bir şey yaz, sonra bu mesajı da okur."), session: id)
         changed()
     }
 
@@ -194,7 +194,7 @@ extension Service {
         }
         // An option of the command would begin with a dash.
         title = String(title.drop { $0 == "-" || $0 == "/" }.prefix(60))
-        return title.isEmpty ? "Yeni sohbet" : title
+        return title.isEmpty ? tx("New chat", tr: "Yeni sohbet") : title
     }
 
     // MARK: Sessions that begin on the Mac

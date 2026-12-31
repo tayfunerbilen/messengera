@@ -95,7 +95,7 @@ struct PageDots: View {
             }
             .animation(.fade, value: current)
             .accessibilityElement()
-            .accessibilityLabel(Text(verbatim: "Fotoğraf \((pictures.firstIndex { $0.id == current } ?? 0) + 1) / \(pictures.count)"))
+            .accessibilityLabel(Text("Photo \((pictures.firstIndex { $0.id == current } ?? 0) + 1) of \(pictures.count)"))
         }
     }
 }

@@ -1,3 +1,4 @@
+import EraCore
 import SwiftUI
 
 /// Photos and videos that will go with the next message, above its text.
@@ -13,7 +14,7 @@ struct ChosenPhotos: View {
             HStack(spacing: Space.m) {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { i, photo in
                     ChosenPhoto(photo: photo) { onRemove(photo) }
-                        .accessibilityLabel(Text(verbatim: "\(photo.video == nil ? "Fotoğraf" : "Video") \(i + 1) / \(photos.count)"))
+                        .accessibilityLabel(Text(verbatim: Attachment.place(photo.video == nil ? String(localized: "Photo") : String(localized: "Video"), i + 1, of: photos.count)))
                         .transition(.opacity)
                 }
                 ForEach(0..<coming, id: \.self) { _ in
@@ -52,9 +53,9 @@ private struct ChosenPhoto: View {
             }
             .accessibilityElement()
             .accessibilityAddTraits(.isImage)
-            .accessibilityAction(named: "Kaldır", onRemove)
+            .accessibilityAction(named: "Remove", onRemove)
             .overlay(alignment: .topTrailing) {
-                Button("Kaldır", systemImage: "xmark.circle.fill", action: onRemove)
+                Button("Remove", systemImage: "xmark.circle.fill", action: onRemove)
                     .labelStyle(.iconOnly).font(.system(size: 20))
                     .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
                     .padding(3)

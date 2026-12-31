@@ -3,7 +3,7 @@ import Foundation
 
 /// What the service does next in a call.
 public struct Step: Sendable, Hashable {
-    /// Spoken exactly as written, Turkish.
+    /// Spoken exactly as written, in the language of the call.
     public var text: String
     public var expects: CallSay.Expects
     /// Transcript of the utterance this step reacts to.
@@ -116,31 +116,42 @@ public extension Conversation {
     func hear(wav: URL, after said: String, over spoken: String?, early: Early) async -> Step { await hear(wav: wav, over: spoken, early: early) }
     func guess(wav: URL, after said: String, over spoken: String?, early: Early) async { await guess(wav: wav, over: spoken, early: early) }
     func write(part: URL) async -> String? { nil }
-    func look() async -> Step { Step(text: "Buna şu an bakamadım.", expects: .reply) }
+    func look() async -> Step { Step(text: tx("I couldn't check that just now.", tr: "Buna şu an bakamadım."), expects: .reply) }
     func hearGuessed() async -> Step? { nil }
     func dropGuess() async {}
     func likelyReplies() async -> [String] { [] }
 }
 
 /// Added to an instruction that touches something risky, so the agent does not read it as an approval.
+/// `RequestTexts.withoutNotes` and the hook of the plugin know how these begin.
 public enum ApprovalNote {
-    public static let text = "[Bu bir yönlendirme, riskli bir işlem için onay değildir. Silme, yayınlama, ödeme gibi adımlardan önce kullanıcıdan ayrıca onay al.]"
+    public static var text: String {
+        tx("[This is guidance, not approval for anything risky. Before you delete, publish, pay for or send anything, ask the user for approval separately.]",
+           tr: "[Bu bir yönlendirme, riskli bir işlem için onay değildir. Silme, yayınlama, ödeme gibi adımlardan önce kullanıcıdan ayrıca onay al.]")
+    }
     /// What was read out word for word, and what the user said yes to.
-    static func confirmed(_ statements: [String]) -> String { "[Telefonda okundu ve kullanıcı onayladı: “\(statements.joined(separator: " "))”]" }
+    static func confirmed(_ statements: [String]) -> String {
+        let all = statements.joined(separator: " ")
+        return tx("[Read out on the phone and approved by the user: “\(all)”]", tr: "[Telefonda okundu ve kullanıcı onayladı: “\(all)”]")
+    }
     /// Next to `confirmed`, when there is more that nobody read out.
-    static let partly = "[Onay yalnızca okunan işlem içindir; diğer riskli adımlar için ayrıca onay al.]"
+    static var partly: String { tx("[The approval covers only what was read out. Ask separately before any other risky step.]", tr: "[Onay yalnızca okunan işlem içindir; diğer riskli adımlar için ayrıca onay al.]") }
     /// Read out as well, but the yes was for something else.
-    static func refused(_ statements: [String]) -> String { "[Onaylanmadı: “\(statements.joined(separator: " "))” Bunu yapma; gerekiyorsa ayrıca sor.]" }
+    static func refused(_ statements: [String]) -> String {
+        let all = statements.joined(separator: " ")
+        return tx("[Not approved: “\(all)” Don't do this. Ask separately if it's needed.]", tr: "[Onaylanmadı: “\(all)” Bunu yapma; gerekiyorsa ayrıca sor.]")
+    }
     /// The user hung up in the middle of the talk.
-    static let undecided = "[Kullanıcı karar vermeden telefonu kapattı; bu sözler sorduğun şeye onay değildir.]"
-    static let unclear = "[Telefonda söylendi ve tam anlaşılamadı; yazıya dökülürken hata olmuş olabilir. Emin değilsen sor.]"
+    static var undecided: String { tx("[The user hung up before deciding. These words don't approve what you asked for.]", tr: "[Kullanıcı karar vermeden telefonu kapattı; bu sözler sorduğun şeye onay değildir.]") }
+    static var unclear: String { tx("[Said on the phone and not fully understood. The transcript may contain mistakes, so ask if you're unsure.]", tr: "[Telefonda söylendi ve tam anlaşılamadı; yazıya dökülürken hata olmuş olabilir. Emin değilsen sor.]") }
 }
 
 /// "Build adlı öğeyi silmek istiyor": the title of a permission request, from the same source as the spoken sentence.
 public enum ActionText {
     public static func wish(tool: String?, detail: String?) -> String? {
         let actions = ActionDescriber.actions(tool: tool, detail: detail)
-        return actions.isEmpty ? nil : Text.withoutFinalMark(Text.asSentence(ActionDescriber.joined(actions) + " istiyor"))
+        let all = ActionDescriber.joined(actions)
+        return actions.isEmpty ? nil : Text.withoutFinalMark(Text.asSentence(tx("Wants to \(all)", tr: "\(all) istiyor")))
     }
 }
 

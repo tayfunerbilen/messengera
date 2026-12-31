@@ -25,7 +25,7 @@ struct VideoPage: View {
             if let failure {
                 VStack(spacing: Space.s) {
                     Text(verbatim: video.text(for: failure)).font(.subheadline)
-                    if failure == .offline { Button("Yeniden dene", action: onPlay).font(.subheadline.weight(.semibold)).frame(minHeight: Hit.min) }
+                    if failure == .offline { Button("Try again", action: onPlay).font(.subheadline.weight(.semibold)).frame(minHeight: Hit.min) }
                 }
                 .padding(.horizontal, Space.xl).padding(.vertical, Space.l)
                 .background(.black.opacity(0.65), in: .rect(cornerRadius: Radius.photo, style: .continuous))
@@ -37,7 +37,7 @@ struct VideoPage: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(screen != nil && player.isPlaying ? "Duraklat" : "Oynat")
+                .accessibilityLabel(screen != nil && player.isPlaying ? "Pause" : "Play")
                 // A call has the sound for itself.
                 .disabled(model.calls.call != nil)
                 .opacity(model.calls.call != nil ? 0.4 : 1)
@@ -61,7 +61,7 @@ struct VideoProgress: View {
             let at = min(max(dragged ?? video.seconds, 0), length)
             HStack(spacing: Space.l) {
                 Text(verbatim: CallTime.clock(Int(at)))
-                Slider(value: Binding { at } set: { new in dragged = new; Task { await video.seek(to: new) } }, in: 0...length) { Text("Konum") } onEditingChanged: { isEditing in
+                Slider(value: Binding { at } set: { new in dragged = new; Task { await video.seek(to: new) } }, in: 0...length) { Text("Position") } onEditingChanged: { isEditing in
                     if isEditing { video.hold() } else { Task { await end() } }
                 }
                 .tint(.white)

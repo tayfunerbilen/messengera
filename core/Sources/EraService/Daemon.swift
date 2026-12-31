@@ -7,7 +7,7 @@ enum Daemon {
     static func run(home: EraHome, dependencies: Dependencies, echo: Bool) async throws {
         try home.prepare()
         let lock = open(home.lock.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw EraFailure("Servis zaten çalışıyor.") }
+        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw EraFailure(tx("The service is already running.", tr: "Servis zaten çalışıyor.")) }
         defer { close(lock) }
         signal(SIGPIPE, SIG_IGN)
 

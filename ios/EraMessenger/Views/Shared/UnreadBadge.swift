@@ -14,11 +14,11 @@ struct UnreadBadge: View {
                 .background(Color.accentColor, in: .capsule)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .fixedSize()
-                .accessibilityLabel(Text("\(count) okunmamış mesaj"))
+                .accessibilityLabel(Text("\(count) unread messages"))
         } else {
             Circle().fill(Color.accentColor).frame(width: 12, height: 12)
                 .accessibilityElement()
-                .accessibilityLabel("Okunmadı")
+                .accessibilityLabel("Unread")
         }
     }
 }

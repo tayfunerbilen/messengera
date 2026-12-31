@@ -397,7 +397,9 @@ public actor Service {
     private func followLanguage() {
         // Tests give their own.
         guard Language.override == nil else { return }
-        Language.process = state.phone.map { $0.hello.language ?? .tr } ?? .system
+        let chosen = state.phone.map { $0.hello.language ?? .tr }
+        Language.process = chosen ?? .system
+        if chosen != home.language { if let chosen { try? SafeFile.write(Data(chosen.rawValue.utf8), to: home.languageFile) } else { try? FileManager.default.removeItem(at: home.languageFile) } }
     }
 
     /// The relay takes 256 KB per envelope and base64 adds a third.
@@ -436,7 +438,7 @@ public actor Service {
         try Self.check(id)
         // The caller did not get our first answer.
         if let r = index(id).map({ state.requests[$0].request }) {
-            guard r.sessionId == i.sessionId else { throw EraFailure("Bu kimlik başka bir sohbete ait.") }
+            guard r.sessionId == i.sessionId else { throw EraFailure(tx("This id belongs to another chat.", tr: "Bu kimlik başka bir sohbete ait.")) }
             return id
         }
         let task = making[id]?.task ?? Task { try await makeRequest(i, fromPlugin: fromPlugin, needsWaiter: needsWaiter, grace: grace) }
@@ -456,11 +458,11 @@ public actor Service {
 
     /// Ids made by a caller become names in the chat and at the relay.
     private static func check(_ id: String) throws {
-        guard id.wholeMatch(of: /[A-Za-z0-9-]{8,64}/) != nil else { throw EraFailure("Geçersiz kimlik.") }
+        guard id.wholeMatch(of: /[A-Za-z0-9-]{8,64}/) != nil else { throw EraFailure(tx("Invalid id.", tr: "Geçersiz kimlik.")) }
     }
 
     private func makeRequest(_ i: RequestInput, fromPlugin: Bool, needsWaiter: Bool, grace: Millis?) async throws -> String {
-        guard !i.sessionId.isEmpty, i.kind != .talk else { throw EraFailure("sessionId boş olamaz.") }
+        guard !i.sessionId.isEmpty, i.kind != .talk else { throw EraFailure(tx("sessionId can't be empty.", tr: "sessionId boş olamaz.")) }
         guard (i.images ?? []).isEmpty else { throw EraFailure(Self.noPaths) }
         let handed = i.files ?? [], home = home
         let files = handed.isEmpty ? [] : try await prepare { try await Attachments.prepare(handed, home: home) }
@@ -470,7 +472,7 @@ public actor Service {
         do {
             // Who asked may be gone by now. The phone must not ring for an answer that nobody waits for.
             try Task.checkCancellation()
-            if fromPlugin, wasOn == true, session(i.sessionId)?.info.isEnabled == false { throw EraFailure("Bu sohbette aramalar kapatıldı.") }
+            if fromPlugin, wasOn == true, session(i.sessionId)?.info.isEnabled == false { throw EraFailure(tx("Calls were turned off for this chat.", tr: "Bu sohbette aramalar kapatıldı.")) }
         } catch {
             Attachments.remove(files, home: home)
             throw error
@@ -502,7 +504,7 @@ public actor Service {
                                  questions: questions, yesLabel: risk == .high ? nil : yesLabel, createdAt: at, expiresAt: at + Self.requestLife)
         guard ((try? EraJSON.encode(Message.request(request)).count) ?? .max) <= Self.maxMessageBytes else {
             Attachments.remove(files, home: home)
-            throw EraFailure("Soru çok uzun; özeti ya da seçenekleri kısalt.")
+            throw EraFailure(tx("The question is too long. Shorten the summary or the options.", tr: "Soru çok uzun; özeti ya da seçenekleri kısalt."))
         }
         var r = StoredRequest(request: request, files: files, isFromPlugin: fromPlugin, needsWaiter: needsWaiter)
         r.waiterGoneSince = needsWaiter ? at : nil
@@ -523,11 +525,11 @@ public actor Service {
         return request.id
     }
 
-    static let noPaths = "Servis dosyaları kendisi açmaz; era komutunu kullan."
+    static var noPaths: String { tx("The service doesn't open files itself. Use the era command.", tr: "Servis dosyaları kendisi açmaz; era komutunu kullan.") }
 
     public func message(sessionId: String, cwd: String, text: String, files handed: [HandedFile] = [], fromPlugin: Bool) async throws -> String {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty || !handed.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
+        guard !body.isEmpty || !handed.isEmpty else { throw EraFailure(tx("The message can't be empty.", tr: "Mesaj boş olamaz.")) }
         let home = home
         let files = handed.isEmpty ? [] : try await prepare { try await Attachments.prepare(handed, home: home) }
         touch(sessionId, cwd: cwd, plugin: fromPlugin, name: nil)
@@ -557,8 +559,8 @@ public actor Service {
 
     /// What Claude handed over in the session. `isHere`: the user reads on the phone now; otherwise it arrives without a sound.
     func files(_ handed: [HandedFile], sessionId: String, cwd: String, text: String?, isHere: Bool) async throws -> FilesReply {
-        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
-        guard !handed.isEmpty else { throw EraFailure("Dosya seçilmedi.") }
+        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure(tx("Calls are off for this chat.", tr: "Bu sohbette aramalar kapalı.")) }
+        guard !handed.isEmpty else { throw EraFailure(tx("No file was chosen.", tr: "Dosya seçilmedi.")) }
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
         let home = home, phone = state.phone?.pairedAt
         // Handed over is handed over, also when the session ends right after it.
@@ -567,8 +569,8 @@ public actor Service {
         do {
             guard !files.isEmpty else { throw Attachments.failure(refused) }
             // Much can happen during a minute.
-            guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapatıldı.") }
-            guard state.phone?.pairedAt == phone else { throw EraFailure("Telefonla eşleştirme bu sırada değişti.") }
+            guard session(sessionId)?.info.isEnabled == true else { throw EraFailure(tx("Calls were turned off for this chat.", tr: "Bu sohbette aramalar kapatıldı.")) }
+            guard state.phone?.pairedAt == phone else { throw EraFailure(tx("Another phone was paired in the meantime.", tr: "Telefonla eşleştirme bu sırada değişti.")) }
         } catch {
             Attachments.remove(files, home: home)
             throw error
@@ -590,9 +592,9 @@ public actor Service {
     /// The phone makes a sound for the first words of an answer, and for the end of a turn unless one was just heard.
     func reply(sessionId: String, cwd: String, text: String, isLast: Bool = false, id: String? = nil) async throws -> String {
         if let id, try isKnown(id, session: sessionId) { return id }
-        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
+        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure(tx("Calls are off for this chat.", tr: "Bu sohbette aramalar kapalı.")) }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
+        guard !body.isEmpty else { throw EraFailure(tx("The message can't be empty.", tr: "Mesaj boş olamaz.")) }
         // Nothing may wait from here on: asked twice at the same time, there is still one bubble.
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
         Task { await refreshName(sessionId, wait: false) }
@@ -603,7 +605,7 @@ public actor Service {
     private func isKnown(_ id: String, session: String) throws -> Bool {
         try Self.check(id)
         guard let m = state.messages.first(where: { $0.message.id == id })?.message else { return false }
-        guard m.sessionId == session else { throw EraFailure("Bu kimlik başka bir sohbete ait.") }
+        guard m.sessionId == session else { throw EraFailure(tx("This id belongs to another chat.", tr: "Bu kimlik başka bir sohbete ait.")) }
         return true
     }
 
@@ -619,9 +621,9 @@ public actor Service {
     /// `isUrgent`: something on the Mac waits for them, so it is heard also right after other words.
     func note(sessionId: String, cwd: String, text: String, isUrgent: Bool = false, id given: String? = nil) async throws -> String {
         if let given, try isKnown(given, session: sessionId) { return given }
-        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure("Bu sohbette aramalar kapalı.") }
+        guard session(sessionId)?.info.isEnabled == true else { throw EraFailure(tx("Calls are off for this chat.", tr: "Bu sohbette aramalar kapalı.")) }
         let body = RequestTexts.cut(text.trimmingCharacters(in: .whitespacesAndNewlines), 300)
-        guard !body.isEmpty else { throw EraFailure("Mesaj boş olamaz.") }
+        guard !body.isEmpty else { throw EraFailure(tx("The message can't be empty.", tr: "Mesaj boş olamaz.")) }
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
         Task { await refreshName(sessionId, wait: false) }
         let id = systemMessage(body, session: sessionId, id: given)
@@ -690,7 +692,8 @@ public actor Service {
         guard lid == linkId, let files = pendingFiles(id) else { return }
         let attachments = files.compactMap(\.attachment)
         let sid = index(id).map { state.requests[$0].request.sessionId } ?? state.messages.first { $0.message.id == id }?.message.sessionId
-        let lostWords = lost == 1 ? "Bir dosya gönderilemedi; Mac'te bakabilirsin." : "\(lost) dosya gönderilemedi; Mac'te bakabilirsin."
+        let lostWords = lost == 1 ? tx("A file couldn't be sent. You can look at it on the Mac.", tr: "Bir dosya gönderilemedi; Mac'te bakabilirsin.")
+            : tx("\(lost) files couldn't be sent. You can look at them on the Mac.", tr: "\(lost) dosya gönderilemedi; Mac'te bakabilirsin.")
         if let i = index(id) {
             state.requests[i].request.attachments = attachments
             state.requests[i].isPublished = true
@@ -733,7 +736,7 @@ public actor Service {
         var outcome = outcome
         // Words that came with a "no" or a note can still sound like an order to do the risky thing.
         if state.requests[i].request.risk == .high, !isProven, !spoken, state.requests[i].request.kind != .stopped, let o = outcome, o.verdict == .deny || o.verdict == .instruct,
-           let t = o.text, !t.contains(ApprovalNote.text), RiskPolicy.isRiskyInstruction(t) {
+           let t = o.text, !inEveryLanguage(ApprovalNote.text).contains(where: t.contains), RiskPolicy.isRiskyInstruction(t) {
             outcome?.text = t + " " + ApprovalNote.text
         }
         state.requests[i].request.status = status
@@ -782,7 +785,7 @@ public actor Service {
     }
 
     public func wait(_ id: String, timeoutMs: Millis) async throws -> WaitResult {
-        guard let i = index(id) else { throw EraFailure("Soru bulunamadı: \(id)") }
+        guard let i = index(id) else { throw EraFailure(tx("No such question: \(id)", tr: "Soru bulunamadı: \(id)")) }
         seen(state.requests[i].request.sessionId)
         if let r = Self.result(state.requests[i]) { return r }
         guard timeoutMs > 0 else { return WaitResult(status: "waiting") }
@@ -810,11 +813,11 @@ public actor Service {
 
     /// `byChat`: the session took a chat message from the phone as the answer.
     public func cancel(requestId: String?, sessionId: String?, reason: RequestStatus, byChat: Bool = false) throws {
-        guard reason == .cancelled || reason == .resolvedLocally else { throw EraFailure("Geçersiz neden: \(reason.rawValue)") }
-        guard requestId != nil || sessionId != nil else { throw EraFailure("requestId ya da sessionId gerekli.") }
+        guard reason == .cancelled || reason == .resolvedLocally else { throw EraFailure(tx("Invalid reason: \(reason.rawValue)", tr: "Geçersiz neden: \(reason.rawValue)")) }
+        guard requestId != nil || sessionId != nil else { throw EraFailure(tx("requestId or sessionId is needed.", tr: "requestId ya da sessionId gerekli.")) }
         if let s = sessionId ?? requestId.flatMap(index).map({ state.requests[$0].request.sessionId }) { contact[s] = now }
         for r in state.requests where r.request.status.isOpen && (r.request.id == requestId || (requestId == nil && r.request.sessionId == sessionId)) {
-            close(r.request.id, as: reason, note: byChat ? "Sohbetten cevapladın" : nil)
+            close(r.request.id, as: reason, note: byChat ? tx("You answered in the chat", tr: "Sohbetten cevapladın") : nil)
         }
     }
 
@@ -825,7 +828,7 @@ public actor Service {
         let receipt: DecisionReceipt
         if let r, r.decisionId == d.id, d.isSigned(by: d.channel == .biometric ? p.biometricKey : p.tapKey) {
             // The phone repeats a tap when it missed our receipt.
-            receipt = DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: .accepted, message: "Cevabın zaten ulaşmıştı.")
+            receipt = DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: .accepted, message: tx("Your answer had already arrived.", tr: "Cevabın zaten ulaşmıştı."))
         } else {
             switch DecisionCheck.check(d, for: r?.request, tapKey: p.tapKey, biometricKey: p.biometricKey, now: now) {
             case .accepted(let outcome):
@@ -835,7 +838,8 @@ public actor Service {
                 let someoneWaits = waiters.contains { $0.requestId == d.requestId }
                 close(d.requestId, as: .decided, outcome: outcome, decisionId: d.id, isProven: d.channel == .biometric)
                 receipt = DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: .accepted,
-                                          message: someoneWaits ? "Cevabın Claude'a iletildi." : "Cevabın alındı. Claude hazır olunca iletilecek.")
+                                          message: someoneWaits ? tx("Claude has your answer.", tr: "Cevabın Claude'a iletildi.")
+                                       : tx("Got your answer. Claude will see it when it's ready.", tr: "Cevabın alındı. Claude hazır olunca iletilecek."))
             case .refused(let result, let message):
                 log.write("decision for \(d.requestId) refused: \(result.rawValue)")
                 receipt = DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: result, message: message)
@@ -866,7 +870,7 @@ public actor Service {
     }
 
     private func replaced(_ d: Decision) {
-        post(.receipt(DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: .alreadyDecided, message: "Bunun yerine sonraki cevabın geçerli.")), ttl: 86_400)
+        post(.receipt(DecisionReceipt(decisionId: d.id, requestId: d.requestId, result: .alreadyDecided, message: tx("Your later answer counts instead.", tr: "Bunun yerine sonraki cevabın geçerli."))), ttl: 86_400)
     }
 
     private func settleHeld(_ t: Millis) {
@@ -918,11 +922,15 @@ public actor Service {
         if plugin { seen(id) }
     }
 
-    public struct SessionReply: Codable, Sendable, Equatable { public var enabled: Bool; public var phonePaired: Bool }
+    public struct SessionReply: Codable, Sendable, Equatable {
+        public var enabled: Bool, phonePaired: Bool
+        /// The plugin writes and speaks to the user in it as well.
+        public var language = Language.current
+    }
 
     /// `endReason`: `closed`, or `reload` when only the plugin starts again.
     public func updateSession(id: String, cwd: String, name: String?, enabled: Bool?, online: Bool, working: Bool = false, endReason: String? = nil, pid: Int32? = nil, isHere: Bool = false) async throws -> SessionReply {
-        guard !id.isEmpty else { throw EraFailure("sessionId boş olamaz.") }
+        guard !id.isEmpty else { throw EraFailure(tx("sessionId can't be empty.", tr: "sessionId boş olamaz.")) }
         if !online, isSucceeded(id, pid: pid) {
             changed()
             return SessionReply(enabled: session(id)?.info.isEnabled ?? false, phonePaired: state.phone != nil)
@@ -1215,9 +1223,12 @@ public actor Service {
     private func forSession(_ s: StoredMessage, receivedAt at: Millis) -> String {
         let m = s.message
         var parts: [String] = []
-        if let q = m.quote { parts.append(q.author == .user ? "[Daha önce yazdığım mesaja ek: “\(q.text)”]" : "[Şu mesajına cevap: “\(q.text)”]") }
-        if m.voice != nil { parts.append("[Sesli mesaj, yazıya döküldü] \(m.text)") } else if !m.text.isEmpty { parts.append(m.text) }
-        if let p = s.pictures, !p.isEmpty { parts.append("[Telefondan \(p.count == 1 ? "bir görsel" : "\(p.count) görsel") gönderdim, dosyadan bak: \(p.joined(separator: ", "))]") }
+        if let q = m.quote { parts.append(q.author == .user ? tx("[Adding to my earlier message: “\(q.text)”]", tr: "[Daha önce yazdığım mesaja ek: “\(q.text)”]") : tx("[Reply to your message: “\(q.text)”]", tr: "[Şu mesajına cevap: “\(q.text)”]")) }
+        if m.voice != nil { parts.append(tx("[Voice message, transcribed]", tr: "[Sesli mesaj, yazıya döküldü]") + " " + m.text) } else if !m.text.isEmpty { parts.append(m.text) }
+        if let p = s.pictures, !p.isEmpty {
+            let all = p.joined(separator: ", ")
+            parts.append(tx("[I sent \(p.count == 1 ? "a picture" : "\(p.count) pictures") from the phone. Look here: \(all)]", tr: "[Telefondan \(p.count == 1 ? "bir görsel" : "\(p.count) görsel") gönderdim, dosyadan bak: \(all)]"))
+        }
         parts += (s.videos ?? []).map(\.words)
         if isAboutHighRisk(m, receivedAt: at) { parts.append(ApprovalNote.text) }
         // One line for a plain message, as if it had been typed.
@@ -1364,7 +1375,7 @@ public actor Service {
         let isQuiet = willRing && !isMissed && (r.kind == .call || r.kind == .stopped)
         let urgency: PushPayload.Urgency = isMissed ? .normal : isQuiet ? .quiet : r.kind == .stopped || isDeclined ? .normal : .urgent
         if let i = index(r.id) { state.requests[i].isAlertQuiet = isQuiet ? true : nil }
-        alert(title: r.sessionName, body: isMissed ? "Cevapsız sesli arama\n\(text.body)" : text.body, sessionId: r.sessionId, request: r, collapseId: r.id,
+        alert(title: r.sessionName, body: isMissed ? tx("Missed voice call", tr: "Cevapsız sesli arama") + "\n\(text.body)" : text.body, sessionId: r.sessionId, request: r, collapseId: r.id,
               kind: isMissed ? .missedCall : text.kind, isWhole: text.isWhole, urgency: urgency)
     }
 
@@ -1431,7 +1442,7 @@ public actor Service {
             if env != state.phone?.hello.pushEnvironment { state.phone?.workingEnvironment = env }
         case .tokenGone:
             log.write("\(p.kind.rawValue) push token is no longer valid")
-            pushProblems[p.kind] = "Telefonun bildirim adresi geçersiz; Messengera'yı telefonda bir kez aç."
+            pushProblems[p.kind] = tx("The phone's push address is no longer valid. Open Messengera on the phone once.", tr: "Telefonun bildirim adresi geçersiz; Messengera'yı telefonda bir kez aç.")
             if p.kind == .voip, state.phone?.hello.voipToken == p.token { state.phone?.hello.voipToken = nil }
             if p.kind == .alert, state.phone?.hello.alertToken == p.token { state.phone?.hello.alertToken = nil }
         case .failed(let why), .unreachable(let why):
@@ -1440,7 +1451,8 @@ public actor Service {
                 unsentAlerts[id]?.rounds += 1
             }
             log.write("\(p.kind.rawValue) push failed: \(why)")
-            pushProblems[p.kind] = p.kind == .voip ? "Arama bildirimi gönderilemedi (\(why))." : "Bildirim gönderilemedi (\(why))."
+            pushProblems[p.kind] = p.kind == .voip ? tx("The call couldn't be pushed to the phone (\(why)).", tr: "Arama bildirimi gönderilemedi (\(why)).")
+                : tx("The notification couldn't be sent (\(why)).", tr: "Bildirim gönderilemedi (\(why)).")
         }
         save()
     }
@@ -1460,7 +1472,7 @@ public actor Service {
 
     public func pair() async throws -> Offer {
         guard let relay = config.relay, let secret = secrets.relaySecret else {
-            throw EraFailure("Aktarıcı ayarlı değil. Önce 'era setup' çalıştır.")
+            throw EraFailure(tx("No relay is set up. Run this first: era setup", tr: "Aktarıcı ayarlı değil. Önce 'era setup' çalıştır."))
         }
         let room: RelayClient.NewRoom
         do { room = try await deps.createRoom(relay, secret) } catch { throw Self.explain(error, relay: relay) }
@@ -1475,7 +1487,7 @@ public actor Service {
     }
 
     public func renewOffer() async throws -> Offer {
-        guard let p = secrets.pairing, state.phone == nil else { throw EraFailure("Bekleyen bir eşleştirme yok.") }
+        guard let p = secrets.pairing, state.phone == nil else { throw EraFailure(tx("No pairing is waiting.", tr: "Bekleyen bir eşleştirme yok.")) }
         do { return try offer(p, code: try await deps.newCode(p)) } catch { throw Self.explain(error, relay: p.relay) }
     }
 
@@ -1486,6 +1498,7 @@ public actor Service {
 
     public func unpair() async throws {
         await leaveRoom()
+        followLanguage()
         secrets.pairing = nil
         try settings.save(secrets)
         changed()
@@ -1538,10 +1551,10 @@ public actor Service {
 
     static func explain(_ error: Error, relay: String) -> EraFailure {
         switch error {
-        case RelayError.http(401): EraFailure("Aktarıcı parolayı kabul etmedi. 'era setup' ile düzelt.")
-        case RelayError.http(429): EraFailure("Aktarıcı çok fazla deneme gördü. Bir dakika sonra tekrar dene.")
-        case RelayError.http(let c): EraFailure("Aktarıcı \(c) hatası verdi: \(relay)")
-        default: EraFailure("Aktarıcıya ulaşılamadı: \(relay)")
+        case RelayError.http(401): EraFailure(tx("The relay didn't accept the password. Enter it again with: era setup", tr: "Aktarıcı parolayı kabul etmedi. 'era setup' ile düzelt."))
+        case RelayError.http(429): EraFailure(tx("The relay has seen too many attempts. Try again in a minute.", tr: "Aktarıcı çok fazla deneme gördü. Bir dakika sonra tekrar dene."))
+        case RelayError.http(let c): EraFailure(tx("The relay answered with error \(c): \(relay)", tr: "Aktarıcı \(c) hatası verdi: \(relay)"))
+        default: EraFailure(tx("The relay can't be reached: \(relay)", tr: "Aktarıcıya ulaşılamadı: \(relay)"))
         }
     }
 
@@ -1661,7 +1674,7 @@ public actor Service {
             state.inbox.removeAll { $0.messageId == item.messageId }
             if let text = item.text { couldNotPass(text, session: item.sessionId); continue }
             setDelivery(item.messageId, .failed, .expired)
-            alert(title: session(item.sessionId)?.info.name ?? "Messengera", body: "Mesajın 7 gün boyunca okunamadı.", sessionId: item.sessionId,
+            alert(title: session(item.sessionId)?.info.name ?? "Messengera", body: tx("Your message couldn't be read for 7 days.", tr: "Mesajın 7 gün boyunca okunamadı."), sessionId: item.sessionId,
                   collapseId: "eski-\(item.messageId)", kind: .message, urgency: .normal)
         }
     }

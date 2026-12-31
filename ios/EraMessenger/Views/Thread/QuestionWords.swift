@@ -34,15 +34,15 @@ struct QuestionWords: Equatable {
         add(.text, text)
         add(.detail, detail)
         if asks { add(.question, asked) }
-        if r.risk == .high { add(.warning, "Bu geri alınamaz.") }
+        if r.risk == .high { add(.warning, String(localized: "This can't be undone.")) }
         if lines.isEmpty, !r.needsForm { add(.question, r.question) }
     }
 
-    /// For "Kopyala".
+    /// For "Copy".
     var all: String { unshortened.map(\.text).joined(separator: "\n\n") }
 
     /// Titles of the Mac when it has nothing to say about the action.
-    static let emptyTitles: Set = ["İzin isteği", "Cevabını bekliyor", "Plan onayı"]
+    static let emptyTitles: Set = ["Permission request", "Waiting for your answer", "Plan approval", "İzin isteği", "Cevabını bekliyor", "Plan onayı"]
 
     /// The prompt of a form lists its questions, one per line. The Mac cuts a long prompt.
     private static func isOnlyQuestions(_ prompt: String, of r: EraRequest) -> Bool {

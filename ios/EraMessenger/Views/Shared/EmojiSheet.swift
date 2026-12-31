@@ -31,12 +31,12 @@ struct EmojiSheet: View {
             }
             .padding(.horizontal, Space.xl)
             .padding(.top, Space.m)
-            .navigationTitle("Emoji")
+            .navigationTitle(String(localized: "Emoji"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Vazgeç") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Bitti") {
+                    Button("Done") {
                         look = ChatAvatar(emoji: emoji, color: color)
                         dismiss()
                     }
@@ -57,7 +57,7 @@ struct EmojiSheet: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: AvatarColor.names[i]))
+                .accessibilityLabel(Text(AvatarColor.names[i]))
                 .accessibilityAddTraits(i == color ? .isSelected : [])
             }
         }
@@ -76,7 +76,7 @@ private struct EmojiField: UIViewRepresentable {
         field.delegate = context.coordinator
         field.tintColor = .clear
         field.autocorrectionType = .no
-        field.accessibilityLabel = "Emoji"
+        field.accessibilityLabel = String(localized: "Emoji")
         return field
     }
     func updateUIView(_ field: Field, context: Context) { field.accessibilityValue = text }

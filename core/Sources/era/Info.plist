@@ -9,12 +9,12 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.0.0</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Telefondan başlattığın sohbet, seçtiğin Claude hesabında açılsın diye.</string>
+	<string>So that a chat you start from your phone opens in the Claude account you chose.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Telefondan bu klasördeki projelerinde sohbet başlatabilmen için.</string>
+	<string>So that you can start chats from your phone in the projects in this folder.</string>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Telefondan bu klasördeki projelerinde sohbet başlatabilmen için.</string>
+	<string>So that you can start chats from your phone in the projects in this folder.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Telefondan bu klasördeki projelerinde sohbet başlatabilmen için.</string>
+	<string>So that you can start chats from your phone in the projects in this folder.</string>
 </dict>
 </plist>

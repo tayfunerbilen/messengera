@@ -37,12 +37,12 @@ struct StepsView: View {
                 withAnimation(Motion.settle(reduceMotion)) { choice = new }
             } label: { header }
                 .buttonStyle(.plain)
-                .accessibilityHint(isOpen ? "Adımları gizler" : "Adımları gösterir")
+                .accessibilityHint(isOpen ? "Hides the steps" : "Shows the steps")
             if isOpen {
                 VStack(alignment: .leading, spacing: 0) {
                     if older > 0 {
                         Button { withAnimation(Motion.settle(reduceMotion)) { showsAll = true } } label: {
-                            Text("Önceki \(older) adım").font(.footnote.weight(.medium)).foregroundStyle(Color.accentText)
+                            Text("\(older) earlier steps").font(.footnote.weight(.medium)).foregroundStyle(Color.accentText)
                                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                                 .padding(.horizontal, Space.l).contentShape(.rect)
                         }
@@ -76,7 +76,7 @@ struct StepsView: View {
     private var header: some View {
         HStack(spacing: Space.m) {
             if until == nil { WorkSpark() } else { Image(systemName: "checkmark.circle").font(.footnote).foregroundStyle(Color.meta).accessibilityHidden(true) }
-            Text(verbatim: until == nil ? title : "\(steps.count) adım").font(.footnote.weight(.medium)).foregroundStyle(Color(.label)).lineLimit(1)
+            Text(verbatim: until == nil ? title : String(localized: "\(steps.count) steps")).font(.footnote.weight(.medium)).foregroundStyle(Color(.label)).lineLimit(1)
                 .contentTransition(.opacity)
             if let until {
                 Text(verbatim: Self.time(from: group.since.date, to: until.date)).font(.footnote.monospacedDigit()).foregroundStyle(Color.meta)
@@ -97,7 +97,8 @@ struct StepsView: View {
 
     static func time(from: Date, to: Date) -> String {
         let all = max(0, Int(to.timeIntervalSince(from))), (h, m, s) = (all / 3600, all / 60 % 60, all % 60)
-        return h > 0 ? "\(h) sa \(m) dk" : m > 0 ? "\(m) dk \(s) sn" : "\(s) sn"
+        let (hours, minutes, seconds) = (String(localized: "\(h) hr"), String(localized: "\(m) min"), String(localized: "\(s) sec"))
+        return h > 0 ? "\(hours) \(minutes)" : m > 0 ? "\(minutes) \(seconds)" : seconds
     }
 }
 

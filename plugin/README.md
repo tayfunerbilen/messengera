@@ -1,121 +1,141 @@
 # callme
 
-Claude Code bir işte sana ihtiyaç duyduğunda iPhone'unu arar. Claude durumu Türkçe anlatır, sen sesle ya da dokunarak cevaplarsın, oturum kaldığı yerden devam eder.
+Claude Code calls your iPhone when it needs you. Claude explains the situation out loud, you answer by voice or with a tap, and the session goes on from there.
 
-Eklenti yalnızca Claude Code tarafıdır. Aramayı ve sohbeti Mac'teki **Messengera** servisi (`era` komutu) ile iPhone uygulaması yapar.
+This plugin is only the Claude Code side. The **Messengera** service on your Mac (the `era` command) and the iPhone app make the calls and hold the chat.
 
-## Kurulum
+## Install
 
-1. Messengera servisini kur ve telefonu eşleştir: `era install`, ardından `era pair`.
-2. Eklentiyi kur (bir kez yeter):
+1. Set up the Messengera service and pair your phone: `era install`, then `era pair`. The [main README](../README.md) has every step.
+2. Install the plugin, once:
 
    ```sh
-   claude plugin marketplace add /tam/yol/era-messenger
+   claude plugin marketplace add /full/path/to/era-messenger
    claude plugin install callme@era-messenger
    ```
 
-Kurmadan, tek bir oturumda denemek için: `claude --plugin-dir /tam/yol/era-messenger/plugin`
+To try it in one session without installing it: `claude --plugin-dir /full/path/to/era-messenger/plugin`
 
-Eklenti `era` komutunu sırayla şuralarda arar: `ERA_BIN` ortam değişkeni, `~/.era/bin/era`, `~/.local/bin/era`, `/opt/homebrew/bin/era`.
+The plugin looks for `era` in this order: the `ERA_BIN` environment variable, `~/.era/bin/era`, `~/.local/bin/era`, `/opt/homebrew/bin/era`.
 
-## Kullanım
+## Use
 
-| Komut | Ne yapar |
+| Command | What it does |
 |---|---|
-| `/callme on` | Bu oturumda aramaları açar. Oturumun ortasında da yazabilirsin. |
-| `/callme off` | Kapatır, bekleyen aramaları geri çeker. |
-| `/callme durum` | Açık mı, servis çalışıyor mu, telefon eşleşmiş mi gösterir. |
-| `/callme burada` | Terminalde: bir alt ajanın telefona sorulan iznini burada cevaplamanı sağlar. |
+| `/callme on` | Turns calls on in this session. You can type it at any point. |
+| `/callme off` | Turns them off and takes back any calls that are waiting. |
+| `/callme status` | Shows whether calls are on, the service is running and a phone is paired. |
+| `/callme here` | In the terminal: lets you answer a subagent's permission request here instead of on your phone. |
 
-Ayar oturuma özeldir; eklentiyi yeniden yükleyince ve `/resume` ile dönünce korunur. `/clear` ile başlayan yeni konuşmada kapalıdır. Kapalıyken eklenti `/callme` komutunu eklemek dışında hiçbir şey yapmaz.
+In Turkish, `/callme durum` and `/callme burada` do the same as the last two.
 
-## Telefon ne zaman çalar?
+The setting belongs to the session. It survives a plugin reload and `/resume`. A conversation started with `/clear` begins with calls off. If you've turned on automatic chats in the iPhone app's settings, new conversations turn calls on by themselves.
 
-- **Claude sana sormak istediğinde.** Bir şey göndermeden ya da yayımlamadan önce, kararı sen vermen gerektiğinde, bir tasarım bakılmaya hazır olduğunda (fotoğraflar sohbete düşer). İlerleme bildirmek için aramaması söylenmiştir.
-- **İzin penceresi açıldığında.** Komutun tamamı telefonda görünür.
-- **Claude çoktan seçmeli soru sorduğunda** ya da **plan onayı beklediğinde.**
-- **Claude senden bir şey bekleyerek durduğunda.** Son mesajda açık bir soru yoksa küçük bir model (haiku) mesajı okuyup karar verir; masaüstü uygulamasının "Needs your input" dediği durumlar da budur. Nadiren kaçırabilir ya da gereksiz çalabilir.
-- **Mac'inde yalnızca orada cevaplanabilen bir pencere açık kaldığında** (örneğin bağlı bir hizmetin formu ya da girişi). Telefon iki saniye sonra haber verir, pencereyi Mac'te sen kapatırsın.
-- **Telefondan verdiğin onay yetmediğinde.** Bazı kartları (örneğin iOS Simulator'a erişim) Claude uygulaması kendisi sorar. Telefon çalmaz; sohbete sesli bir satır düşer ve hangi aracın, hangi cihaz için beklediğini yazar. Kartta “Always allow” varsa bir kez seçmen yeter.
+While calls are off, the plugin only adds the `/callme` command and, when a new conversation begins, asks the service whether calls should turn on by themselves.
 
-Bir hata ya da kullanım sınırı işi yarım bırakırsa telefon çalmaz. İş telefondan başladıysa sohbete "Kullanım sınırı doldu, 15.00'te açılacak. Yazdıklarını o zaman okur." gibi bir satır gelir; o arada yazdıkların saklanır ve sınır açılınca iletilir. Açık bir soru varsa açık kalır.
+### Language
 
-Claude sorudan sonra kendiliğinden devam ederse (örneğin arka plandaki bir komut bitince) eski soru telefonda kapanır; hâlâ cevap bekliyorsa yeniden sorulur. Aynı soru en çok üç kez sorulur, üçüncüsü cevaplanana kadar açık kalır.
+The plugin speaks the language of your phone, English or Turkish. When you change it there, the texts follow, and Claude is told with your next message. Until the service has answered for the first time, the language of macOS counts. To set that yourself, set `ERA_LANGUAGE` to `en` or `tr`. Your own messages can be in either language at any time.
 
-İzin soran modlarda, aramada onayladığın bir iş için ardından bir izin penceresi de açılabilir ve telefon ikinci kez çalar. Eklenti sesli onayı kendiliğinden izne çevirmez: onayladığın iş ile çalışacak komutun aynı olduğunu bilemez.
+## When does the phone ring?
 
-### Telefondaki sohbetten yazarsan
+- **Claude wants to ask you something.** Before it sends or publishes something, when a decision is yours, or when a design is ready to look at (the pictures land in the chat). It's told not to call about progress.
+- **A permission dialog opens.** Your phone shows the whole command.
+- **Claude asks a multiple-choice question** or **waits for you to approve a plan.**
+- **Claude stops because it needs something from you.** If its last message has no plain question, a small model (Sonnet) reads the message and decides. This covers the cases where the desktop app says "Needs your input". Now and then it can miss one or ring for nothing.
+- **A window is open that only your Mac can answer,** such as the form or sign-in of a connected service. Your phone tells you after two seconds, and you close the window on your Mac.
 
-Yazdıkların oturuma senin mesajın olarak girer.
+Sometimes your approval from the phone isn't enough, because the Claude app asks about a few things itself, such as access to the iOS Simulator. The phone doesn't ring then. The chat gets a line, with a sound, that names the tool and the device. If the card offers "Always allow", choosing it once is enough.
 
-- Claude'un cevabı sohbete, yazıldıkça ve paragraf paragraf ayrı balonlar olarak gelir. Araç çağrıları ve çıktıları gelmez.
-- Üç nokta yalnızca sana bir cevap yazılırken görünür. Onun dışında kısa bir satır ne yapıldığını söyler, örneğin "Şu an: Testleri çalıştırıyor". Komutun kendisi, dosya yolları ve adresler o satırda görünmez.
-- Cevaplar en son nereden yazdıysan oraya gelir: telefondan yazınca ya da bir soruyu telefondan cevaplayınca başlar, bilgisayarda bir şey yazınca durur. Telefondan başlayan bir iş sürerken bilgisayarda yazarsan o işin cevabı yine telefona gelir.
-- Telefondan başlayan her iş sohbette bir şeyle biter: cevap, soru ya da "Mac'te durduruldu." gibi tek satır.
-- Tek bir arama, izin ya da soru cevabını bekliyorsa mesajın onun cevabı sayılır. Bir izne yazarak karşılık vermek onay değildir, Claude'a talimat olarak gider. Claude bir soruyla durduysa yazdığın o sorunun cevabıdır.
-- Birden çok arama bekliyorsa hangisini kastettiğin bilinemez; hiçbiri onaylanmaz, Claude yeniden sorar.
-- Claude o sırada çalışıyorsa mesajı işin bir sonraki adımında okur; başına, sonradan sorulan hiçbir şeye onay olmadığı yazılır. Mavi tik, Claude'un mesajı gerçekten okuduğu anlamına gelir.
-- "Hemen okusun" dersen adımın bitmesi beklenmez. Çalışan komut arka planda sürer, Claude önce mesajını okur.
-- Claude'u Mac'te durdurduysan mesajın bekler; Mac'te bir şey yazınca iletilir. Bir saatten eski bir mesajın başına ne zaman yazıldığı eklenir.
-- Gönderdiğin fotoğraflar Mac'te `~/.era/inbox` klasörüne kaydedilir. Claude onlara izin sormadan bakar, aramalar açık olduğu sürece.
-- Sesli mesajların yazıya dökülmüş hali gider.
+The phone doesn't ring when an error or a usage limit stops the work. If the work began on your phone, the chat gets a line such as "You've reached your usage limit. It resets at 3:00 PM, and Claude will read your messages then." What you write in the meantime is kept and delivered once the limit resets. A question that was open stays open.
 
-### Claude dosya verince
+If Claude goes on by itself after a question, for example because a background command finished, the old question closes on your phone. If Claude still needs the answer, it asks again. The same question comes three times at most, and the third stays open until you answer it.
 
-Aramalar açıkken Claude'un oturumda sana verdiği her dosya (`SendUserFile`) telefondaki sohbete de düşer: ses ve video uygulamada oynar, fotoğraf görünür, PDF gibi dosyalar dokununca açılır. Telefon çalmaz; bilgisayar başındaysan sessizce gelir.
+In modes that ask for permission, a permission dialog can follow something you've just approved in a call, so the phone rings a second time. The plugin doesn't turn your spoken approval into a permission by itself. It can't know that the command about to run is the thing you approved.
 
-- Bu aracın bulunmadığı yerde (terminal) Claude aynı işi eklentinin `send_files` aracıyla yapar. İzin penceresi açılmaz: dosya yalnızca senin eşleştirdiğin telefona gider.
-- Uzun bir videonun hazırlanması bir dakikayı aşabilir. O sırada Claude çalışmayı ve yazmayı sürdürür, video hazır olunca gelir.
-- Gönderilemeyen dosya (çok büyük, gizli bilgi içerebilir) tek satırla söylenir: telefondaysan sohbette, değilsen oturumda.
+### Writing from the chat
 
-### Aramada
+What you write goes into the session as your own message.
 
-- Okunan işleme "evet" demen onaydır; Claude'a neyin okunup onaylandığı aynen iletilir ve bir daha sormaması söylenir.
-- İki riskli işlem okunur ve sen yalnızca birini onaylarsan ("silmeyi onaylıyorum") yalnızca o onaylanır; Claude'a neyin onaylanmadığı da yazılır. Bölünemeyen bir izinde kalan kısım bir kez daha sorulur.
-- Oturumu sen arayıp iş verebilirsin. Söylediklerin "[Telefonda söyledi]" diye başlayan bir mesajla gelir ve bekleyen bir iznin ya da sorunun cevabı sayılmaz.
+- Claude's answer arrives while it's being written, one bubble per paragraph. The output of tools stays on your Mac.
+- The three dots only show while an answer to you is being written. The rest of the time a short line says what's going on, such as "Now: Running the tests". Commands, file paths and addresses don't appear in that line.
+- The chat also lists the steps Claude has taken. A step can name a file, a website, what was searched for, or Claude's own description of a command.
+- Answers go to wherever you last wrote. They start coming to your phone when you write or answer a question there, and stop when you type something on your Mac. If work that began on your phone is still running when you type on your Mac, its answer still goes to the phone.
+- Work that began on your phone always ends with something in the chat: an answer, a question, or a line such as "Stopped on your Mac."
+- If exactly one call, permission or question is waiting, your message is the answer to it. Writing back to a permission request doesn't approve it. It reaches Claude as an instruction. If Claude stopped with a question, what you write answers that question.
+- If several calls are waiting, nobody can tell which one you mean. None is approved, and Claude asks again.
+- If Claude is working, it reads your message at the next step. The message is marked as approving nothing that was asked after you wrote it. Blue ticks mean that Claude has really read it.
+- If you want it read right away, Claude doesn't wait for the step to finish. A running command goes on in the background.
+- If you stopped Claude on your Mac, your message waits until you type something there. A message older than an hour says when you wrote it.
+- Pictures you send are saved in `~/.era/inbox` on your Mac. While calls are on, Claude looks at them without asking for permission.
+- Voice messages arrive as text.
+- You can choose the model, the effort and Ultracode from the chat. The change applies to that session only.
+- Most slash commands work from the chat too. Commands that would close or change the conversation, such as `/clear` and `/resume`, only work on your Mac.
 
-## Bilgisayar başındaysan
+### Files from Claude
 
-İzin penceresini buradan cevaplayabilirsin; telefondaki soru kapanır. Arama sürerken:
+While calls are on, every file that Claude hands you in the session (`SendUserFile`) also lands in the chat. Sound and video play in the app, pictures show up right there, and files such as PDFs open with a tap. The phone doesn't ring for them.
 
-- **Terminalde** doğrudan yazabilir ya da Esc'e basabilirsin.
-- **Masaüstü uygulamasında** önce Claude'u durdur, sonra yaz. Durdurmadan yazdığın mesaj sıraya girer ve arama bitene kadar okunmaz.
+- Where that tool doesn't exist, as in the terminal, Claude uses the plugin's own `send_files` tool. It opens no permission dialog, because the files only go to the phone you've paired.
+- A long video can take more than a minute to prepare. Claude keeps working in the meantime.
+- If a file can't be sent, because it's too large or may hold secrets, one line tells you: in the chat if you're on your phone, otherwise in the session.
 
-Terminalde bir alt ajanın izin penceresi, telefondaki sorusu kapanana kadar açılmaz. Buradan cevaplamak için `/callme burada` yaz ya da Claude'a herhangi bir mesaj gönder.
+### In a call
 
-## Güvenlik
+- Saying "yes" to what was read out approves it. Claude is told exactly what was read out and approved, and not to ask about it again.
+- If two risky actions are read out and you approve only one ("yes to deleting it"), only that one is approved. Claude is also told what you didn't approve. If a permission can't be split, you're asked once more about the rest.
+- You can call a session yourself and give it work. What you say arrives as a message that begins with "[Said on the phone]". It never counts as the answer to a waiting permission or question.
 
-- Eklenti kendiliğinden hiçbir şeyi onaylamaz. Tek istisna, telefondan gönderdiğin fotoğrafın (`~/.era/inbox/<kimlik>.jpg`) okunmasıdır. Cevapsız, reddedilen ya da kopan arama onay sayılmaz ve Claude'a bu açıkça söylenir.
-- Servis çalışmıyorsa bunu bir kez söyler, Claude Code her zamanki gibi çalışır.
-- Bir şeyi göndermeden önce araması Claude'un kurala uymasına bağlıdır, teknik bir engel değildir. `bypassPermissions` modunda kesin bir engel istiyorsan Claude Code'un izin kurallarını kullan.
+## When you're at your Mac
 
-## Geliştirme
+You can answer a permission dialog right there, and the question on your phone closes. While a call is waiting:
+
+- **In the terminal,** just type, or press Esc.
+- **In the desktop app,** stop Claude first, then type. A message you type without stopping is queued and isn't read until the call is over.
+
+In the terminal, a subagent's permission dialog doesn't open until its question on your phone is closed. To answer it at your Mac, type `/callme here` or send Claude any message.
+
+## Security and privacy
+
+- The plugin approves nothing by itself. The one exception is reading the pictures you've sent from your phone (`~/.era/inbox/<id>.jpg`). A call that nobody answers, that you decline or that drops is not an approval, and Claude is told so.
+- That Claude calls before it sends something depends on Claude following a rule. It isn't a technical barrier. If you need one in `bypassPermissions` mode, use Claude Code's permission rules.
+- While calls are on, your phone gets what it has to show: Claude's questions and answers, the commands and changes that need your permission, the files Claude hands you, a short line about the current activity, and the list of steps. The plugin gives all of it to the `era` command on your Mac and opens no connection of its own. The service encrypts it end to end between your Mac and your phone.
+- To decide whether Claude is waiting for you, the plugin may send Claude's last message and the last thing you wrote to Anthropic once more, through the account your session uses. This counts toward your usage.
+- If the service isn't running, the plugin says so once, and Claude Code works as usual.
+
+## Development
 
 ```sh
-claude plugin validate .                        # manifest ve kancalar
-claude plugin test .                            # birim testleri
-python3 test/e2e/e2e.py /tmp/callme             # gerçek Claude Code, sahte model ve sahte era (python3 ve node gerekir)
-python3 test/model/run.py /tmp/callme form      # gerçek model; hesabının kullanımından harcar
+claude plugin validate .                        # manifest and hooks
+claude plugin test .                            # unit tests
+python3 test/e2e/e2e.py /tmp/callme             # real Claude Code, fake model, fake era (needs python3 and node)
+python3 test/model/run.py /tmp/callme form      # real model; counts toward your usage
 ```
 
-`desktop_` ile başlayan uçtan uca testler Claude Code'u masaüstü uygulaması gibi, terminalsiz çalıştırır. Adında `engine_` geçenler eklentiyi değil, Claude Code'un çalışan bir işe dışarıdan gelen mesajı nasıl aldığını sınar (`test/e2e/probe`). Başka bir Claude Code sürümüyle denemek için `E2E_CLAUDE` değişkenine programın yolunu yaz. `E2E_JOBS`, aynı anda kaç oturum açılacağını belirler (4).
+End-to-end tests that begin with `desktop_` run Claude Code without a terminal, the way the desktop app does. Those with `engine_` in the name don't test the plugin. They test how Claude Code takes a message from outside while it works (`test/e2e/probe`). To test another version of Claude Code, set `E2E_CLAUDE` to the path of the program. `E2E_JOBS` is the number of sessions open at the same time (4).
 
-`SendUserFile` yalnızca hesapla açılan oturumlarda bulunduğu için uçtan uca testlerde yerine `test/e2e/hands-over` geçer.
+`SendUserFile` only exists in sessions that are signed in to an account, so `test/e2e/hands-over` stands in for it.
 
-Uçtan uca testler sürerken eklentinin dosyalarını değiştirme: çalışan oturumlar eklentiyi yeniden yükler.
+Don't change the plugin's files while the end-to-end tests run: the open sessions would reload it.
 
-`test/fake-era`, servisin yerine geçen betiktir. Cevapları `FAKE_ERA_DIR` klasöründeki `script.json` dosyasından okur, her çağrıyı `log.jsonl` dosyasına yazar.
+`test/fake-era` is a script that stands in for the service. It reads its answers from `script.json` in the folder `FAKE_ERA_DIR` and writes every call to `log.jsonl`.
 
-| Dosya | İçerik |
+Every text for people is written as `tx('English', 'Turkish')`, with both side by side. The unit tests speak Turkish unless a test is wrapped in `inEnglish` (`test/speaking.ts`).
+
+| File | What's in it |
 |---|---|
-| `hooks/register.ts` | Kancalar ve akış |
-| `hooks/session.ts` | Kancalar dışında, oturum boyunca yapılanlar |
-| `hooks/era.ts` | `era` komutuyla konuşma |
-| `hooks/prompts.ts` | Telefondan gelen sözleri sırayla, birer kez oturuma iletir |
-| `hooks/activity.ts` | Oturumun ne yaptığı ve telefondaki satırı |
-| `hooks/live.ts` | Bunu adım adım izler: üç nokta ne zaman başlar, ne zaman biter |
-| `hooks/reporter.ts` | Son durumu, servis alana kadar bildirir |
-| `hooks/endings.ts` | İşin sonundaki satırlar ve kullanım sınırının saati |
-| `hooks/bubbles.ts` | Yazılan metni sohbet balonlarına böler |
-| `hooks/requests.ts` | Telefona giden istek ve dönen karar |
-| `hooks/words.ts` | Claude'un okuduğu bütün metinler |
+| `hooks/register.ts` | The hooks and the flow |
+| `hooks/session.ts` | What happens outside the hooks for as long as the session lasts |
+| `hooks/era.ts` | Talks to the `era` command |
+| `hooks/language.ts` | English or Turkish |
+| `hooks/prompts.ts` | Hands the words from the phone to the session, in order and once each |
+| `hooks/activity.ts` | What the session is doing, and the line about it on the phone |
+| `hooks/live.ts` | Follows that step by step: when the three dots start and stop |
+| `hooks/reporter.ts` | Reports the latest state until the service has it |
+| `hooks/endings.ts` | The lines at the end of the work, and the time a limit resets |
+| `hooks/bubbles.ts` | Splits what Claude writes into chat bubbles |
+| `hooks/cards.ts` | Notes about approvals that only the Mac can take |
+| `hooks/commands.ts` | Slash commands from the phone |
+| `hooks/tuning.ts` | Model, effort and Ultracode from the phone |
+| `hooks/requests.ts` | The request that goes to the phone and the decision that comes back |
+| `hooks/words.ts` | Every text that Claude reads |

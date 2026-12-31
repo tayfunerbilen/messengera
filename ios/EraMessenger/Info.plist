@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>tr</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>Messengera</string>
 	<key>CFBundleExecutable</key>
@@ -14,6 +14,7 @@
 	<string>6.0</string>
 	<key>CFBundleLocalizations</key>
 	<array>
+		<string>en</string>
 		<string>tr</string>
 	</array>
 	<key>CFBundleName</key>
@@ -48,15 +49,15 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Mac'indeki kodu okutman ve sohbetlere fotoğraf çekmen için kamerayı kullanır.</string>
+	<string>The camera scans the code on your Mac and takes photos for your chats.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Önemli işlemleri senden başkası onaylayamasın diye Face ID'yi kullanır.</string>
+	<string>Face ID makes sure that only you can approve important actions.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Mac'ine ev ağından doğrudan bağlanmak için yerel ağı kullanır.</string>
+	<string>The local network connects you directly to your Mac at home.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Aramalarda ve sesli mesajlarda söylediklerini şifreleyip Mac'ine iletmek için mikrofonu kullanır.</string>
+	<string>The microphone picks up what you say in calls and voice messages. It's encrypted and sent to your Mac.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Sohbetteki fotoğrafları ve videoları Fotoğraflar'a kaydeder.</string>
+	<string>Saves photos and videos from your chats to Photos.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INStartCallIntent</string>

@@ -43,11 +43,11 @@ enum Git {
         guard let c = state.changes.first(where: { $0.path == path }) else { return [] }
         let diff = await git(["diff", base, "--no-color"] + plain + ["--", ":(literal)" + path], in: root) ?? ""
         if diff.isEmpty, c.kind == .new {
-            guard let text = text(root + "/" + path) else { return [note("Bu dosyanın içi burada gösterilemiyor.")] }
+            guard let text = text(root + "/" + path) else { return [note(tx("This file can't be shown here.", tr: "Bu dosyanın içi burada gösterilemiyor."))] }
             return [.init(title: path, text: shortened(text.isEmpty ? "" : text.split(separator: "\n", omittingEmptySubsequences: false).map { "+ " + $0 }.joined(separator: "\n")), language: "diff")]
         }
         let parts = hunks(diff)
-        if parts.isEmpty { return [note(diff.contains("\nBinary files ") ? "Bu dosyanın içi burada gösterilemiyor." : "Dosyanın içinde değişen satır yok.")] }
+        if parts.isEmpty { return [note(diff.contains("\nBinary files ") ? tx("This file can't be shown here.", tr: "Bu dosyanın içi burada gösterilemiyor.") : tx("No lines changed in this file.", tr: "Dosyanın içinde değişen satır yok."))] }
         return parts.enumerated().map { i, t in .init(title: i == 0 ? path : "", text: t, language: "diff") }
     }
 

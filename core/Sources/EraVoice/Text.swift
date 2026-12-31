@@ -1,3 +1,4 @@
+import EraCore
 import Foundation
 
 /// Text helpers shared by the matchers. Everything that decides something works on `folded` text.
@@ -66,7 +67,9 @@ enum Text {
             let next = i + 1 < chars.count ? chars[i + 1] : " "
             // "1. madde" is not the end of a sentence.
             func isNumbering() -> Bool { c == "." && Text.matches(trimmed(current), "^\\d{1,2}\\.$") }
-            if ".!?…".contains(c), next.isWhitespace, !isNumbering() { out.append(current); current = "" }
+            // "Send it to Mr. Smith?" is one question.
+            func isShort() -> Bool { c == "." && Language.current == .en && Text.matches(current.suffix(6).lowercased(), "(^|[\\s(])(mr|mrs|ms|dr|vs|e\\.g|i\\.e)\\.$") }
+            if ".!?…".contains(c), next.isWhitespace, !isNumbering(), !isShort() { out.append(current); current = "" }
         }
         out.append(current)
         return out.map(trimmed).filter { !$0.isEmpty }
@@ -94,8 +97,34 @@ enum Text {
     static func asSentence(_ s: String) -> String {
         let t = trimmed(s)
         guard let first = t.first, let last = t.last else { return "" }
-        let head = String(first).uppercased(with: Locale(identifier: "tr_TR")) + t.dropFirst()
+        let head = String(first).uppercased(with: Language.current.locale) + t.dropFirst()
         return ".!?…".contains(last) ? head : head + "."
+    }
+
+    // MARK: Two languages
+
+    private static let englishWords: Set<String> = [
+        "the", "a", "and", "or", "to", "of", "it", "it's", "its", "is", "are", "was", "were", "be", "been", "will", "i", "i'll", "i'm", "i've", "i'd", "you", "you're", "your", "my", "we", "we're", "they", "them", "this", "that", "that's",
+        "these", "those", "there", "here", "not", "no", "nope", "don't", "dont", "doesn't", "didn't", "won't", "can't", "yes", "yeah", "yep", "should", "shall", "would", "could", "do", "does", "did", "have", "has", "had", "for", "with", "from", "in",
+        "by", "if", "when", "what", "which", "who", "how", "why", "please", "go", "ahead", "but", "so", "just", "now", "then", "up", "out", "let's", "want", "need", "like", "new", "old", "first", "after", "before", "delete", "deleting", "remove",
+        "send", "make", "add", "change", "update", "check", "show", "hold", "wait", "never", "good", "great", "thanks", "thank", "sounds", "looks", "fine", "ready", "some", "his", "our", "their", "all", "ship", "right", "sorry",
+    ]
+    private static let turkishWords: Set<String> = [
+        "evet", "hayir", "tamam", "ve", "bir", "bu", "su", "sunu", "bunu", "onu", "icin", "ama", "degil", "yok", "mi", "mu", "musun", "misin", "de", "da", "ile", "cok", "daha", "sonra", "olur", "olmaz", "olsun", "sil", "silme", "gonder", "gonderme",
+        "yap", "yapma", "et", "etme", "kaldir", "temizle", "yayinla", "dur", "bekle", "vazgec", "iptal", "lutfen", "sakin", "hepsi", "hepsini", "simdi", "eski", "yeni", "nasil", "neden", "kac", "bana", "sana", "istiyorum", "hadi", "peki", "onay",
+        "izin", "abi", "hocam", "sey", "kapat", "ekle", "devam", "aynen", "tabii", "kabul", "neresi", "hangi", "calistir", "commitle", "yukle", "kesinlikle", "elbette", "dogru", "vazgectim", "yanlis", "birak", "tabi",
+    ]
+
+    /// What a text is written in. Nil when it holds too little to tell, such as "Commit." The session, the chat and the call may each use another language.
+    static func language(of s: String) -> Language? {
+        var en = 0, tr = 0
+        // Enough for any answer, and a long report shows it early.
+        for raw in s.prefix(4000).split(whereSeparator: \.isWhitespace).prefix(300) {
+            guard let w = words(String(raw)).first else { continue }
+            if raw.contains(where: { "ığşİĞŞ".contains($0) }) || turkishWords.contains(w) && !englishWords.contains(w)
+                || matches(w, "^\\w{2,40}([iu]yor(um|sun|uz|lar)?|[ae]y[iu]m|[ae]l[iu]m|[ae]c[ae]g[iu]m|[ae]c[ae]k|m[ae]y[iu]n|m[ae]s[iu]n|l[ae]r[iu])$") { tr += 1 } else if englishWords.contains(w) { en += 1 }
+        }
+        return en == tr ? nil : en > tr ? .en : .tr
     }
 
     static func withoutFinalMark(_ s: String) -> String {
@@ -103,11 +132,15 @@ enum Text {
     }
 }
 
-/// Words that keep a sentence from being a plain yes.
+/// Words that keep a sentence from being a plain yes. What is said in English goes to `English`, by the same names.
 enum Lexicon {
+    /// In an English call Turkish words still mean what they mean: "Evet, silme" must not lose its "no".
+    static func isEnglish(_ s: String) -> Bool { Language.current == .en && Text.language(of: s) != .tr }
+
     private static let negative: Set<String> = [
         "hayir", "sakin", "degil", "yok", "olmaz", "istemiyorum", "istemem", "vazgec", "vazgectim", "iptal",
         "dur", "durdur", "bekle", "no", "not", "don't", "dont", "stop", "cancel", "asla", "reddet", "reddediyorum",
+        "never", "nope", "nah", "wait",
     ]
     private static let conditional: Set<String> = [
         "ama", "fakat", "ancak", "lakin", "yalniz", "once", "oncesinde", "sonra", "yerine", "eger", "sartiyla", "kosuluyla",
@@ -147,18 +180,21 @@ enum Lexicon {
     }
 
     static func hasNegation(_ s: String) -> Bool {
-        cleaned(s).contains { negative.contains($0) || isNegativeVerb($0) }
+        if isEnglish(s) { return English.hasNegation(s) }
+        return cleaned(s).contains { negative.contains($0) || isNegativeVerb($0) }
     }
 
     /// Something is forbidden, as opposed to a plain "no": "production'a değil", "sakın", "silme".
     static func hasProhibition(_ s: String) -> Bool {
-        cleaned(s).contains {
+        if isEnglish(s) { return English.hasProhibition(s) }
+        return cleaned(s).contains {
             // "göndermeden önce" only sets an order.
             ["sakin", "degil", "asla", "not", "don't"].contains($0) || isNegativeVerb($0) && !$0.hasSuffix("madan") && !$0.hasSuffix("meden")
         }
     }
 
     static func hasCondition(_ s: String) -> Bool {
+        if isEnglish(s) { return English.hasCondition(s) }
         let words = cleaned(s)
         return words.contains { conditional.contains($0) || Text.matches($0, ifVerb) }
             || Text.matches(" " + words.joined(separator: " ") + " ", " bir de | yalnizca ")
@@ -166,6 +202,7 @@ enum Lexicon {
 
     /// "Evet, gönder ama önce…" changes what was asked; "evet, gönder, bir de…" only adds to it.
     static func changesTheAction(_ s: String) -> Bool {
+        if isEnglish(s) { return English.changesTheAction(s) }
         let additions: Set<String> = ["ayrica", "sonra", "then"]
         let words = cleaned(s)
         return hasNegation(s) || words.contains { !additions.contains($0) && conditional.contains($0) || Text.matches($0, ifVerb) }
@@ -174,6 +211,7 @@ enum Lexicon {
 
     /// A part is left as it is, or everything waits: "yayınlama beklesin", "evet, yarın sil". Not when that was the question.
     static func postpones(_ s: String, _ asked: String) -> Bool {
+        if isEnglish(s) { return English.postpones(s, asked) }
         let known = Text.words(asked)
         return Text.words(s).contains { w in
             Text.matches(w, "^(kalsin|dursun|beklesin|kalabilir|durabilir|bekleyebilir|yarin|haftaya|birazdan|aksama|geceye|sabaha|sonraya)$") && !known.contains { $0.hasPrefix(w.prefix(3)) }
@@ -181,16 +219,21 @@ enum Lexicon {
     }
 
     /// "Hayır, …", "Yok, …", "eskisi kalsın": a correction, not one more wish.
-    static func takesBack(_ s: String) -> Bool { ["hayir", "yok", "yanlis", "dur", "vazgec", "vazgectim"].contains(Text.words(s).first) || postpones(s, "") }
+    static func takesBack(_ s: String) -> Bool {
+        if isEnglish(s) { return English.takesBack(s) }
+        return ["hayir", "yok", "yanlis", "dur", "vazgec", "vazgectim"].contains(Text.words(s).first) || postpones(s, "")
+    }
 
     /// "İkisini de", "hepsini onaylıyorum". The answer is read back, so it may be generous.
     static func meansAll(_ s: String) -> Bool {
-        !s.contains("?") && Text.matches(Text.words(s).joined(separator: " "), "\\b(ikisi(ni|ne)?|hepsi(ni|ne)?|tumu(nu|ne)?|tamami(ni|na)|her (ikisi(ni|ne)?|sey(i|e))|(onu|digerini|oburunu|gerisini|kalanini) da|digerini de)\\b")
+        if isEnglish(s) { return English.meansAll(s) }
+        return !s.contains("?") && Text.matches(Text.words(s).joined(separator: " "), "\\b(ikisi(ni|ne)?|hepsi(ni|ne)?|tumu(nu|ne)?|tamami(ni|na)|her (ikisi(ni|ne)?|sey(i|e))|(onu|digerini|oburunu|gerisini|kalanini) da|digerini de)\\b")
             && !hasProhibition(s)
     }
 
     /// "İzleyip haber vereceğim", "Bakıp dönerim": the next word is theirs. Not "Ali'ye ben haber veririm" and not "kahve yapıp dönerim".
     static func promises(_ s: String) -> Bool {
+        if isEnglish(s) { return English.promises(s) }
         guard !s.contains("?") else { return false }
         return Text.sentences(s).contains { sentence in
             let words = Text.words(sentence), ending = "(ecegim|acagim|yecegim|yacagim|irim|erim|arim|rim|eyim|ayim|yeyim|yayim)"
@@ -209,17 +252,20 @@ enum Lexicon {
 
     /// "Sonra bakarım", "Şimdi deneyeceğim": together with a wish to end the call the same promise.
     static func willLook(_ s: String) -> Bool {
-        !s.contains("?") && Text.words(s).contains { Text.matches($0, "^(izle|bak|dene|incele|oku|dinle|dusun)(y?[ea]cagim|y?[ea]cegim|r[iu]m|[ae]r[iu]m|y?[ea]y[iu]m)$") }
+        if isEnglish(s) { return English.willLook(s) }
+        return !s.contains("?") && Text.words(s).contains { Text.matches($0, "^(izle|bak|dene|incele|oku|dinle|dusun)(y?[ea]cagim|y?[ea]cegim|r[iu]m|[ae]r[iu]m|y?[ea]y[iu]m)$") }
     }
 
     /// Written in the chat: nothing in it is work for Claude.
     static func isOnlyPromise(_ s: String) -> Bool {
+        if isEnglish(s) { return English.isOnlyPromise(s) }
         let rest = Text.replace(s.trimmingCharacters(in: .whitespacesAndNewlines), "(?i)^(tamamdır|tamam|peki|olur|evet|ok)\\b[,.!]?\\s*", "")
         return Text.words(rest).count <= 6 && !rest.contains(",") && Text.sentences(rest).count == 1 && promises(rest)
     }
 
     /// "Bir saniye, okuyorum": they stay on the line and want quiet.
     static func asksToWait(_ s: String) -> Bool {
+        if isEnglish(s) { return English.asksToWait(s) }
         let words = Text.words(s)
         return !s.contains("?") && words.count <= 7 && Text.matches(words.joined(separator: " "), "\\b((bir|iki|bi|1|2) (saniye|sn|dakika|dk)|bekle|dur|okuyorum|bakiyorum|dusunuyorum|inceliyorum|izliyorum)\\b")
     }
@@ -233,32 +279,40 @@ enum Lexicon {
 
     /// "Evet", "Var", "Evet, bir şey daha var": more is coming.
     static func announcesMore(_ s: String) -> Bool {
+        if isEnglish(s) { return English.announcesMore(s) }
         let words = Text.words(s)
         return !s.contains("?") && (words.contains("evet") || words.contains("var")) && words.allSatisfy(["evet", "var", "bir", "bi", "sey", "daha", "abi", "hocam"].contains)
     }
 
     /// "Ne dedin?", "Pardon, duyamadım", "Bir daha söyler misin?"
     static func missedIt(_ s: String) -> Bool {
-        Text.matches(Text.words(s).joined(separator: " "), "^(pardon |efendim |ne )*(efendim|ne dedin|duyamadim|duymadim|dinleyemedim|kacirdim|(tekrar|bir daha|yeniden) (soyle|soyler misin|et|eder misin|oku|okur musun))$")
+        if isEnglish(s) { return English.missedIt(s) }
+        return Text.matches(Text.words(s).joined(separator: " "), "^(pardon |efendim |ne )*(efendim|ne dedin|duyamadim|duymadim|dinleyemedim|kacirdim|(tekrar|bir daha|yeniden) (soyle|soyler misin|et|eder misin|oku|okur musun))$")
     }
 
     /// "Kullanıcı sesin net geldiğini söyledi": a report about the user where their own message belongs.
     static func reportsAboutTheUser(_ s: String) -> Bool {
-        Text.sentences(s).contains { Text.matches(Text.folded($0), "\\bkullanici(nin)?\\b.*\\b(soyl[ue]\\w*|sord\\w*|soruy\\w*|sorusu\\w*|ist(edi|iyor)\\w*|belirt\\w*|bekliyor\\w*|diyor|dedi)\\b") }
+        if isEnglish(s) { return English.reportsAboutTheUser(s) }
+        return Text.sentences(s).contains { Text.matches(Text.folded($0), "\\bkullanici(nin)?\\b.*\\b(soyl[ue]\\w*|sord\\w*|soruy\\w*|sorusu\\w*|ist(edi|iyor)\\w*|belirt\\w*|bekliyor\\w*|diyor|dedi)\\b") }
     }
 
     static func endsWithMore(_ s: String) -> Bool {
-        Text.matches(Text.words(s).joined(separator: " "), "\\b(sey|konu|is|soru|istegim|diyecegim) daha (var|soyleyecegim|diyecegim|isteyecegim)$")
+        if isEnglish(s) { return English.endsWithMore(s) }
+        return Text.matches(Text.words(s).joined(separator: " "), "\\b(sey|konu|is|soru|istegim|diyecegim) daha (var|soyleyecegim|diyecegim|isteyecegim)$")
     }
 
     private static let affirmative = "^(evet|olur|tamam\\w*|onay\\w*|kabul|aynen|tabii|tabi|elbette|kesinlikle|peki|uygun\\w*|dogru|ok|okey|okay|yes|yep|sure|"
         + "guzel\\w*|harika\\w*|super\\w*|mukemmel\\w*|iyi\\w*|sahane|begen\\w*|hos\\w*|devam|gonder\\w*|yap|basla\\w*|gecebilirsin|edebilirsin|yapabilirsin)$"
 
     /// The transcript contains at least one word that can carry consent.
-    static func hasAffirmation(_ s: String) -> Bool { Text.words(s).contains { Text.matches($0, affirmative) } || withoutIdioms(s) != Text.words(s) }
+    static func hasAffirmation(_ s: String) -> Bool {
+        if isEnglish(s) { return English.hasAffirmation(s) }
+        return Text.words(s).contains { Text.matches($0, affirmative) } || withoutIdioms(s) != Text.words(s)
+    }
 
     /// Right after a read-back people also say yes with its own verb: "Sil gitsin", "Silebilirsin", "Hallet".
     static func confirms(_ s: String, _ readBack: String) -> Bool {
+        if isEnglish(s) { return English.confirms(s, readBack) }
         let known = Text.words(readBack)
         // "Olsun" alone is a yes, "mavi olsun" is a wish.
         return hasAffirmation(s) || Text.words(s).contains(where: isAlmostYes) || Text.words(s).first == "olsun" || Text.words(s).contains { word in
@@ -272,6 +326,7 @@ enum Lexicon {
 
     /// "Evet, sadece onu sil" takes nothing away when only one thing was read out.
     static func withoutOnlyThat(_ s: String, _ readBack: String) -> String {
+        if isEnglish(s) { return English.withoutOnlyThat(s, readBack) }
         let hasMore = Text.sentences(readBack).count > 1 || Text.matches(Text.folded(readBack), ",|\\bve\\b")
         return hasMore ? s : Text.replace(Text.words(s).joined(separator: " "), "\\b(sadece|yalnizca|yalniz) (onu|bunu|sunu|o|bu)\\b", "")
     }
@@ -284,6 +339,7 @@ enum Lexicon {
     /// Nothing but thanks and a farewell.
     /// The end of a long talk says that this was all: "Bu kadar.", "Şimdilik bunları yap.", "Kapatıyorum."
     static func closes(_ s: String) -> Bool {
+        if isEnglish(s) { return English.closes(s) }
         // "Şimdi…" is a breath.
         guard let last = Text.sentences(s).last, !Text.matches(last, "(\\.\\.|…|,)$") else { return false }
         let words = Text.words(last), end = words.joined(separator: " ")
@@ -293,5 +349,9 @@ enum Lexicon {
             || words.count <= 4 && Text.matches(end, "\\b(kapatiyorum|kapatabilirsin|kapatalim)" + polite)
             || isGoodbye(last) && Text.matches(end, "\\b(kapat\\w*|tesekkur\\w*|sag ol|sagol\\w*|eyvallah|gorus\\w*|hosca|hoscakal|kolay|gunler|aksamlar|geceler|bay|bye)\\b")
     }
-    static func isGoodbye(_ s: String) -> Bool { let words = Text.words(s); return !words.isEmpty && words.allSatisfy(goodbye.contains) }
+    static func isGoodbye(_ s: String) -> Bool {
+        if isEnglish(s) { return English.isGoodbye(s) }
+        let words = Text.words(s)
+        return !words.isEmpty && words.allSatisfy(goodbye.contains)
+    }
 }

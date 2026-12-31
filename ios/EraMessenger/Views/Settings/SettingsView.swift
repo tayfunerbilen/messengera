@@ -63,17 +63,17 @@ private struct SettingsList: View {
         List(selection: selection) {
             Section {
                 NavigationLink(value: SettingsPage.mac) { SettingsRow(title: model.macName, symbol: "laptopcomputer", value: model.link.macState) }.listRowBackground(card(.mac))
-                NavigationLink(value: SettingsPage.usage) { SettingsRow(title: "Kullanım", symbol: "gauge.with.dots.needle.33percent", value: usage) }.listRowBackground(card(.usage))
+                NavigationLink(value: SettingsPage.usage) { SettingsRow(title: String(localized: "Usage"), symbol: "gauge.with.dots.needle.33percent", value: usage) }.listRowBackground(card(.usage))
                 if model.link.problem == .refused { ReconnectButton().listRowBackground(card(nil)) }
             }
             Section {
-                NavigationLink(value: SettingsPage.voice) { SettingsRow(title: "Ses", symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
+                NavigationLink(value: SettingsPage.voice) { SettingsRow(title: String(localized: "Voice"), symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
             }
             if let settings = model.starts.settings {
                 Section {
-                    Toggle(isOn: Binding { settings.isAutomatic } set: { model.starts.setAutomatic($0) }) { SettingsLabel(title: "Yeni sohbetler kendiliğinden gelsin", symbol: "sparkles") }
+                    Toggle(isOn: Binding { settings.isAutomatic } set: { model.starts.setAutomatic($0) }) { SettingsLabel(title: String(localized: "Add new chats automatically"), symbol: "sparkles") }
                 } footer: {
-                    Text("Mac'inde açtığın her yeni sohbet, /callme on yazmadan buraya gelir.")
+                    Text("Every new chat you open on your Mac shows up here, without typing /callme on.")
                 }
                 .listRowBackground(card(nil))
             }
@@ -82,7 +82,7 @@ private struct SettingsList: View {
         .listStyle(.insetGrouped)
         .onCanvas()
         .scrollsToTop(.settings)
-        .tabTitle("Ayarlar")
+        .tabTitle("Settings")
         .task { if Demo.isOff { await model.permissions.refresh() } }
     }
 
@@ -136,12 +136,12 @@ private struct MissingPermissions: View {
         if permissions.notifications != .granted || permissions.microphone != .granted {
             Section {
                 if permissions.notifications != .granted {
-                    PermissionRow(title: "Bildirimler kapalı", symbol: "bell.slash", state: permissions.notifications, settings: UIApplication.openNotificationSettingsURLString) {
+                    PermissionRow(title: String(localized: "Notifications are off"), symbol: "bell.slash", state: permissions.notifications, settings: UIApplication.openNotificationSettingsURLString) {
                         await permissions.askNotifications()
                     }
                 }
                 if permissions.microphone != .granted {
-                    PermissionRow(title: "Mikrofon kapalı", symbol: "mic.slash", state: permissions.microphone, settings: UIApplication.openSettingsURLString) {
+                    PermissionRow(title: String(localized: "Microphone is off"), symbol: "mic.slash", state: permissions.microphone, settings: UIApplication.openSettingsURLString) {
                         _ = await permissions.askMicrophone()
                     }
                 }
@@ -164,7 +164,7 @@ private struct PermissionRow: View {
             if state == .unknown { Task { await ask() } } else if let url = URL(string: settings) { openURL(url) }
         } label: {
             LabeledContent {
-                Text("Aç").foregroundStyle(Color.accentColor)
+                Text("Turn on").foregroundStyle(Color.accentColor)
             } label: {
                 SettingsLabel(title: title, symbol: symbol).foregroundStyle(Color(.label))
             }

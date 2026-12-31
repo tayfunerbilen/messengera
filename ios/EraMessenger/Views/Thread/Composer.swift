@@ -37,7 +37,7 @@ struct Composer: View {
                     if hold.drag == nil { if isRecording { trash } else { plus } }
                     field
                     if isRecording ? hold.drag == nil : hasContent {
-                        SendButton(label: isRecording ? "Kaydı gönder" : "Gönder", action: isRecording ? sendRecording : send)
+                        SendButton(label: isRecording ? "Send recording" : "Send", action: isRecording ? sendRecording : send)
                             .disabled(coming > 0)
                     } else {
                         if showsCameraButton, !isRecording, hold.drag == nil { cameraButton }
@@ -108,14 +108,14 @@ struct Composer: View {
 
     private var plus: some View {
         Menu {
-            Button("Fotoğraf ve video", systemImage: "photo.on.rectangle") { showsLibrary = true }
-            if Camera.isThere { Button("Kamera", systemImage: "camera") { showsCamera = true } }
+            Button("Photos and videos", systemImage: "photo.on.rectangle") { showsLibrary = true }
+            if Camera.isThere { Button("Camera", systemImage: "camera") { showsCamera = true } }
         } label: {
             ComposerSymbol(name: "plus").foregroundStyle(Color(.label))
         }
         // No plain button style: with it the entries of the menu ignore every tap (iOS 27.2).
-        .accessibilityLabel("Ekle")
-        .accessibilityShowsLargeContentViewer { Label("Ekle", systemImage: "plus") }
+        .accessibilityLabel("Add")
+        .accessibilityShowsLargeContentViewer { Label("Add", systemImage: "plus") }
         .transition(.opacity)
     }
 
@@ -125,21 +125,21 @@ struct Composer: View {
     private var cameraButton: some View {
         Button { showsCamera = Camera.isThere } label: { ComposerSymbol(name: "camera").foregroundStyle(Color(.label)) }
             .buttonStyle(.plain)
-            .accessibilityLabel("Fotoğraf çek")
-            .accessibilityShowsLargeContentViewer { Label("Fotoğraf çek", systemImage: "camera") }
+            .accessibilityLabel("Take photo")
+            .accessibilityShowsLargeContentViewer { Label("Take photo", systemImage: "camera") }
             .transition(.opacity)
     }
 
     private var trash: some View {
         Button(action: cancelRecording) { ComposerSymbol(name: "trash").foregroundStyle(Color.danger) }
             .buttonStyle(.plain)
-            .accessibilityLabel("Kaydı sil")
-            .accessibilityShowsLargeContentViewer { Label("Kaydı sil", systemImage: "trash") }
+            .accessibilityLabel("Delete recording")
+            .accessibilityShowsLargeContentViewer { Label("Delete recording", systemImage: "trash") }
             .transition(.opacity)
     }
 
     /// What is written answers an open question.
-    private var placeholder: String { thread.takesWords ? "Cevap yaz" : "Mesaj" }
+    private var placeholder: String { thread.takesWords ? String(localized: "Write an answer") : String(localized: "Message") }
     private var hasContent: Bool { !text.trimmed.isEmpty || !thread.photos.isEmpty || coming > 0 }
 
     // MARK: Text and photos
@@ -158,7 +158,7 @@ struct Composer: View {
         }
     }
 
-    private static let tooMany = "En fazla \(OutgoingPhoto.maxCount) fotoğraf veya video"
+    private static let tooMany = String(localized: "Up to \(OutgoingPhoto.maxCount) photos or videos")
 
     private func add(_ pictures: [Task<Chosen?, Never>]) {
         let taken = pictures.prefix(max(0, OutgoingPhoto.maxCount - thread.photos.count - coming))
@@ -167,7 +167,7 @@ struct Composer: View {
         Task {
             for picture in taken {
                 do throws(MediaRefusal) {
-                    guard let chosen = await picture.value else { throw MediaRefusal("Dosya eklenemedi") }
+                    guard let chosen = await picture.value else { throw MediaRefusal(String(localized: "Couldn't add the file")) }
                     thread.photos.append(try await chosen.prepared())
                 } catch { problem = error.reason }
                 coming -= 1
@@ -209,7 +209,7 @@ struct Composer: View {
         Task {
             do throws(VoiceRecorder.Problem) { try await model.recorder.start(for: thread.id) } catch {
                 hold.letGo()
-                if error == .noPermission { model.needsMicrophone = true } else { problem = "Kayıt başlatılamadı" }
+                if error == .noPermission { model.needsMicrophone = true } else { problem = String(localized: "Couldn't start recording") }
             }
         }
     }

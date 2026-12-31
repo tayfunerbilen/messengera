@@ -8,11 +8,14 @@ struct EraApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
+    /// Before anything else, because the texts that the app shares with the Mac follow it.
+    init() { Language.process = .ofApp }
+
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(delegate.model)
-                .environment(\.locale, Locale(identifier: "tr_TR"))
+                .environment(\.locale, Language.formats)
                 .onOpenURL { url in
                     if let code = try? PairingCode(url: url) { delegate.model.offeredPairing = code }
                 }
@@ -112,7 +115,7 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 enum QuickActions {
     static func items(_ rows: [ChatRow]) -> [UIApplicationShortcutItem] {
         rows.filter(\.canCall).prefix(3).map {
-            UIApplicationShortcutItem(type: "call", localizedTitle: $0.name, localizedSubtitle: "Sesli arama", icon: UIApplicationShortcutIcon(systemImageName: "phone"),
+            UIApplicationShortcutItem(type: "call", localizedTitle: $0.name, localizedSubtitle: String(localized: "Voice call"), icon: UIApplicationShortcutIcon(systemImageName: "phone"),
                                       userInfo: ["session": $0.id as NSString])
         }
     }

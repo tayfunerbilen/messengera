@@ -18,7 +18,7 @@ enum AlertCategory: String {
     init(_ alert: AlertContent) {
         self = switch alert.kind {
         case .question: .question
-        case .yesno where alert.isComplete == true && alert.requestId != nil && alert.actionHash != nil: alert.yesTitle == "İzin ver" ? .allow : .yes
+        case .yesno where alert.isComplete == true && alert.requestId != nil && alert.actionHash != nil: ["Allow", "İzin ver"].contains(alert.yesTitle) ? .allow : .yes
         case .yesno, .decide: .decide
         case .missedCall: .missedCall
         case .message, nil: .message
@@ -30,8 +30,9 @@ extension UNMutableNotificationContent {
     func show(_ alert: AlertContent) {
         title = alert.title
         body = AgentText.plain(alert.body).replacing(/\n\s*\n/, with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        let missed = "Cevapsız sesli arama"
-        if alert.kind == .missedCall, !body.hasPrefix(missed) { body = body.isEmpty ? missed : "\(missed)\n\(body)" }
+        // The Mac may still write in the language that the phone had before.
+        let missed = String(localized: "Missed voice call", table: "Shared")
+        if alert.kind == .missedCall, ![missed, "Missed voice call", "Cevapsız sesli arama"].contains(where: body.hasPrefix) { body = body.isEmpty ? missed : "\(missed)\n\(body)" }
         threadIdentifier = alert.sessionId
         categoryIdentifier = AlertCategory(alert).rawValue
         userInfo["sessionId"] = alert.sessionId

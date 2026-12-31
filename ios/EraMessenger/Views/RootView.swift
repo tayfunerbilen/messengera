@@ -44,14 +44,14 @@ private struct MainView: View {
     private var tabs: some View {
         TabView(selection: Binding { model.tab } set: { model.select($0) }) {
             ChatsTab()
-                .tabItem { Label("Sohbetler", systemImage: "message").environment(\.symbolVariants, .none) }
+                .tabItem { Label("Chats", systemImage: "message").environment(\.symbolVariants, .none) }
                 .badge(model.store.unreadChats.count)
                 .tag(Tab.chats)
             CallsView()
-                .tabItem { Label("Aramalar", systemImage: "phone").environment(\.symbolVariants, .none) }
+                .tabItem { Label("Calls", systemImage: "phone").environment(\.symbolVariants, .none) }
                 .tag(Tab.calls)
             SettingsView()
-                .tabItem { Label("Ayarlar", systemImage: "gearshape").environment(\.symbolVariants, .none) }
+                .tabItem { Label("Settings", systemImage: "gearshape").environment(\.symbolVariants, .none) }
                 .tag(Tab.settings)
         }
     }
@@ -102,11 +102,11 @@ private struct MicrophoneAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         @Bindable var model = model
-        content.alert("Mikrofon kapalı", isPresented: $model.needsMicrophone) {
-            Button("Ayarları aç") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
-            Button("Vazgeç", role: .cancel) {}
+        content.alert("Microphone is off", isPresented: $model.needsMicrophone) {
+            Button("Open Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { openURL(u) } }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Konuşabilmek için mikrofona izin ver.")
+            Text("Allow microphone access so you can talk.")
         }
     }
 }
@@ -119,13 +119,13 @@ private struct NewPairingAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Bu Mac'e geçilsin mi?", isPresented: isOffered, presenting: model.offeredPairing) { code in
-                Button("Geç", role: .destructive) { Task { await replace(code) } }
-                Button("Vazgeç", role: .cancel) {}
+            .alert("Switch to this Mac?", isPresented: isOffered, presenting: model.offeredPairing) { code in
+                Button("Switch", role: .destructive) { Task { await replace(code) } }
+                Button("Cancel", role: .cancel) {}
             } message: { code in
-                Text("“\(code.macName)” bağlanır, şu anki Mac'in ve sohbetlerin silinir. Kodu sen oluşturmadıysan vazgeç.")
+                Text("This connects “\(code.macName)” and removes your current Mac and its chats. If you didn't create this code, cancel.")
             }
-            .alert(Text(verbatim: failure), isPresented: $hasFailed) { Button("Tamam") {} }
+            .alert(Text(verbatim: failure), isPresented: $hasFailed) { Button("OK") {} }
     }
 
     private var isOffered: Binding<Bool> { Binding { model.offeredPairing != nil } set: { if !$0 { model.offeredPairing = nil } } }

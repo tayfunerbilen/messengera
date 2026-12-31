@@ -90,8 +90,8 @@ private struct QuestionBubble: View {
             if let message {
                 MessageMenu(message: message, words: words.all, files: files)
             } else {
-                Button("Kopyala", systemImage: "doc.on.doc") { UIPasteboard.general.string = words.all }
-                if files.isEmpty { ShareLink(item: words.all) { Label("Paylaş", systemImage: "square.and.arrow.up") } } else { ShareFilesButton(files: files) }
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = words.all }
+                if files.isEmpty { ShareLink(item: words.all) { Label("Share", systemImage: "square.and.arrow.up") } } else { ShareFilesButton(files: files) }
                 SaveButtons(files: files)
             }
         }
@@ -157,7 +157,7 @@ private struct AnswersView: View {
     var body: some View {
         if request.needsForm {
             AnswerArea(request: request, surface: .chat, replacesAnother: isNew) { sending, decide in
-                Button { if let formAnswers { decide(.form(formAnswers)) } } label: { Text("Gönder") }
+                Button { if let formAnswers { decide(.form(formAnswers)) } } label: { Text("Send") }
                     .buttonStyle(.decision(.primary, isSending: sending != nil))
                     .disabled(formAnswers == nil)
             }

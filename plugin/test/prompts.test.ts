@@ -4,6 +4,7 @@ import { Prompts, type Prompt } from '../hooks/prompts'
 import type { Session } from '../hooks/session'
 import type { CallmeMessage } from '../types'
 import { Clock, settled } from './clock'
+import './speaking'
 
 const WAITING = 'the prompt was removed from the queue before it ran'
 const STOPPED = 'the session was stopped and nobody has sent input since'

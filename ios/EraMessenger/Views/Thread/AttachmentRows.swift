@@ -62,9 +62,9 @@ extension ImageStore.Failure {
     /// Short, for a place where the name of the file stands too.
     var text: String {
         switch self {
-        case .gone: "Süresi dolmuş"
-        case .unreadable: "Açılamadı"
-        case .offline: "İndirilemedi"
+        case .gone: String(localized: "No longer available")
+        case .unreadable: String(localized: "Couldn't open")
+        case .offline: String(localized: "Couldn't download")
         }
     }
 }
@@ -116,7 +116,7 @@ struct FileRow: View {
         .quickLookPreview($opened)
         .onChange(of: model.chatRequests) { opened = nil }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "Dosya, \(file.title)"))
+        .accessibilityLabel(Text("File, \(file.title)"))
         .accessibilityValue(Text(verbatim: line))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { Task { await tapped() } }

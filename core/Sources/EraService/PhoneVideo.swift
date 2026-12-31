@@ -17,7 +17,7 @@ struct PhoneVideo: Codable, Sendable, Equatable {
         try SafeFile.write(data, to: url)
         guard let source = await MediaSource(url), source.canDecodeVideo, let shown = source.shown else {
             try? FileManager.default.removeItem(at: url)
-            throw EraFailure("Video açılamadı.")
+            throw EraFailure(tx("The video couldn't be opened.", tr: "Video açılamadı."))
         }
         // Upright ones stand beside each other in two rows, wide ones in four.
         let columns = shown.height > shown.width ? 4 : 2, rows = 8 / columns
@@ -38,7 +38,7 @@ struct PhoneVideo: Codable, Sendable, Equatable {
                 let n = i - first
                 let place = CGRect(x: cell.width * Double(n % columns), y: Double(height) - cell.height * Double(n / columns + 1), width: cell.width, height: cell.height)
                 c.draw(frame, in: place)
-                label(String(format: "%.1f sn", time), in: c, at: CGPoint(x: place.minX, y: place.maxY))
+                label(String(format: tx("%.1f s", tr: "%.1f sn"), time), in: c, at: CGPoint(x: place.minX, y: place.maxY))
             }
             guard !isEmpty, let image = c.makeImage(), let jpeg = Pictures.jpeg(image) else { continue }
             let sheet = file("jpg")
@@ -62,8 +62,9 @@ struct PhoneVideo: Codable, Sendable, Equatable {
 
     /// For the session. The plugin explains it by these words.
     var words: String {
-        let length = seconds < 90 ? "\(max(1, Int(seconds.rounded()))) saniyelik" : "\(Int((seconds / 60).rounded())) dakikalık"
-        let looks = sheets.isEmpty ? "" : " Videodan kareler, sırayla: \(sheets.joined(separator: ", "))."
-        return "[Telefondan \(length) bir video gönderdim.\(looks) Videonun kendisi: \(path)]"
+        let isShort = seconds < 90, n = isShort ? max(1, Int(seconds.rounded())) : Int((seconds / 60).rounded()), all = sheets.joined(separator: ", ")
+        let looks = sheets.isEmpty ? "" : tx(" Frames from the video, in order: \(all).", tr: " Videodan kareler, sırayla: \(all).")
+        return tx("[I sent a \(n)-\(isShort ? "second" : "minute") video from the phone.\(looks) The video itself: \(path)]",
+                  tr: "[Telefondan \(n) \(isShort ? "saniyelik" : "dakikalık") bir video gönderdim.\(looks) Videonun kendisi: \(path)]")
     }
 }

@@ -29,7 +29,7 @@ struct ReconnectButton: View {
 
     var body: some View {
         // Coloured inside: the screen that opens would inherit it.
-        Button { isPairing = true } label: { Text("Yeniden bağla").foregroundStyle(.tint) }
+        Button { isPairing = true } label: { Text("Connect again").foregroundStyle(.tint) }
             .fullScreenCover(isPresented: $isPairing) { PairingView() }
             .onChange(of: model.chatRequests) { isPairing = false }
             #if DEBUG

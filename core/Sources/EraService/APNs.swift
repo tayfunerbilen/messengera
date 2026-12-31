@@ -57,7 +57,7 @@ public actor APNsClient: PushSender {
 
     public static func parseKey(_ pem: String) throws -> P256.Signing.PrivateKey {
         do { return try P256.Signing.PrivateKey(pemRepresentation: pem.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        catch { throw EraFailure("APNs anahtarı okunamadı. Apple'dan indirdiğin .p8 dosyasını seçtiğinden emin ol.") }
+        catch { throw EraFailure(tx("The APNs key couldn't be read. Make sure it's the .p8 file you downloaded from Apple.", tr: "APNs anahtarı okunamadı. Apple'dan indirdiğin .p8 dosyasını seçtiğinden emin ol.")) }
     }
 
     private static func live() -> HTTPTransport {
@@ -102,7 +102,7 @@ public actor APNsClient: PushSender {
         var environment = p.environment, triedOther = false, renewed = false, tries = 0
         while true {
             tries += 1
-            var problem = "bağlantı hatası", isOffline = false, wait = min(Double(1 << (tries - 1)), 8)
+            var problem = tx("connection error", tr: "bağlantı hatası"), isOffline = false, wait = min(Double(1 << (tries - 1)), 8)
             do {
                 let (data, resp) = try await transport(Self.request(p, bearer: bearer(), environment: environment))
                 struct Body: Decodable { var reason: String? }
@@ -126,7 +126,7 @@ public actor APNsClient: PushSender {
                     if let s = resp.value(forHTTPHeaderField: "retry-after").flatMap(Double.init) { wait = max(wait, s) }
                 default: return .failed(reason)
                 }
-            } catch let e as URLError { problem = "ağ hatası \(e.code.rawValue)"; isOffline = true } catch { return .failed("istek hazırlanamadı") }
+            } catch let e as URLError { problem = tx("network error \(e.code.rawValue)", tr: "ağ hatası \(e.code.rawValue)"); isOffline = true } catch { return .failed(tx("the request couldn't be made", tr: "istek hazırlanamadı")) }
             guard tries < 5, now() + Millis(wait * 1000) < p.expiresAt else { return isOffline ? .unreachable(problem) : .failed(problem) }
             await pause(wait)
         }
@@ -135,7 +135,7 @@ public actor APNsClient: PushSender {
 
 enum PushPayload {
     private struct APS: Encodable {
-        struct Alert: Encodable { var title = "Messengera", body = "Yeni mesaj" }
+        struct Alert: Encodable { var title = "Messengera", body = tx("New message", tr: "Yeni mesaj") }
         var alert: Alert?
         var mutableContent: Int?
         var sound: String?

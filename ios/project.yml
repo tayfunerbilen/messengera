@@ -3,7 +3,7 @@ name: EraMessenger
 options:
   deploymentTarget:
     iOS: "17.0"
-  developmentLanguage: tr
+  developmentLanguage: en
   createIntermediateGroups: true
 # Who signs the app and what it is called: Config/Local.xcconfig.
 configFiles:
@@ -19,6 +19,10 @@ settings:
     MARKETING_VERSION: 1.3.0
     CURRENT_PROJECT_VERSION: 17
     SUPPORTS_MACCATALYST: NO
+    # The texts in the code are the English ones; `Tools/strings.py` keeps the catalogs complete.
+    SWIFT_EMIT_LOC_STRINGS: YES
+    LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+    STRING_CATALOG_GENERATE_SYMBOLS: NO
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
 targets:
   EraMessenger:
@@ -42,8 +46,8 @@ targets:
       path: EraMessenger/Info.plist
       properties:
         CFBundleDisplayName: Messengera
-        CFBundleDevelopmentRegion: tr
-        CFBundleLocalizations: [tr]
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, tr]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleURLTypes:
@@ -54,11 +58,11 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSCameraUsageDescription: Mac'indeki kodu okutman ve sohbetlere fotoğraf çekmen için kamerayı kullanır.
-        NSFaceIDUsageDescription: Önemli işlemleri senden başkası onaylayamasın diye Face ID'yi kullanır.
-        NSLocalNetworkUsageDescription: Mac'ine ev ağından doğrudan bağlanmak için yerel ağı kullanır.
-        NSMicrophoneUsageDescription: Aramalarda ve sesli mesajlarda söylediklerini şifreleyip Mac'ine iletmek için mikrofonu kullanır.
-        NSPhotoLibraryAddUsageDescription: Sohbetteki fotoğrafları ve videoları Fotoğraflar'a kaydeder.
+        NSCameraUsageDescription: The camera scans the code on your Mac and takes photos for your chats.
+        NSFaceIDUsageDescription: Face ID makes sure that only you can approve important actions.
+        NSLocalNetworkUsageDescription: The local network connects you directly to your Mac at home.
+        NSMicrophoneUsageDescription: The microphone picks up what you say in calls and voice messages. It's encrypted and sent to your Mac.
+        NSPhotoLibraryAddUsageDescription: Saves photos and videos from your chats to Photos.
         NSUserActivityTypes: [INStartCallIntent, INSendMessageIntent]
         UIBackgroundModes: [voip, audio]
         UILaunchScreen:
@@ -93,7 +97,8 @@ targets:
       path: EraNotifications/Info.plist
       properties:
         CFBundleDisplayName: Messengera
-        CFBundleDevelopmentRegion: tr
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, tr]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         EraKeychainGroup: $(AppIdentifierPrefix)$(APP_ID).shared
@@ -126,5 +131,8 @@ schemes:
       targets:
         EraMessenger: all
         EraMessengerTests: [test]
+    # The Turkish texts are what most tests look for. `EnglishTests` runs with `-testLanguage en -testRegion US -only-testing:EraMessengerTests/EnglishTests`.
     test:
+      language: tr
+      region: TR
       targets: [EraMessengerTests]

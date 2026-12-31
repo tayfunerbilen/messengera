@@ -106,7 +106,7 @@ struct ImageViewer: View {
     private var top: some View {
         HStack(spacing: Space.m) {
             Button { dismiss() } label: { ViewerSymbol(name: "xmark") }
-                .accessibilityLabel("Kapat")
+                .accessibilityLabel("Close")
                 .keyboardShortcut(.cancelAction)
             VStack(alignment: .leading, spacing: 0) {
                 if let origin {
@@ -117,11 +117,11 @@ struct ImageViewer: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             Button { Task { await save() } } label: { ViewerSymbol(name: saved == current ? "checkmark" : "square.and.arrow.down") }
-                .accessibilityLabel(saved == current ? "Fotoğraflar'a kaydedildi" : "Fotoğraflar'a kaydet")
+                .accessibilityLabel(saved == current ? "Saved to Photos" : "Save to Photos")
                 .disabled(saved == current)
             // Fetches it itself, and says why when that does not work.
             Button { if let photo { Task { await Handover.share([photo], from: model.images, button: shareButton) } } } label: { ViewerSymbol(name: "square.and.arrow.up") }
-                .accessibilityLabel("Paylaş")
+                .accessibilityLabel("Share")
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareButton = $0 }
         }
         .buttonStyle(.plain)

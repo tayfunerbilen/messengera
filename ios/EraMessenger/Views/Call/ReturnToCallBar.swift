@@ -9,7 +9,7 @@ struct ReturnToCallBar: View {
             Button { model.isCallShown = true } label: {
                 HStack(spacing: Space.m) {
                     Image(systemName: "phone.fill").accessibilityHidden(true)
-                    Text("Aramaya dön")
+                    Text("Return to call")
                     Spacer(minLength: Space.m)
                     CallStatus(scene: scene, showsTurn: false)
                 }

@@ -92,7 +92,7 @@ How to report a security problem, and what Messengera does not protect you from:
 - An iPhone with iOS 17 or newer, with Face ID or Touch ID switched on.
 - A paid Apple Developer account. The app needs push notifications, and Apple does not allow those with a free account. You also need an APNs key (`.p8`), with which your Mac sends the pushes. Without the key the phone rings only while the app is open.
 - A server with an HTTPS address for the relay. It is small: one process in one container, with a permanent disk.
-- Disk space on the Mac: 1.6 GB for Whisper. Natural voices are optional and need more, about 1.3 GB for the Turkish ones.
+- Disk space on the Mac: 1.6 GB for Whisper. Natural voices are optional and need more: about 110 MB for the English ones, 1.3 GB for the Turkish ones.
 
 Optional tools:
 
@@ -230,7 +230,7 @@ Without this step the phone speaks with a voice of iOS. See [Voices](#voices).
 
 ## Use
 
-Type `/callme on` in a session, also in the middle of it. `/callme off` switches calls off. The setting belongs to that session. If you want every new session on the Mac to come to the phone by itself, switch on "New chats come by themselves" in the settings of the app.
+Type `/callme on` in a session, also in the middle of it. `/callme off` switches calls off. The setting belongs to that session. If you want every new session on the Mac to come to the phone by itself, switch on "Add new chats automatically" in the settings of the app.
 
 **One question interrupts you once.** If the phone is going to ring, the notification arrives silently. If you do not answer, the same notification becomes a missed call, with a sound. A muted chat makes no sound at all.
 
@@ -313,7 +313,7 @@ era voice install      # downloads and installs, needs uv
 
 Then choose one in the app: Settings > Voice. The models run on your Mac, and the text of your calls is not sent to a voice service.
 
-- **English:** Kokoro.
+- **English:** Phonon, eight voices, about 110 MB on the disk. It starts to speak at once. For four more voices: `era voice install kokoro`, about 300 MB.
 - **Turkish:** yazgı-tts-1, about 1.3 GB.
 
 There is also an optional second speech recogniser for Turkish. It catches some answers that Whisper mishears. `core/Tools/ear/build.sh` builds it, and the first lines of that file say what it needs.
@@ -402,6 +402,6 @@ Made by [Tayfun Erbilen](https://github.com/tayfunerbilen).
 
 - The sound engine of the app follows [CallMeClaude](https://github.com/wutlu/callmeclaude).
 - Speech recognition: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and OpenAI's Whisper.
-- Voices: [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), and [yazgı-tts-1](https://huggingface.co/erkamk/yazgi-tts-1) by Erkam Kavak.
+- Voices: [Phonon](https://huggingface.co/gradium/phonon-31m-en) by Gradium, [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad, and [yazgı-tts-1](https://huggingface.co/erkamk/yazgi-tts-1) by Erkam Kavak.
 
 Messengera is an independent project. It is not made or endorsed by Anthropic or Apple.

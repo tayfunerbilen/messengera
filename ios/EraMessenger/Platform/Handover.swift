@@ -21,7 +21,7 @@ enum Handover {
         switch await PHPhotoLibrary.requestAuthorization(for: .addOnly) {
         case .authorized, .limited: break
         default:
-            say("Fotoğraflar'a izin yok", "Kaydedebilmek için Ayarlar'dan izin ver.", offersSettings: true)
+            say(String(localized: "No access to Photos"), String(localized: "To save, allow access in Settings."), offersSettings: true)
             return false
         }
         do {
@@ -29,7 +29,7 @@ enum Handover {
             Haptic.success.play()
             return true
         } catch {
-            say(files.count == 1 ? "\(files[0].word) kaydedilemedi" : "Kaydedilemedi")
+            say(files.count == 1 ? String(localized: "\(files[0].word) couldn't be saved") : String(localized: "Couldn't save"))
             return false
         }
     }
@@ -55,12 +55,12 @@ enum Handover {
     private static func say(_ title: String, _ text: String? = nil, offersSettings: Bool = false) {
         let alert = UIAlertController(title: title, message: text, preferredStyle: .alert)
         if offersSettings {
-            alert.addAction(UIAlertAction(title: "Vazgeç", style: .cancel))
-            alert.addAction(UIAlertAction(title: "Ayarları aç", style: .default) { _ in
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+            alert.addAction(UIAlertAction(title: String(localized: "Open Settings"), style: .default) { _ in
                 if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
             })
         } else {
-            alert.addAction(UIAlertAction(title: "Tamam", style: .default))
+            alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
         }
         present(alert)
     }
