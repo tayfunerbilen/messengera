@@ -6,15 +6,15 @@ This plugin is only the Claude Code side. The **Messengera** service on your Mac
 
 ## Install
 
-1. Set up the Messengera service and pair your phone: `era install`, then `era pair`. The [main README](../README.md) has every step.
+1. Set up the Messengera service and pair your phone: `era install`, then `era pair`. The [setup guide](../docs/SETUP.md) has every step.
 2. Install the plugin, once:
 
    ```sh
-   claude plugin marketplace add /full/path/to/era-messenger
+   claude plugin marketplace add tayfunerbilen/messengera
    claude plugin install callme@era-messenger
    ```
 
-To try it in one session without installing it: `claude --plugin-dir /full/path/to/era-messenger/plugin`
+To try your copy of the code in one session without installing it: `claude --plugin-dir /full/path/to/messengera/plugin`
 
 The plugin looks for `era` in this order: the `ERA_BIN` environment variable, `~/.era/bin/era`, `~/.local/bin/era`, `/opt/homebrew/bin/era`.
 

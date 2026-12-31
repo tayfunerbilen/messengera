@@ -29,7 +29,7 @@ public struct Step: Sendable, Hashable {
     public var putsOff: PutOff?
     /// The yes answers a question that was heard to its end and says itself what it starts, so there was nothing to read back.
     public var answersHeard = false
-    /// Decided, but something may still come: "Evet, bir şey daha var", or a yes that was for a part only.
+    /// Decided, but something may still come: "Yes, and one more thing", or a yes that was for a part only.
     public var goesOn = false
     /// `text` only bridges the time: the answer has to be looked up. The service speaks it and then asks for `look()`.
     public var looks = false
@@ -44,9 +44,9 @@ public struct Step: Sendable, Hashable {
 }
 
 public enum PutOff: Sendable, Hashable {
-    /// "Bakıp haber vereceğim": the next word is theirs.
+    /// "I'll check and let you know": the next word is theirs.
     case promise
-    /// "Şu an müsait değilim."
+    /// "I can't talk right now."
     case notNow
     /// The same in a written message, when it holds nothing else.
     public static func written(_ text: String) -> PutOff? { Lexicon.isOnlyPromise(text) ? .promise : nil }
@@ -146,7 +146,7 @@ public enum ApprovalNote {
     static var unclear: String { tx("[Said on the phone and not fully understood. The transcript may contain mistakes, so ask if you're unsure.]", tr: "[Telefonda söylendi ve tam anlaşılamadı; yazıya dökülürken hata olmuş olabilir. Emin değilsen sor.]") }
 }
 
-/// "Build adlı öğeyi silmek istiyor": the title of a permission request, from the same source as the spoken sentence.
+/// "Wants to delete build": the title of a permission request, from the same source as the spoken sentence.
 public enum ActionText {
     public static func wish(tool: String?, detail: String?) -> String? {
         let actions = ActionDescriber.actions(tool: tool, detail: detail)

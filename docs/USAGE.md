@@ -1,0 +1,113 @@
+# Using Messengera
+
+[Calls](#calls) · [Risk and approval](#risk-and-approval) · [Chats](#chats) · [Scripts](#from-your-own-scripts) · [Commands](#commands) · [Voices](#voices) · [Languages](#languages)
+
+Type `/callme on` in a session, at any point. `/callme off` switches calls off. The setting belongs to that session. If you want every new session on the Mac to come to the phone by itself, switch on "Add new chats automatically" in the settings of the app.
+
+## Calls
+
+**If you are at the Mac,** answer there. Messengera waits 5 seconds before it rings for a question from Claude, and 15 seconds for permissions, plans and everything else. If you answer in that time, the phone does not ring.
+
+**In a call,** say your answer, ask something, or give a new instruction. Claude can look things up in the project while you wait. What you say besides the decision ("and run the tests too") also goes to the session, even if you hang up. If the session cannot be reached for 7 days, the chat tells you.
+
+**If you do not answer or hang up,** nothing is approved, and the question waits in the chat. The phone rings again after 2 and after 10 minutes. If you decline a call, that session does not ring for 30 minutes. Questions close after 24 hours.
+
+**You can call too.** Tap the phone button in the chat. If a question is waiting, it comes first. Then you say what you want.
+
+**One question interrupts you once.** If the phone is going to ring, the notification arrives silently. If you do not answer, the same notification becomes a missed call, with a sound. A muted chat makes no sound at all.
+
+**When Claude stops because of an error or a usage limit,** the phone does not ring. The chat gets one line that says so, and what you write waits until Claude can go on.
+
+## Risk and approval
+
+| Risk | Examples | In a call | On the screen |
+|---|---|---|---|
+| Low | a comment on a design, choosing an option | one clear answer | a button |
+| Medium | sending a form, a commit | a clear answer, or "yes" when it is read back to you | a button |
+| High | deleting, paying, deploying, force push, a message to a customer | a clear "yes" after you have heard what will happen. If the question did not say it, it is read out to you once ("I'll delete the old table. Do you approve?") | a button and Face ID |
+
+"No" counts at once at every level. If two dangerous steps are read out and you approve only one ("I approve the deletion"), only that one is done.
+
+**Writing is not approving.** If a permission is waiting and you write instead of tapping, Claude takes your words as an instruction. If Claude has stopped with a question, your message is the answer to it.
+
+## Chats
+
+<img src="images/new-chat.png" width="240" align="right" alt="Starting a new chat with a project, a model and permissions">
+
+**What you write** reaches the session as your message. If Claude is working, it reads it at its next step. Two blue ticks mean that Claude has read it.
+
+**Photos, videos and voice messages** work as well. A video is shrunk to 14 MB (15 minutes at most), and Claude sees it as a series of frames. Files that Claude sends open in the chat.
+
+**A new chat from the phone:** tap "+", choose a project, and write or say the first message. You see the folders in which you have already used Claude Code, and you can make a new one. If you have several Claude accounts open, you also choose one.
+
+The session runs in the background on your Mac, and you can open it later in the Claude app. macOS may ask for a permission on the Mac the first time, and the phone tells you when it does.
+
+**A new chat begins with "Never ask":** Claude then runs commands and deletes files without asking. You can choose another setting before you start, and the app remembers it.
+
+## From your own scripts
+
+```sh
+era call "Shall I deploy?" --summary "The tests have passed." && ./deploy.sh
+era message "The backup is done" --file report.pdf
+```
+
+`era call` ends with 0 only when you approve or answer. For a yes or no question the chain above is safe. If you offer options with `--option`, look at which one was chosen. Do not chain it with `--wait 0`, which does not wait for an answer.
+
+The exit codes: 0 approved or answered, 2 no, 4 no answer, 5 a new instruction instead of an approval, 3 the service is not running, 1 an error.
+
+## Commands
+
+In a Claude Code session:
+
+| Command | What it does |
+|---|---|
+| `/callme on` | Switches calls on for this session |
+| `/callme off` | Switches them off and takes back calls that are waiting |
+| `/callme status` | Shows whether calls are on, the service runs and a phone is paired |
+| `/callme here` | In the terminal: lets you answer the permission of a subagent here instead of on the phone |
+
+In the terminal:
+
+| Command | What it does |
+|---|---|
+| `era setup` | Sets the relay, the push key and the speech model. `era setup --help` lists the options for scripts. |
+| `era install` | Installs the service or updates it, and starts it |
+| `era uninstall` | Removes the service. Settings and pairing stay. |
+| `era pair` | Shows a QR code for a phone. A phone that was paired before loses its access. |
+| `era unpair` | Ends the access of the phone and deletes the chats on the Mac |
+| `era status` | Shows the service, the phone, the chats and the open questions |
+| `era doctor` | Checks the whole installation and says how to fix what is wrong |
+| `era logs` | Shows the log. `-f` follows it, `-n 200` sets the number of lines. |
+| `era call "question"` | Calls you and waits for the answer (30 minutes, or `--wait` seconds) |
+| `era message "text"` | Sends a message, with up to 10 files (`--file`) |
+| `era test-call` | Calls you with a simple question |
+| `era voice install`, `list`, `status`, `remove` | Natural voices, see below |
+| `era daemon` | Runs the service in this window |
+
+Every command has help: `era call --help`.
+
+## Voices
+
+The phone can always speak with the voices of iOS. For more natural ones, the Mac can make the voice:
+
+```sh
+era voice list         # what there is
+era voice install      # downloads and installs, needs uv
+```
+
+Then choose one in the app: Settings > Voice. The models run on your Mac, and the text of your calls is not sent to a voice service.
+
+- **English:** Phonon, eight voices, 90 MB to download. It starts to speak at once. For four more voices: `era voice install kokoro`, 160 MB.
+- **Turkish:** yazgı-tts-1, eight voices, 1.3 GB.
+
+There is also an optional second speech recogniser for Turkish. It catches some answers that Whisper mishears. [core/Tools/ear/build.sh](../core/Tools/ear/build.sh) builds it, and the first lines of that file say how.
+
+## Languages
+
+<img src="images/settings.png" width="240" align="right" alt="The settings of the app">
+
+Messengera speaks English and Turkish. The app follows the language of your iPhone, and the Mac follows the phone: calls, notifications and messages come in the same language. To use another language only for Messengera, change it in the iOS settings of the app.
+
+Until a phone is paired, the Mac uses the language of macOS. `ERA_LANGUAGE=en` or `ERA_LANGUAGE=tr` before a command changes that.
+
+Another language is welcome: see [CONTRIBUTING.md](../CONTRIBUTING.md#adding-a-language).

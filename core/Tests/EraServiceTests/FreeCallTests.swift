@@ -109,7 +109,7 @@ import Testing
         #expect(try await b.inbox().text == "[Telefonda söyledi] Rengi mavi yap.")
     }
 
-    /// They called to say something else: "Ona sonra bakarım" does not end that.
+    /// They called to say something else: "I'll look at that later" does not end that.
     @Test func puttingOffWhatWaitsLeavesRoomForTheRest() async throws {
         let (b, _) = try await bench()
         let r = try await b.request()
@@ -341,7 +341,7 @@ import Testing
         #expect(await c.over == [String(text.prefix(22)), String(text.prefix(44)), text])
     }
 
-    /// "Evet, bir şey daha var." The decision counts at once, and the call goes on.
+    /// "Yes, and one more thing." The decision counts at once, and the call goes on.
     @Test func aDecisionWithMoreToCome() async throws {
         for goesOn in [true, false] {
             let (b, _) = try await bench()
@@ -356,7 +356,7 @@ import Testing
         }
     }
 
-    /// "Sonra konuşalım" hands over what was told and is still a goodbye, unless they called to say something of their own.
+    /// "Let's talk later" hands over what was told and is still a goodbye, unless they called to say something of their own.
     @Test func aGoodbyeWithWordsEndsTheCall() async throws {
         for isOwnCall in [false, true] {
             let (b, _) = try await bench()

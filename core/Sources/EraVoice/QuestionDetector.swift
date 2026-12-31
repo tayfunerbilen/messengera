@@ -26,14 +26,14 @@ public enum QuestionDetector {
 
     private static func isQuestion(_ s: String) -> Bool { Text.matches(s, "\\?[\"'”’)\\]*]*$") }
 
-    /// "Neden? Çünkü …"
+    /// "Why? Because …"
     private static func answersItself(_ sentences: [String], after q: Int) -> Bool {
         guard q + 1 < sentences.count else { return false }
         return Text.matches(Text.folded(sentences[q]), "^(neden|nicin|niye|nasil|why|how|so what|the (result|catch|fix|problem|reason|cause)|what (does|did) (this|that|it) mean|peki neden|ne degisti|what changed|sonuc)\\b.{0,40}\\?")
             || Text.matches(Text.folded(sentences[q + 1]), "^(cunku|because|evet|hayir|yes|no)\\b")
     }
 
-    /// Asks without a question mark: "Onayını bekliyorum", "Let me know which one you prefer".
+    /// Asks without a question mark: "I'm waiting for your approval", "Let me know which one you prefer".
     private static func isRequest(_ s: String) -> Bool {
         let t = Text.folded(s)
         if Text.matches(t, "\\b(istersen|isterseniz|dilersen|dilerseniz|if you('d| would)? (like|want|prefer)|feel free)\\b") { return false }

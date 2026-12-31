@@ -439,7 +439,7 @@ private extension Service {
         await whole(b, r, heard: -1)
         #expect(try await b.say(3).resumes == true)
         #expect(await b.status(q.id) == .open)
-        // "Tekrar söyler misin?" after an early yes that was lost: the read-back was never heard to its end.
+        // "Can you say that again?" after an early yes that was lost: the read-back was never heard to its end.
         b.clock.advance(5)
         var v = Voice(call: r.callId)
         guard case .callAudio(var p) = v.piece(isLast: true, turn: 3) else { return }

@@ -1,7 +1,10 @@
 # Light checks on Linux. The Swift tests need a Mac: see CONTRIBUTING.md.
 name: Tests
 
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read

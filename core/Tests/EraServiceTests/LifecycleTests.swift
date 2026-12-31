@@ -246,7 +246,7 @@ import Testing
         try await write("evet, sil hepsini")
     }
 
-    /// The words that the chat shows already still count: "Göndereyim mi?" alone would not tell what is sent.
+    /// The words that the chat shows already still count: "Should I send it?" alone would not tell what is sent.
     @Test func theRiskIsJudgedByTheWholeAnswer() async throws {
         let b = try await Bench { $0.assessRisk = Dependencies.live.assessRisk; $0.needsAnswer = Dependencies.live.needsAnswer }
         var i = b.input(.stopped)
@@ -434,7 +434,7 @@ import Testing
         #expect(await b.link.receipts.count == 2)
     }
 
-    /// The phone offers "Değiştir" 5 s after an answer: from then on the second answer has to win, whichever way it goes.
+    /// The phone offers "Change" 5 s after an answer: from then on the second answer has to win, whichever way it goes.
     @Test(arguments: [5, 6, 10, 25, 31, 40], [true, false]) func aChangedAnswerWins(age: Int, endsWithNo: Bool) async throws {
         let b = try await Bench()
         let r = try await b.request()

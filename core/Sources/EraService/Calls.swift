@@ -201,7 +201,7 @@ extension Service {
             if e.reason == .declined { declinedLate(e.callId) }
             return
         }
-        // "Tamam, yap" and down goes the phone: what they said last still counts once it is understood.
+        // "Okay, do it" and down goes the phone: what they said last still counts once it is understood.
         let stays = c.phase == .active && stayWithLastWords(c)
         finishCall(c.id, reason: e.reason, tell: false)
         if !stays { settle(c, reason: e.reason) }
@@ -302,7 +302,7 @@ extension Service {
         close(r.id, as: .decided, outcome: outcome, spoken: true)
     }
 
-    /// "Bakıp haber vereceğim": what waits for them at the end of a turn stays in the chat. Not for ever, should they forget it.
+    /// "I'll check and let you know": what waits for them at the end of a turn stays in the chat. Not for ever, should they forget it.
     func putOff(_ session: String, _ kind: PutOff) {
         guard let s = state.sessions.firstIndex(where: { $0.info.id == session }) else { return }
         state.sessions[s].putOffUntil = now + (kind == .promise ? 6 * 3_600_000 : policy.declineMute)
@@ -500,7 +500,7 @@ extension Service {
             // No decision was made; the request stays open in the chat, and what was told beside it waits there too.
             if r.kind == .talk { if let words = step.asideSoFar { passAside(words, session: r.sessionId, isTalk: true) } } else { keep(step.asideSoFar, for: r.id) }
             call?.aside = nil
-            // Who called to say something of their own only puts off this request with a "sonra bakarım".
+            // Who called to say something of their own only puts off this request with an "I'll look later".
             if step.endsCall, c.wantsTalk {
                 stopRinging(r.id)
                 return talk(before: text, heard: step.heard)
@@ -515,13 +515,13 @@ extension Service {
         guard r.kind != .talk else { return nil }
         guard r.actionHash == c.actionHash, r.computeActionHash() == c.actionHash else { return tx("The question changed in the meantime.", tr: "Soru bu arada değişti.") }
         guard o.verdict == .allow || o.verdict == .answer else { return nil }
-        // Choosing "Vazgeç" starts nothing, so it needs no read-back. What cannot be taken back was read out, and this is the yes to it,
+        // Choosing "Cancel" starts nothing, so it needs no read-back. What cannot be taken back was read out, and this is the yes to it,
         // or the question itself said it and was heard to its end. Below that a clear yes to the question is enough.
         let isRead = c.lastSay?.expects == .confirmation || r.risk < .high || step.answersHeard || Self.isRefusal(o.choiceLabel)
         return isRead ? nil : tx("I wasn't sure what you were saying yes to.", tr: "Neyi onayladığından emin olamadım.")
     }
 
-    /// The whole label has to be a "no": "Hayır, yedek almadan gönder" starts something.
+    /// The whole label has to be a "no": "No, send it without a backup" starts something.
     static func isRefusal(_ label: String?) -> Bool { YesNo.match(label ?? "") == .no }
 
     private func say(_ text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, goesOn: Bool? = nil) {

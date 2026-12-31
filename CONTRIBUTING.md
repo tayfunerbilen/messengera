@@ -110,7 +110,19 @@ If you do not speak one of the two languages, write the one you know and say so 
 
 Texts are short and plain, as one person would write to another. The words that the app does not use are in [docs/DESIGN.md](docs/DESIGN.md#rules).
 
-Logs, comments and names in the code are English only. Logs never hold message text, commands, tokens or keys.
+Logs, comments and names in the code are English only. A comment may quote a Turkish phrase where the rule is about Turkish, as in `EraVoice`. Logs never hold message text, commands, tokens or keys.
+
+### Adding a language
+
+This is more than translating texts, because Messengera has to understand a spoken "yes" and recognise dangerous words. These are the places:
+
+1. `core/Sources/EraCore/Language.swift`: the language itself. `tx` holds two texts today and has to learn a third.
+2. `core/Sources/EraVoice`: yes and no, the words for risky actions, and what is said in a call. This part decides what counts as an approval, so it needs tests.
+3. The string catalogs in `ios/`.
+4. The texts of the plugin in `plugin/hooks`.
+5. A voice.
+
+Please open an issue before you begin.
 
 ## What counts as an approval
 

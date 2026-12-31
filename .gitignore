@@ -15,3 +15,8 @@ DerivedData/
 ios/build/
 __pycache__/
 ios/Config/Local.xcconfig
+xcuserdata/
+*.xcresult/
+*.ipa
+*.sqlite*
+plugin/.claude-plugin/types/

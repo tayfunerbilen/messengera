@@ -6,7 +6,7 @@ The app speaks English and Turkish and follows the language of the iPhone. This 
 
 ## Rules
 
-1. There is one thing to do on the screen at a time. A button says what it does: "Yes, send", "No".
+1. There is one thing to do on the screen at a time. A button says what it does: "Yes, send it", "No".
 2. System components and the system font are used. Only the bubbles, the waveforms and the call screen are drawn by hand. Dynamic Type, VoiceOver, dark mode, Increase Contrast, Reduce Transparency and Reduce Motion are supported. A touch target is at least 44 pt.
 3. Words that never appear on the screen: relay, service, session, request, decision, risk. Instead: Mac, chat, question, answer.
 4. **Nothing that is not needed.** Hints, footnotes, notices such as "sent successfully" and the same information a second time are forbidden.
@@ -36,15 +36,15 @@ The colours are in `ios/EraMessenger/Resources/Assets.xcassets`; sizes, fonts an
 
 ## Tabs
 
-- **Chats:** the list of contacts, and search. A large picture, a bold name, two lines of preview; all rows have the same height. When Claude is working, the second line says so. From eight chats on, filters appear at the top: All, Unread, Online. Pinned chats come first, then the latest activity. A waiting question shows in the preview with a question symbol. Swiping a row offers read, pin, mute and delete. The badge of the tab counts the unread chats.
+- **Chats:** the list of contacts, and search. A large picture, a bold name, two lines of preview; all rows have the same height. When Claude is working, the second line says so. From eight chats on, filters appear at the top: All, Unread, Online. Pinned chats come first, then the latest activity. A waiting question puts an orange question mark on the picture, and while Claude works a ring turns at the corner where the dot for online is. Swiping a row offers read, pin, mute and delete. The badge of the tab counts the unread chats.
 - **Calls:** like Recents on the iPhone. A tap on a row calls, the "i" beside it opens the info of the chat, and the button at the top right opens "New call".
-- **Settings:** the Mac, how much of the limits is used, the voice, and only those permissions that are missing. "Remove Mac" is on the page of the Mac.
+- **Settings:** the Mac, how much of the limits is used, the voice, the switch "Add new chats automatically", and only those permissions that are missing. "Remove Mac" is on the page of the Mac.
 
 ## Chat
 
 At the top, the picture, the name and the status stand in one piece of glass on the left, and the phone button on the right; the messages pass below them. The pinned message floats right under them. At the bottom, plus, the message field, camera and microphone are separate pieces; while there is text the camera withdraws and send takes the place of the microphone. While scrolling, the name of the day that is being read appears at the top, and it disappears when the scrolling stops. Away from the end, the down button appears with the number of new messages. Holding a message opens its menu, swiping it to the right replies to it.
 
-**Info** opens with a tap on the name: a large picture (a tap changes it), the name, project and status below it, and the round buttons Call and Search. Search looks through the messages of this chat, and a tap on a result goes to that message. Below are three cards: "Media and files" with their numbers and the pinned messages; notifications and calls; pinning the chat and deleting it.
+**Info** opens with a tap on the name: a large picture (a tap changes it), the name, project and status below it, and the round buttons Call and Find. Find looks through the messages of this chat, and a tap on a result goes to that message. Below are cards: how the project stands in git; the model and the effort; "Media and files" and the pinned messages with their numbers; notifications and calls; pinning the chat and deleting it. A chat that runs in the background on the Mac also has its permissions there, and "Open in Claude on your Mac".
 
 **The status** says only what is known. The three dots appear only while an answer is being written, and the new bubble takes their place. While Claude is working, one line below the last message says what it does. Until the connection stands and the Mac has told everything again it says "connecting…", and a status without news ends by itself.
 
@@ -60,7 +60,7 @@ At the top, the picture, the name and the status stand in one piece of glass on 
 - While a file is loading, a spinner stands in the place of the symbol. A tap on a file that did not load tries again; one that has expired is pale and says "Expired".
 - Saving and sharing are in the menu that opens on hold, and for photos and videos also in full screen: "Save to Photos", "Save to Files".
 
-**Something dangerous:** the bubble says what will happen, shows the whole command and "This cannot be undone." The "Approve" button carries the symbol of Face ID or Touch ID, has red text and does not stand out; it asks for confirmation. In other questions long details are shortened, and "Show all" opens them.
+**Something dangerous:** the bubble says what will happen, shows the whole command and "This can't be undone." The "Approve" button carries the symbol of Face ID or Touch ID, has red text and does not stand out; it asks for confirmation. In other questions long details are shortened, and "Read more" opens them.
 
 ## Call screen
 

@@ -1,4 +1,4 @@
-// Draws the mark of the app: as the layer of AppIcon.icon (look at it with Icon Composer), and as the CallKit glyph. Run from ios/: swift Tools/make-icon.swift
+// Draws the mark of the app: as the layer of AppIcon.icon (look at it with Icon Composer), as the CallKit glyph, and with its background as the icon of the plugin. Run from ios/: swift Tools/make-icon.swift
 import AppKit
 
 /// A speech bubble with a voice waveform cut out of it, on a square canvas of side 1.
@@ -41,14 +41,21 @@ func svg(_ path: CGPath, side: CGFloat) -> String {
 
 try svg(mark(), side: 1024).write(toFile: "EraMessenger/Resources/AppIcon.icon/Assets/mark.svg", atomically: true, encoding: .utf8)
 
-let side = 120
-let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-let s = CGFloat(side)
-c.translateBy(x: -s * 0.18, y: -s * 0.18)
-c.scaleBy(x: 1.36 * s, y: 1.36 * s)
-c.setFillColor(.white)
-c.addPath(mark())
-c.fillPath(using: .evenOdd)
-try NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
-    .write(to: URL(fileURLWithPath: "EraMessenger/Resources/Assets.xcassets/CallKitIcon.imageset/callkit@3x.png"))
+/// `zoom` 1 leaves the margin that an app icon has.
+func png(side: Int, zoom: CGFloat, background: CGGradient? = nil, to file: String) throws {
+    let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let s = CGFloat(side)
+    if let background { c.drawLinearGradient(background, start: CGPoint(x: 0, y: s), end: .zero, options: []) }
+    c.translateBy(x: s * (1 - zoom) / 2, y: s * (1 - zoom) / 2)
+    c.scaleBy(x: zoom * s, y: zoom * s)
+    c.setFillColor(.white)
+    c.addPath(mark())
+    c.fillPath(using: .evenOdd)
+    try NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
+}
+
+try png(side: 120, zoom: 1.36, to: "EraMessenger/Resources/Assets.xcassets/CallKitIcon.imageset/callkit@3x.png")
+// The colours of AppIcon.icon.
+let blue = CGGradient(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colorComponents: [0.098, 0.659, 1, 1, 0.039, 0.333, 0.961, 1], locations: [0, 1], count: 2)!
+try png(side: 512, zoom: 1, background: blue, to: "../plugin/.claude-plugin/icon.png")

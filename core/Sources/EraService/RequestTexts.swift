@@ -56,7 +56,7 @@ struct RequestTexts {
     }
 
     /// A label that does not fit is left out, never cut: "Evet, hepsini silme" must not lose its end.
-    /// The button approves, so one that says "Gönderme" or "Bekle" is left out too.
+    /// The button approves, so one that says "Don't send" or "Wait" is left out too.
     static func yesLabel(_ given: String?) -> String? {
         guard let t = given?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t.count <= 24,
               t.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil, YesNo.isYesLabel(t) else { return nil }
@@ -133,7 +133,7 @@ struct AlertText {
             rest = lines.first.map(String.init)
             if lines.count != 1 { isWhole = false }
         } else if kind == .yesno || kind == .decide {
-            // "Göndereyim mi?" alone does not say what.
+            // "Should I send it?" alone does not say what.
             rest = !r.summary.isEmpty ? r.summary : RequestTexts.isWaits(r.title) ? nil : r.title
             if r.detail != nil { isWhole = false }
         }

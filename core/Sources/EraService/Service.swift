@@ -138,7 +138,7 @@ public actor Service {
     static let requestLife: Millis = 24 * 3_600_000
     /// What the user wrote or said waits this long for a session that is closed.
     static let inboxLife: Millis = 7 * 86_400_000
-    /// A picture or a voice message on its way here. Later messages wait behind it, because "bunu düzelt" means nothing without its picture.
+    /// A picture or a voice message on its way here. Later messages wait behind it, because "fix this" means nothing without its picture.
     static let fileLimit: Millis = 90_000
     /// Writing down a long voice message on a busy Mac.
     static let voiceLimit: Millis = 180_000
@@ -480,14 +480,14 @@ public actor Service {
         let name = session(i.sessionId)?.info.name ?? Self.folder(i.cwd)
 
         let t = RequestTexts(i, sessionName: name)
-        // Every question and every option counts: "Hayır, hepsini sil" is dangerous even below a harmless question.
+        // Every question and every option counts: "No, delete all of it" is dangerous even below a harmless question.
         let asked = ([t.prompt] + (i.questions ?? []).map(\.id)).joined(separator: "\n")
         let yesLabel = (i.choices ?? []).isEmpty && (i.questions ?? []).isEmpty ? RequestTexts.yesLabel(i.yesLabel) : nil
         let options = ((i.choices ?? []) + (i.questions ?? []).flatMap { $0.choices ?? [] }).map { "\($0.label) \($0.detail ?? "")" } + [yesLabel].compactMap { $0 }
         var risk = deps.assessRisk(RiskInput(kind: i.kind, toolName: i.toolName, toolInput: i.toolInput, detail: i.detail ?? t.detail,
                                              prompt: asked, summary: ([t.summary] + options).joined(separator: "\n"), requested: i.risk))
         // Not for a question that asks for leave to nothing: `assessRisk` sees to that.
-        // "Tabloları silmem gerekiyor" may stand in an earlier message of the same turn, above a mere "Devam edeyim mi?".
+        // "I need to delete the tables" may stand in an earlier message of the same turn, above a mere "Should I go on?".
         if i.kind == .stopped, let words = lastWords(i.sessionId, since: workingSince[i.sessionId] ?? 0) {
             risk = max(risk, deps.assessRisk(RiskInput(kind: .stopped, detail: words + "\n\n" + (i.detail ?? ""), prompt: asked, summary: words)))
         }
@@ -617,7 +617,7 @@ public actor Service {
         return sounds
     }
 
-    /// Something about the session that Claude did not write: "Kullanım sınırına ulaşıldı." It asks nothing, but the user has to know.
+    /// Something about the session that Claude did not write: "You've reached your usage limit." It asks nothing, but the user has to know.
     /// `isUrgent`: something on the Mac waits for them, so it is heard also right after other words.
     func note(sessionId: String, cwd: String, text: String, isUrgent: Bool = false, id given: String? = nil) async throws -> String {
         if let given, try isKnown(given, session: sessionId) { return given }
@@ -634,7 +634,7 @@ public actor Service {
         return id
     }
     private static let quietAfter: Millis = 60_000
-    /// "Bakıyorum" made a sound; the answer some seconds later has to make one too.
+    /// "Let me check" made a sound; the answer some seconds later has to make one too.
     private static let endQuietAfter: Millis = 8_000
 
     /// Uploads attachments, then tells the phone. Retries while the relay is away; works for requests and chat messages.
@@ -1023,7 +1023,7 @@ public actor Service {
         for i in state.requests.indices where state.requests[i].request.sessionId == m.sessionId {
             if let at = state.requests[i].ringAt { state.requests[i].ringAt = max(at, now + policy.pauseAfterChat) }
         }
-        // "İzleyip haber vereceğim", written.
+        // "I'll watch it and let you know", written.
         if canDeliver, m.attachments.isEmpty, let kind = PutOff.written(m.text) { putOff(m.sessionId, kind) }
         post(.chat(m))
         if let answered {

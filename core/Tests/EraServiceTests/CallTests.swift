@@ -250,7 +250,7 @@ import Testing
         #expect(await d.status(plain.id) == .decided)
     }
 
-    /// "Bakıp haber vereceğim": the next end of a turn does not ring, a real call does, and a word of the user ends it.
+    /// "I'll check and let you know": the next end of a turn does not ring, a real call does, and a word of the user ends it.
     @Test func whoComesBackByThemselvesIsNotCalled() async throws {
         let b = try await Bench()
         _ = try await b.request(.stopped)
@@ -317,7 +317,7 @@ import Testing
         return (r, c)
     }
 
-    /// "Tamam, yap" and down goes the phone.
+    /// "Okay, do it" and down goes the phone.
     @Test(arguments: [CallEnd.Reason.hungUp, .failed]) func theLastWordsCountAfterHangingUp(_ reason: CallEnd.Reason) async throws {
         let b = try await Bench()
         let (r, _) = try await leave(b, Step(text: "Tamam.", expects: .nothing, heard: "gönder", commit: Outcome(verdict: .allow, text: "Gönder.", spoken: true)), reason: reason)

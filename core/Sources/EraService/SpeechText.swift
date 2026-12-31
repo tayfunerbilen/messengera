@@ -34,7 +34,7 @@ struct SpeechPart: Equatable {
     /// Not "no" and "etc": a sentence can end with them.
     private static let shortEnglish: Set<String> = ["mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "vs", "e.g", "i.e", "approx", "inc", "ltd"]
 
-    /// "Dr. Ahmet", "A. Yılmaz" and the number of a list item go on.
+    /// "Dr. Smith", "A. Jones" and the number of a list item go on.
     private static func endsSentence(_ before: ArraySlice<Character>, _ language: Language) -> Bool {
         let words = String(before).split(whereSeparator: \.isWhitespace)
         guard let last = words.last?.lowercased() else { return false }

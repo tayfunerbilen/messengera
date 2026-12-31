@@ -75,7 +75,7 @@ public struct Question: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// `id` is also the relay blob id. `number` is what the user says aloud ("2 numaralı görsel"), from 1.
+/// `id` is also the relay blob id. `number` is what the user says aloud ("the second picture"), from 1.
 public struct Attachment: Codable, Sendable, Hashable, Identifiable {
     /// How the phone shows it. A picture is only what every iPhone can draw; an SVG, for example, is a file.
     public enum Kind: Sendable { case image, video, audio, file }
@@ -159,7 +159,7 @@ public struct EraRequest: Codable, Sendable, Hashable, Identifiable {
     /// For `question` requests.
     public var questions: [Question]
     public var attachments: [Attachment]
-    /// Words for the yes button, such as "Evet, gönder". Nil for high risk and for choices.
+    /// Words for the yes button, such as "Yes, send it". Nil for high risk and for choices.
     public var yesLabel: String?
     /// Binds a decision to exactly this action. See `EraRequest.computeActionHash`.
     public var actionHash: String

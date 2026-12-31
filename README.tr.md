@@ -1,12 +1,19 @@
 # Messengera
+<img src="docs/images/hero.png" alt="Messengera on the iPhone" width="100%">
 
-Claude Code sana ihtiyaç duyduğunda iPhone'un çalar.
+[![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-0866FF)](LICENSE) ![iOS 17 ya da üstü](https://img.shields.io/badge/iOS-17%2B-0866FF) ![Apple Silicon üzerinde macOS 14 ya da üstü](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-0866FF) ![Swift 6](https://img.shields.io/badge/Swift-6-0866FF) ![Türkçe ve İngilizce](https://img.shields.io/badge/diller-T%C3%BCrk%C3%A7e%20%7C%20English-0866FF)
+
+**Claude Code sana ihtiyaç duyduğunda iPhone'un çalar.**
 
 [English](README.md) | Türkçe
 
 Claude Code'da uzun bir iş başlatıp bilgisayarın başından kalkarsın. Claude'un sana bir şey sorması gerektiğinde telefonun çalar; arayan, oturumun adıdır. Claude durumu anlatır, sen konuşarak ya da dokunarak cevap verirsin, oturum kaldığı yerden devam eder.
 
 Aramalar dışında her oturum telefonunda bir sohbettir. Claude'un yazdıklarını okur, gönderdiği fotoğraflara bakar, cevap yazar, istersen yeni bir oturum başlatırsın.
+
+| <img src="docs/images/chats.png" width="200" alt="Sohbet listesi, her oturum için bir sohbet"> | <img src="docs/images/call.png" width="200" alt="Bir oturumdan gelen arama"> | <img src="docs/images/chat.png" width="200" alt="Claude üç taslak gösterip hangisini kullanacağını soruyor"> | <img src="docs/images/question.png" width="200" alt="Claude bir tabloyu silmeden önce soruyor"> |
+|---|---|---|---|
+| Her oturum bir sohbet | Konuşarak anlat | Bak ve seç | Face ID ile onayla |
 
 Üç parçayı da kendin çalıştırırsın: Mac'inde bir servis, sunucunda küçük bir aktarıcı ve Xcode ile derlediğin iPhone uygulaması. Mesajlar uçtan uca şifrelidir, sesin Mac'inde yazıya dökülür. Uygulama Türkçe ve İngilizce konuşur, iPhone'unun dilini izler.
 
@@ -20,7 +27,7 @@ Aramalar dışında her oturum telefonunda bir sohbettir. Claude'un yazdıkları
 
 ## Kurulum
 
-Ayrıntılı anlatım, her adımın kontrolüyle birlikte [README.md](README.md#installation) içinde (İngilizce). Kısaca:
+Ayrıntılı anlatım, her adımın kontrolüyle birlikte [docs/SETUP.md](docs/SETUP.md) içinde (İngilizce). Kısaca:
 
 ```sh
 git clone https://github.com/tayfunerbilen/messengera.git
@@ -60,6 +67,6 @@ Aramalarda daha doğal Türkçe sesler için `era voice install` (yaklaşık 1,3
 - Sesli onayda sesin sana ait olduğu denetlenmez.
 - Cevapların yorumlanması Claude hesabının kullanımından harcar.
 
-Sınırların, gizliliğin ve komutların tamamı: [README.md](README.md). Bir sorun olursa önce `era doctor` yaz. Sorularını ve önerilerini Türkçe de açabilirsin.
+Sınırların ve gizliliğin tamamı [README.md](README.md), komutlar ve kullanım [docs/USAGE.md](docs/USAGE.md) içinde (İngilizce). Bir sorun olursa önce `era doctor` yaz. Sorularını ve önerilerini Türkçe de açabilirsin.
 
 Lisans: [MIT](LICENSE)

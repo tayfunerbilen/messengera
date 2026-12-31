@@ -1,7 +1,7 @@
 import EraCore
 import Foundation
 
-/// A read-back may name several dangerous things, and the answer only one of them: "silme işlemini onaylıyorum" after a deletion and a publication.
+/// A read-back may name several dangerous things, and the answer only one of them: "I approve the deletion" after a deletion and a publication.
 enum ReadBack {
     /// The dangers by their verbs, so that an answer and a read-back can be compared. On folded text.
     private static let verbs = [
@@ -25,7 +25,7 @@ enum ReadBack {
         return Set(verbs.indices.filter { Text.matches(t, pattern($0)) })
     }
 
-    /// The one that the step does: in "ödeme tablosunu siliyorum" the last. The others only name its object.
+    /// The one that the step does: in Turkish the last, as in "ödeme tablosunu siliyorum". The others only name its object.
     private static func main(_ step: String) -> Int? {
         let t = Text.folded(step)
         // English says it first: "I'll delete the payments table."
@@ -38,31 +38,31 @@ enum ReadBack {
         return verbs.indices.compactMap { i in last(pattern(i)).map { (i, $0) } }.max { $0.1 < $1.1 }?.0
     }
 
-    /// "Yayınlamayı da onaylıyorum" adds a step that was left out.
+    /// "I approve the release too" adds a step that was left out.
     static func alsoNames(_ step: String, _ said: String) -> Bool {
         if Lexicon.isEnglish(said) { return Text.matches(Text.folded(said), "\\b(too|also|as well|and)\\b") && !kinds(step).isDisjoint(with: kinds(said)) && !Lexicon.hasNegation(Text.replace(Text.folded(said), "^\\W*(no|nope|nah)\\b", "")) }
-        // The "hayır" answers "Yalnızca bunu mu".
+        // The "no" answers "Do you approve only this?".
         return Text.matches(Text.folded(said), "\\bd[ea]\\b") && !kinds(step).isDisjoint(with: kinds(said))
             && !Lexicon.hasNegation(Text.replace(Text.folded(said), "^\\W*(hayir|yok)\\b", ""))
     }
 
-    /// The words name a danger that was not read out. Publishing, sending and pushing pass for one another: "gönder gitsin yayına".
+    /// The words name a danger that was not read out. Publishing, sending and pushing pass for one another: "push it live".
     static func addsDanger(_ said: String, to statement: String) -> Bool {
         func groups(_ t: String) -> Set<Int> { Set(kinds(t).map { [3, 4].contains($0) ? 1 : $0 }) }
-        // "Evet, ilet" belongs to our own "Şunu iletiyorum".
+        // "Evet, ilet" (pass it on) belongs to our own "Şunu iletiyorum".
         return !groups(Text.replace(Text.folded(said), "\\bilet\\w*", "")).isSubset(of: groups(statement))
     }
 
     static func isDangerous(_ step: String) -> Bool { WordRisk.actions(step) || Text.matches(Text.folded(step), tx("\\b(gizli|canli|secret|secrets|live|production)\\b", tr: "\\b(gizli|canli)\\b")) }
 
-    /// "Eski tabloyu silip yeni sürümü yayınlıyorum." → "Eski tabloyu siliyorum." and "Yeni sürümü yayınlıyorum."
-    /// Only what has a danger of its own; "users ve invoices tablolarını siliyorum" stays one. `isOrder`: words to the session, "sil" instead of "siliyorum".
+    /// "I'll delete the old table and deploy the new version." → "I'll delete the old table." and "I'll deploy the new version."
+    /// Only what has a danger of its own; "I'll delete the users and invoices tables" stays one. `isOrder`: words to the session, "delete it" instead of "I'll delete it".
     static func steps(_ text: String, isOrder: Bool = false) -> [String] {
         if Lexicon.isEnglish(text) { return Text.sentences(text).flatMap { englishSteps($0, isOrder) } }
         let joint = "\\s*[,;]\\s+|\\s+(ve|ardından|sonra|and)\\s+|(?<=\\w{2,20}[ıiuü]p)\\s+"
         return Text.sentences(text).flatMap { sentence -> [String] in
             var s = sentence
-            // "Planda şunlar da var: …" only leads up to them.
+            // "The plan also has this: …" only leads up to them.
             if let colon = s.range(of: ": "), kinds(String(s[..<colon.lowerBound])).isEmpty { s = String(s[colon.upperBound...]) }
             // Every second part is what stood between two others.
             let parts = Text.replace(s, joint, "\u{1}$0\u{1}").components(separatedBy: "\u{1}")
@@ -138,14 +138,14 @@ enum ReadBack {
             // The session may write in another language than the call: then the names cannot be compared, and more than one of a kind has to be read out.
             if Language.current == .en, Text.language(of: risky[i]) == .tr, kinds(risky[i]).isSubset(of: known) { return risky.filter { !kinds($0).isDisjoint(with: kinds(risky[i])) }.count > 1 }
             guard kinds(risky[i]).isSubset(of: known), all[i].isEmpty || !all[i].isDisjoint(with: about) else { return true }
-            // "Fatura tablosunu sileceğim. Müşteri tablosunu da sileceğim.": the same word, but not the same table.
+            // "I'll delete the invoice table. I'll also delete the customer table.": the same word, but not the same table.
             let others = all.indices.filter { $0 != i && kinds(risky[$0]) == kinds(risky[i]) }
             let own = all[i].subtracting(others.flatMap { all[$0] })
             return !own.isEmpty && own.isDisjoint(with: about) && others.contains { !all[$0].subtracting(all[i]).isDisjoint(with: about) }
         }.map { risky[$0] }
     }
 
-    /// "Yalnızca silmeyi onaylıyorum" is a yes to that part. The word alone would count as a change of what was asked.
+    /// "I approve only the deletion" is a yes to that part. The word alone would count as a change of what was asked.
     static func withoutOnly(_ said: String) -> String {
         Text.replace(said, tx("(?i)\\b(only|just|nothing else|nothing more|sadece|yaln[ıi]zca|yaln[ıi]z)\\b", tr: "(?i)\\b(sadece|yaln[ıi]zca|yaln[ıi]z)\\b"), "")
     }

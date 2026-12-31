@@ -1,6 +1,9 @@
 #!/bin/bash
-# Builds the optional second recogniser into a folder. Needs Rust.
+# Builds the optional second recogniser for Turkish into a folder. Needs Rust.
 #   build.sh <checkout of https://github.com/dkaraush/tinyasr> <tr-az.tzf> <silero_vad.onnx> <output folder, usually ~/.era/ear>
+# Both models lie in the checkout, packed:
+#   git clone https://github.com/dkaraush/tinyasr.git && gunzip -k tinyasr/models/tr-az.tzf.gz tinyasr/models/silero_vad.onnx.gz
+#   core/Tools/ear/build.sh tinyasr tinyasr/models/tr-az.tzf tinyasr/models/silero_vad.onnx ~/.era/ear
 set -eu
 repo="$1"
 model="$2"
