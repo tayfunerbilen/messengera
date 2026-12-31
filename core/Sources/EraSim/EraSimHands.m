@@ -161,6 +161,10 @@ typedef void *(*KeyMessage)(uint32_t, uint32_t, uint32_t, uint32_t);
     _size = _turns % 2 ? CGSizeMake(_built.height, _built.width) : _built;
 }
 
+- (CGSize)measuredSize {
+    @try { [self measure]; return _size; } @catch (NSException *x) { return CGSizeZero; }
+}
+
 /// Touches and the questions what lies at a point go by the device as it is built, everything else by the upright screen.
 - (CGPoint)built:(CGPoint)p {
     switch (_turns) {
@@ -205,6 +209,13 @@ typedef void *(*KeyMessage)(uint32_t, uint32_t, uint32_t, uint32_t);
     @try {
         if (!_token || _end.timeIntervalSinceNow <= 0) [self begin];
         return [self elementAt:point isShort:YES];
+    } @catch (NSException *x) { return nil; }
+}
+
+- (nullable EraSimElement *)wholeElementAt:(CGPoint)point {
+    @try {
+        [self begin];
+        return [self elementAt:point isShort:NO];
     } @catch (NSException *x) { return nil; }
 }
 

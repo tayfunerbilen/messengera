@@ -44,8 +44,19 @@ The plugin speaks the language of your phone, English or Turkish. When you chang
 - **Claude asks a multiple-choice question** or **waits for you to approve a plan.**
 - **Claude stops because it needs something from you.** If its last message has no plain question, a small model (Sonnet) reads the message and decides. This covers the cases where the desktop app says "Needs your input". Now and then it can miss one or ring for nothing.
 - **A window is open that only your Mac can answer,** such as the form or sign-in of a connected service. Your phone tells you after two seconds, and you close the window on your Mac.
+- **A card of the Claude app is open.** The app asks about a few things itself, such as access to a folder or to an app on your Mac, and no approval from the phone counts for them. Your phone says what is waiting. "I'll look" leaves the card open for you. "Go on without it" gives the step up, and Claude goes on with what doesn't need it. If the card offers "Always allow", choosing it once is enough.
 
-Sometimes your approval from the phone isn't enough, because the Claude app asks about a few things itself, such as access to the iOS Simulator. The phone doesn't ring then. The chat gets a line, with a sound, that names the tool and the device. If the card offers "Always allow", choosing it once is enough.
+### iOS Simulators
+
+The Claude app has a simulator tool of its own, and it opens such a card for every simulator. So the plugin brings another one, `simulator`, that can be allowed from the phone. It taps, types, reads the screen, takes screenshots, and installs and starts apps.
+
+- You're asked once for each simulator, whichever of the two tools Claude tries first. A yes holds until the session ends or you type `/callme off`. It also survives a plugin reload.
+- After a yes on your phone Claude uses the plugin's tool. The card of the Claude app is never answered for you. If you allow it on your Mac, Claude uses the app's tool as usual.
+- Without a yes (you decline, nobody answers, the call drops) the plugin's tool doesn't move that simulator, and Claude is told not to use, read or photograph it in any other way.
+- If your permission mode or a rule of yours allows the tool without asking, you aren't asked. Once you've been asked about a simulator, only your yes counts for it in this conversation, also after `/callme off` and when you come back to it later.
+- Gestures with two fingers, buttons other than Home and the postures of a folding device aren't possible.
+- In a mode that never asks, the plugin can't see the app's card. If a call of the app's simulator tool hangs for 25 seconds (70 when it starts something), your phone says that a card is probably open. Once the tool has worked for a simulator, this doesn't happen any more: nothing about it changes then.
+- The service on your Mac has to be new enough. With an older one your phone asks as before, and then tells you about the card.
 
 The phone doesn't ring when an error or a usage limit stops the work. If the work began on your phone, the chat gets a line such as "You've reached your usage limit. It resets at 3:00 PM, and Claude will read your messages then." What you write in the meantime is kept and delivered once the limit resets. A question that was open stays open.
 
@@ -99,7 +110,7 @@ In the terminal, a subagent's permission dialog doesn't open until its question 
 
 ## Security and privacy
 
-- The plugin approves nothing by itself. The one exception is reading the pictures you've sent from your phone (`~/.era/inbox/<id>.jpg`). A call that nobody answers, that you decline or that drops is not an approval, and Claude is told so.
+- The plugin approves nothing by itself. The one exception is reading the pictures you've sent from your phone (`~/.era/inbox/<id>.jpg`). Your yes to a simulator counts for everything done in that one simulator until the session ends. A call that nobody answers, that you decline or that drops is not an approval, and Claude is told so.
 - That Claude calls before it sends something depends on Claude following a rule. It isn't a technical barrier. If you need one in `bypassPermissions` mode, use Claude Code's permission rules.
 - While calls are on, your phone gets what it has to show: Claude's questions and answers, the commands and changes that need your permission, the files Claude hands you, a short line about the current activity, and the list of steps. The plugin gives all of it to the `era` command on your Mac and opens no connection of its own. The service encrypts it end to end between your Mac and your phone.
 - To decide whether Claude is waiting for you, the plugin may send Claude's last message and the last thing you wrote to Anthropic once more, through the account your session uses. This counts toward your usage.
@@ -120,7 +131,7 @@ End-to-end tests that begin with `desktop_` run Claude Code without a terminal, 
 
 Don't change the plugin's files while the end-to-end tests run: the open sessions would reload it.
 
-`test/fake-era` is a script that stands in for the service. It reads its answers from `script.json` in the folder `FAKE_ERA_DIR` and writes every call to `log.jsonl`.
+`test/fake-era` is a script that stands in for the service. It reads its answers from `script.json` in the folder `FAKE_ERA_DIR` and writes every call to `log.jsonl`. `test/e2e/bin/xcrun` stands in for the list of simulators, so the tests never touch a real one.
 
 Every text for people is written as `tx('English', 'Turkish')`, with both side by side. The unit tests speak Turkish unless a test is wrapped in `inEnglish` (`test/speaking.ts`).
 
@@ -136,7 +147,8 @@ Every text for people is written as `tx('English', 'Turkish')`, with both side b
 | `hooks/reporter.ts` | Reports the latest state until the service has it |
 | `hooks/endings.ts` | The lines at the end of the work, and the time a limit resets |
 | `hooks/bubbles.ts` | Splits what Claude writes into chat bubbles |
-| `hooks/cards.ts` | Notes about approvals that only the Mac can take |
+| `hooks/cards.ts` | Cards that only the Mac can answer, and what the phone is asked about them |
+| `hooks/simulator.ts` | Which simulator a call means, what you have allowed, and the way to the service |
 | `hooks/commands.ts` | Slash commands from the phone |
 | `hooks/tuning.ts` | Model, effort and Ultracode from the phone |
 | `hooks/requests.ts` | The request that goes to the phone and the decision that comes back |

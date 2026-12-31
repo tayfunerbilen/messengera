@@ -91,6 +91,14 @@ export type Commands = {
     { sessionId: string; cwd: string; simulators: string[]; url?: string; app?: string; isSure: boolean },
     { state: 'ready' | 'off' | 'unknown' | 'ambiguous' | 'noTools' | 'refused'; name?: string; isPossible: boolean },
   ]
+  /**
+   * Moves an iOS Simulator for Claude, or looks at it. `text` and `problem` are for Claude, `image` is a JPEG that the service deletes later,
+   * exactly as large as the space of the coordinates. Whether the user allows it is up to this plugin. An older service does not know it.
+   */
+  simulator: [
+    { sessionId: string; cwd: string; action: string; device?: string } & Record<string, unknown>,
+    { device?: { udid: string; name: string }; width?: number; height?: number; text?: string; image?: string; problem?: string },
+  ]
   /** `delivered: true`: Claude has read it. */
   ack: [{ messageId: string; delivered: boolean; reason?: 'refused' }, object]
 }
@@ -106,8 +114,10 @@ export const WAIT_MS = 540_000
 
 const SERVICE_IS_DOWN = 3
 
-/** `isOld`: it does not know `activity`. Then it does not know a repeated message by its id either. */
-export const service = { isOld: false }
+/** `isOld`: it does not know `activity`. Then it does not know a repeated message by its id either. `canSteer`: it knows `simulator`; undefined until it was asked. */
+export const service: { isOld: boolean; canSteer?: boolean } = { isOld: false }
+
+export const isUnknownCommand = (reason = '') => /^(Bilinmeyen komut|Unknown command|(Kullanım|Usage): era plugin)/.test(reason)
 
 export const newId = () =>
   globalThis.crypto?.randomUUID?.() ??
@@ -156,11 +166,15 @@ function refusal(stdout: string): string | undefined {
 /** Nothing in a hook waits for these, and a slow service must not keep a finished turn open. */
 const IN_BACKGROUND = ['activity', 'message', 'ack', 'tuning', 'usage', 'live']
 const TIMEOUT_MS = 20_000
+/** To boot a simulator or install an app takes long. The service has shorter limits of its own. */
+const STEERING_MS = 240_000
 
-/** `runLong` for a command that should be short. */
-async function runAside($: EngineInterface, argv: string[], input: string) {
+/** `runLong` with an end. */
+async function runAside($: EngineInterface, argv: string[], input: string, most = TIMEOUT_MS, signal?: AbortSignal) {
   const late = new AbortController()
-  const timer = $.clock.after(TIMEOUT_MS, () => late.abort())
+  const timer = $.clock.after(most, () => late.abort())
+  if (signal?.aborted) late.abort()
+  signal?.addEventListener('abort', () => late.abort(), { once: true })
   const ran = await runLong($, argv, input, late.signal).finally(() => timer.cancel())
   if (late.signal.aborted) throw new Error('timed out')
   return ran
@@ -181,11 +195,11 @@ export async function era<C extends keyof Commands>(
   const argv = [path, 'plugin', command]
   try {
     // The service prepares the files of a call before it answers.
-    const isLong = 'timeoutMs' in input || command === 'files' || ('images' in input && input.images !== undefined && input.images.length > 0)
+    const isLong = 'timeoutMs' in input || command === 'files' || ('images' in input && Array.isArray(input.images) && input.images.length > 0)
     const ran = isLong
       ? await runLong($, argv, JSON.stringify(input), signal)
-      : IN_BACKGROUND.includes(command)
-        ? await runAside($, argv, JSON.stringify(input))
+      : IN_BACKGROUND.includes(command) || command === 'simulator'
+        ? await runAside($, argv, JSON.stringify(input), command === 'simulator' ? STEERING_MS : TIMEOUT_MS, signal)
         : await $.process.run(argv, { stdin: JSON.stringify(input), timeoutMs: TIMEOUT_MS })
     if (ran.exitCode === 0) return { value: JSON.parse(ran.stdout) }
     if (signal?.aborted) return { failure: 'error' }

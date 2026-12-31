@@ -74,10 +74,13 @@ export class Doing {
 
 export const thinking = () => tx('Thinking', 'Düşünüyor')
 
+const SIMULATOR = /^mcp__(callme__simulator|Claude_Code_iOS_Simulator__control)$/
+
 const GENERAL: readonly [tool: RegExp, english: string, turkish: string][] = [
   [/^(Read|Grep|Glob|LSP)$/, 'Looking at files', 'Dosyalara bakıyor'],
   [/^(Edit|MultiEdit|Write|NotebookEdit)$/, 'Editing files', 'Dosyaları düzenliyor'],
   [/^(WebSearch|WebFetch)$|^mcp__.*(browser|chrome|playwright)/i, 'Searching the web', 'İnternette araştırıyor'],
+  [SIMULATOR, 'Using the simulator', 'Simülatörü kullanıyor'],
   [/^(Agent|Task)$/, 'Helpers are working', 'Yardımcıları çalışıyor'],
   [/^Bash$/, 'Running a command', 'Komut çalıştırıyor'],
 ]
@@ -183,11 +186,12 @@ const STEPS: readonly [tool: RegExp, kind: Step['kind'], now: string, done: stri
   [/^(Agent|Task)$/, 'agent', 'Helper is working', 'Helper finished', 'Yardımcı çalışıyor', 'Yardımcı çalıştı'],
   [/^(Bash|Monitor)$/, 'run', 'Running a command', 'Ran a command', 'Komut çalıştırıyor', 'Komut çalıştırdı'],
   [/^(TodoWrite|Task(Create|Update|List|Get))$|__update_plan$/, 'plan', 'Updating the plan', 'Updated the plan', 'Planı güncelliyor', 'Planı güncelledi'],
+  [SIMULATOR, 'other', 'Using the simulator', 'Used the simulator', 'Simülatörü kullanıyor', 'Simülatörü kullandı'],
   [/^ToolSearch$/, 'other', 'Getting a tool ready', 'Got a tool ready', 'Araç hazırlıyor', 'Araç hazırladı'],
 ]
 
 /** The phone shows a call and the files that were sent in ways of their own. */
-const isOwn = (tool: string) => tool.startsWith('mcp__callme__')
+const isOwn = (tool: string) => tool.startsWith('mcp__callme__') && !SIMULATOR.test(tool)
 
 function clean(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
@@ -195,6 +199,9 @@ function clean(value: unknown): string | undefined {
   if (!line || KEY.test(line.replace(/[-_.]/g, ' '))) return undefined
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line
 }
+
+/** People know a simulator by its name, not by its number. */
+const simulatorIn = (input: Record<string, unknown>) => clean(typeof input.device === 'string' && !/^[0-9a-f-]{36}$/i.test(input.device) ? input.device : undefined)
 
 const lastPart = (path: unknown) => (typeof path === 'string' ? clean(path.split('/').filter(Boolean).at(-1)) : undefined)
 
@@ -227,6 +234,6 @@ export function stepOf(id: number, tool: string, given: unknown, isDone = false)
   const [, kind, now, done, nowInTurkish, doneInTurkish] = STEPS.find(([name]) => name.test(tool)) ?? [undefined, 'other' as const, 'Using a tool', 'Used a tool', 'Araç kullanıyor', 'Araç kullandı']
   // Claude's own words for a command say more than any of ours.
   const words = kind === 'run' ? clean(input.description) : undefined
-  const object = words ? undefined : tool.startsWith('mcp__') && kind === 'other' ? serviceOf(tool) : (objectOf(tool, input) ?? (kind === 'other' && tool !== 'ToolSearch' ? clean(tool) : undefined))
+  const object = words ? undefined : SIMULATOR.test(tool) ? simulatorIn(input) : tool.startsWith('mcp__') && kind === 'other' ? serviceOf(tool) : (objectOf(tool, input) ?? (kind === 'other' && tool !== 'ToolSearch' ? clean(tool) : undefined))
   return { id, kind, text: words ?? (isDone ? tx(done, doneInTurkish) : tx(now, nowInTurkish)), ...(object ? { object } : {}), isDone }
 }

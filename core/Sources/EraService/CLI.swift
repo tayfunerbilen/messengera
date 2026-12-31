@@ -249,8 +249,8 @@ public struct CLI: Sendable {
             Terminal.out(String(decoding: (try? EraJSON.encode(["error": message])) ?? Data("{}".utf8), as: UTF8.self))
             return code
         }
-        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack", "reload", "starts", "tuning", "usage", "live"].contains(args[0]) else {
-            return fail(tx("Usage: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts|live", tr: "Kullanım: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts|live"), Code.error)
+        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack", "reload", "starts", "tuning", "usage", "live", "simulator"].contains(args[0]) else {
+            return fail(tx("Usage: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts|live|simulator", tr: "Kullanım: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts|live|simulator"), Code.error)
         }
         guard var input = try? EraJSON.decode(JSONValue.self, from: FileHandle.standardInput.readDataToEndOfFile()), case .object = input else {
             return fail(tx("The input isn't a valid JSON object.", tr: "Girdi geçerli bir JSON nesnesi değil."), Code.error)

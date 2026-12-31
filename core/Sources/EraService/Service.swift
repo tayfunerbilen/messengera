@@ -99,6 +99,8 @@ public actor Service {
     var gathering: Task<Void, Never>?
     /// Shows that are over and still let go of their simulator.
     var stoppingShow: Task<Void, Never>?
+    /// Moves simulators for the sessions.
+    let simulatorTool: SimulatorTool
     /// The conversation hears what can be shown.
     var telling: Task<Void, Never>?
     /// Calls that are over while their last words are still being understood.
@@ -168,6 +170,7 @@ public actor Service {
 
     public init(home: EraHome, dependencies: Dependencies, log: EraLog, policy: RingPolicy = RingPolicy()) throws {
         self.home = home; self.deps = dependencies; self.log = log; self.policy = policy
+        simulatorTool = SimulatorTool(dependencies)
         store = StateStore(url: home.state)
         settings = SettingsStore(home: home)
         speaker = dependencies.makeSpeaker(home, log)
@@ -238,6 +241,7 @@ public actor Service {
         await link?.stop()
         try? await Task.sleep(for: .milliseconds(50))
         await stoppingShow?.value
+        await simulatorTool.stop()
         await detachLink()
         await deps.coolDown()
     }

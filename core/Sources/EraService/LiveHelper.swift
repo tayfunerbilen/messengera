@@ -1,13 +1,15 @@
 import EraCore
+import EraSim
 import EraVoice
 import Foundation
 
 /// The first line that the helper reads. It holds the key of the pictures, so it is never an argument.
-private struct LiveOrder: Codable { var target: LiveTarget; var address: LiveSocket.Address }
+/// Without an address nobody looks: then it only moves a simulator for a session.
+private struct LiveOrder: Codable { var target: LiveTarget; var address: LiveSocket.Address? }
 
 /// Every line after it.
 struct HandsRequest: Codable, Sendable {
-    enum Wish: Codable, Sendable { case look, act(ScreenAct), photo, forget }
+    enum Wish: Codable, Sendable { case look, act(ScreenAct), photo, step(SimulatorStep), forget }
     /// `forget` names the request that nobody waits for any more.
     var id: Int
     var wish: Wish
@@ -19,6 +21,8 @@ struct HandsAnswer: Codable, Sendable {
     /// The path of a file that belongs to whoever asked.
     var photo: String?
     var problem: ScreenProblem?
+    /// Of a `step`.
+    var outcome: SimulatorOutcome?
 }
 
 /// Every line that the helper writes: news, or the answer to a request.
@@ -48,6 +52,30 @@ public struct LiveHelper: LiveStage {
     public func show(_ target: LiveTarget, to address: LiveSocket.Address) -> any LiveShow {
         LiveProcess(program ?? Bundle.main.executableURL, LiveOrder(target: target, address: address))
     }
+
+    /// The same helper for a session's own tool: it encodes and sends nothing.
+    func move(_ udid: String) -> any SimulatorLine {
+        SimulatorProcess(LiveProcess(program ?? Bundle.main.executableURL, LiveOrder(target: .simulator(udid: udid, name: "", app: nil), address: nil)))
+    }
+}
+
+private final class SimulatorProcess: SimulatorLine {
+    private let process: LiveProcess
+    /// Nil: it is ready.
+    private let opening: Task<LiveProblem?, Never>
+
+    init(_ p: LiveProcess) {
+        process = p
+        opening = Task {
+            for await n in p.news { if case .failed(let why) = n { return why } else { break } }
+            return p.hands == nil ? .broken : nil
+        }
+    }
+
+    func opened() async -> LiveProblem? { await opening.value }
+    var isOver: Bool { process.isEnded }
+    func take(_ step: SimulatorStep) async -> HandsAnswer? { await process.ask(.step(step), patience: step.patience) }
+    func stop() async { await process.stop() }
 }
 
 private final class LiveProcess: LiveShow, @unchecked Sendable {
@@ -68,6 +96,7 @@ private final class LiveProcess: LiveShow, @unchecked Sendable {
     private var lastAsked = 0
     private let lock = NSLock()
     private var canMove = false
+    var isEnded: Bool { q.sync { isOver } }
 
     /// From `ready` on, until it is over.
     var hands: (any Hands)? { lock.withLock { canMove } ? ProcessHands(process: self) : nil }
@@ -238,10 +267,59 @@ actor HandsDesk {
         switch r.wish {
         case .look: return HandsAnswer(id: r.id, state: await hands.look())
         case .photo: return HandsAnswer(id: r.id, photo: await hands.photo()?.path)
+        case .step(let step):
+            guard let simulator = hands as? SimulatorHands else { return HandsAnswer(id: r.id, problem: .notPossible) }
+            let (outcome, photo) = await simulator.take(step)
+            return HandsAnswer(id: r.id, photo: photo?.path, outcome: outcome)
         case .act(let act):
             do { return HandsAnswer(id: r.id, state: try await hands.act(act)) } catch { return HandsAnswer(id: r.id, problem: error) }
         case .forget: return HandsAnswer(id: r.id)
         }
+    }
+}
+
+/// What the helper does with its order, until it is stopped or cannot go on.
+private protocol LiveWork: Actor {
+    var hands: (any Hands)? { get }
+    func run(_ target: LiveTarget) async
+    func stop() async
+}
+extension LiveStreamer: LiveWork {}
+
+/// Holds a simulator without showing it to anybody.
+private actor SimulatorStand: LiveWork {
+    private let queue = DispatchSerialQueue(label: "live.stand", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+    private let tell: @Sendable (LiveNews, Bool) -> Void
+    private var feed: SimulatorFeed?
+    private var isOver = false
+
+    init(tell: @escaping @Sendable (LiveNews, Bool) -> Void) { self.tell = tell }
+
+    var hands: (any Hands)? { isOver ? nil : feed?.hands }
+
+    func run(_ target: LiveTarget) async {
+        guard case .simulator(let udid, _, let app) = target else { return tell(.failed(.broken), false) }
+        let folder = await SimulatorFeed.developerFolder()
+        do {
+            let f = try SimulatorFeed(udid: udid, developerFolder: folder, queue: queue, changed: {})
+            feed = f
+            f.hands = await SimulatorHands.connect(udid: udid, app: app, developerFolder: folder, eyes: f.eyes)
+        } catch {
+            Terminal.error("live: \(error.localizedDescription)")
+            return tell(.failed((error as? EraSimError)?.code == .notRunning ? .notRunning : .noPicture), false)
+        }
+        guard !isOver else { return }
+        tell(.ready, hands != nil)
+        while !isOver, feed?.isRunning == true { try? await Task.sleep(for: .seconds(1)) }
+        if !isOver { tell(.failed(.notRunning), false) }
+    }
+
+    func stop() async {
+        guard !isOver else { return }
+        isOver = true
+        await (feed?.hands as? SimulatorHands)?.letGo()
+        feed?.stop()
     }
 }
 
@@ -268,17 +346,18 @@ enum LiveWorker {
         // Long lines of two threads would get mixed up in the pipe.
         let mouth = NSLock()
         let tell: @Sendable (LiveLine) -> Void = { l in if let d = try? EraJSON.encode(l) { mouth.withLock { Terminal.out(String(decoding: d, as: UTF8.self)) } } }
+        let news: @Sendable (LiveNews, Bool) -> Void = { n, canMove in tell(LiveLine(n, canMove: canMove)) }
         guard let first = await incoming.next(), let order = try? EraJSON.decode(LiveOrder.self, from: Data(first.utf8)),
-              let streamer = try? LiveStreamer(address: order.address, tell: { n, canMove in tell(LiveLine(n, canMove: canMove)) }) else {
+              let worker: any LiveWork = if let a = order.address { try? LiveStreamer(address: a, tell: news) } else { SimulatorStand(tell: news) } else {
             Terminal.error("live: no order")
             return CLI.Code.error
         }
-        let desk = HandsDesk(hands: { await streamer.hands }, answer: { tell(LiveLine($0)) })
+        let desk = HandsDesk(hands: { await worker.hands }, answer: { tell(LiveLine($0)) })
         let requests = Task { while let l = await incoming.next() { if let r = try? EraJSON.decode(HandsRequest.self, from: Data(l.utf8)) { await desk.take(r) } } }
-        let show = Task { await streamer.run(order.target); end.yield() }
+        let show = Task { await worker.run(order.target); end.yield() }
         for await _ in ends { break }
         requests.cancel()
-        await streamer.stop()
+        await worker.stop()
         show.cancel()
         return CLI.Code.ok
     }

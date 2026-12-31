@@ -12,14 +12,16 @@ actor SimulatorHands: Hands {
     nonisolated var unownedExecutor: UnownedSerialExecutor { Self.queue.asUnownedSerialExecutor() }
 
     /// Milliseconds. The screen after an act is told after this time, whether it stands still or not.
-    private static let patience: UInt64 = 2_500
+    static let patience: UInt64 = 2_500
     /// When nothing at all has moved for so long, nothing will.
     private static let silence: UInt64 = 1_200
 
-    private struct Look: Equatable {
+    struct Look: Equatable {
         var reading: SimulatorReading
         var state: ScreenState
         var process: pid_t
+        /// All that the screen reader found.
+        var root: SimulatorNode
         var at = SimulatorEyes.now
         /// Two looks at the same screen are equal. The end of an animation creeps by less than a point.
         static func == (a: Look, b: Look) -> Bool {
@@ -34,15 +36,18 @@ actor SimulatorHands: Hands {
         }
     }
 
-    private let udid: String, app: String?
-    private let sim: EraSimHands, eyes: SimulatorEyes
+    let udid: String
+    private let app: String?
+    let sim: EraSimHands, eyes: SimulatorEyes
     /// The elements of the last look that can be written into, in the order of its fields.
-    private var fields: [(frame: CGRect, element: EraSimElement)] = []
+    private(set) var fields: [(frame: CGRect, element: EraSimElement)] = []
     /// What the caller has been told of the screen, to find it again.
     private var known: [Look] = []
     /// When the last act was over. Its animation may still run then.
-    private var movedAt: UInt64 = 0
-    private let connectedAt = SimulatorEyes.now
+    var movedAt: UInt64 = 0
+    let connectedAt = SimulatorEyes.now
+    /// Where a session's own tool has touched last.
+    var touched: CGPoint?
     /// Where the finger is while it is down.
     private var finger: CGPoint?
     private var isOver = false
@@ -81,7 +86,7 @@ actor SimulatorHands: Hands {
         _ = await simctl(["spawn", udid, "notifyutil", "-p", "com.apple.accessibility.cache.ax"])
     }
 
-    private func read(within limit: UInt64) async -> Look? {
+    func read(within limit: UInt64) async -> Look? {
         let from = SimulatorEyes.now
         var isWoken = false
         while true {
@@ -93,15 +98,16 @@ actor SimulatorHands: Hands {
     }
 
     /// Nil when the app does not answer, or not yet.
-    private func readOnce() -> Look? {
+    func readOnce() -> Look? {
         guard let root = sim.read(), root.frame.width > 0 else { return nil }
         let size = sim.size
         let process = sim.process
         fields = []
-        let reading = SimulatorReading(node(root), size: size) { [sim] p in sim.element(at: p).map { Self.plain($0) } }
+        let top = node(root)
+        let reading = SimulatorReading(top, size: size) { [sim] p in sim.element(at: p).map { Self.plain($0) } }
         let program = Self.program(process)
         let name = Self.isSystem(process) ? reading.alert == nil ? tx("Home Screen", tr: "Ana ekran") : "iOS" : root.label.isEmpty ? program?.deletingPathExtension().lastPathComponent ?? "" : root.label
-        return Look(reading: reading, state: ScreenState(name: name, width: size.width, height: size.height, elements: reading.elements, alert: reading.alert), process: process)
+        return Look(reading: reading, state: ScreenState(name: name, width: size.width, height: size.height, elements: reading.elements, alert: reading.alert), process: process, root: top)
     }
 
     private func node(_ e: EraSimElement) -> SimulatorNode {
@@ -111,13 +117,13 @@ actor SimulatorHands: Hands {
         return n
     }
 
-    private static func plain(_ e: EraSimElement) -> SimulatorNode {
+    static func plain(_ e: EraSimElement) -> SimulatorNode {
         SimulatorNode(role: e.role, subrole: e.subrole, label: e.label, value: e.value, placeholder: e.placeholder, id: e.identifier, frame: e.frame, point: e.point,
                       isEnabled: e.isEnabled, isFocused: e.isFocused, canScroll: e.canScroll)
     }
 
     /// Programs in a simulator are processes of this Mac.
-    private static func program(_ process: pid_t) -> URL? {
+    static func program(_ process: pid_t) -> URL? {
         var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let count = process > 0 ? proc_pidpath(process, &path, UInt32(path.count)) : 0
         guard count > 0 else { return nil }
@@ -126,7 +132,7 @@ actor SimulatorHands: Hands {
     }
 
     /// The home screen, and the questions that the system asks.
-    private static func isSystem(_ process: pid_t) -> Bool { program(process)?.lastPathComponent == "SpringBoard.app" }
+    static func isSystem(_ process: pid_t) -> Bool { program(process)?.lastPathComponent == "SpringBoard.app" }
 
     // MARK: Acting
 
@@ -146,7 +152,8 @@ actor SimulatorHands: Hands {
     private func blind(_ act: ScreenAct) -> Look? {
         guard act == .home || act == .restart else { return nil }
         let size = sim.size
-        return Look(reading: SimulatorReading(SimulatorNode(role: "", frame: .zero), size: size) { _ in nil }, state: ScreenState(name: "", width: size.width, height: size.height, elements: []), process: 0)
+        let nothing = SimulatorNode(role: "", frame: .zero)
+        return Look(reading: SimulatorReading(nothing, size: size) { _ in nil }, state: ScreenState(name: "", width: size.width, height: size.height, elements: []), process: 0, root: nothing)
     }
 
     private func perform(_ act: ScreenAct, _ before: Look) async throws(ScreenProblem) -> Look {
@@ -190,14 +197,14 @@ actor SimulatorHands: Hands {
     }
 
     /// Waits until the picture stands still for a moment.
-    private func calm(until end: UInt64) async {
+    func calm(until end: UInt64) async {
         while SimulatorEyes.now < end, SimulatorEyes.now - min(eyes.changedAt, SimulatorEyes.now) < 120 { await rest(30) }
     }
 
     /// Nil when nothing has changed.
-    private func settle(_ before: Look, _ sample: [UInt8], _ since: UInt64, isMeant: (Look) -> Bool = { _ in true }) async -> Look? {
+    func settle(_ before: Look, _ sample: [UInt8], _ since: UInt64, within limit: UInt64 = patience, isMeant: (Look) -> Bool = { _ in true }) async -> Look? {
         var last: Look?, first: UInt64 = 0
-        while SimulatorEyes.now - since < Self.patience, !Task.isCancelled {
+        while SimulatorEyes.now - since < limit, !Task.isCancelled {
             await rest(80)
             // An app that is just working on it does not answer.
             guard let l = readOnce() else { last = nil; continue }
@@ -230,20 +237,23 @@ actor SimulatorHands: Hands {
         return item
     }
 
-    /// From point to point, one every 17 ms. It is always lifted again, even when nobody waits any more.
-    private func drag(_ points: [CGPoint], holding: UInt64 = 0) async throws(ScreenProblem) {
+    /// From point to point, one every 17 ms unless `pace` tells the time before each. It is always lifted again, even when nobody waits any more.
+    func drag(_ points: [CGPoint], holding: UInt64 = 0, pace: [UInt64] = []) async throws(ScreenProblem) {
         guard let first = points.first, let last = points.last else { return }
         guard !Task.isCancelled, !isOver, sim.touch(.down, at: first) else { throw .broken }
         finger = first
         if holding > 0 { await rest(holding) }
-        for p in points.dropFirst() {
-            await rest(17)
+        for (i, p) in points.enumerated().dropFirst() {
+            await rest(pace.indices.contains(i) ? pace[i] : 17)
+            // Nobody waits any more, and a long way would keep the finger down.
+            if !pace.isEmpty, Task.isCancelled { break }
             if finger != nil { finger = p; _ = sim.touch(.move, at: p) }
         }
         if points.count > 1 { await rest(17) }
         guard finger != nil else { throw .broken }
+        let end = finger ?? last
         finger = nil
-        if !sim.touch(.up, at: last), !sim.touch(.up, at: last) { throw .broken }
+        if !sim.touch(.up, at: end), !sim.touch(.up, at: end) { throw .broken }
     }
 
     /// Before this process ends. A finger that nobody lifts stays on the screen of the simulator.
@@ -254,7 +264,7 @@ actor SimulatorHands: Hands {
     }
 
     /// `isGentle`: it comes to rest under the finger, so nothing goes on by itself.
-    private static func way(_ a: CGPoint, _ b: CGPoint, steps: Int, isGentle: Bool) -> [CGPoint] {
+    static func way(_ a: CGPoint, _ b: CGPoint, steps: Int, isGentle: Bool) -> [CGPoint] {
         (0...steps).map { i in
             let t = CGFloat(i) / CGFloat(steps), k = isGentle ? 1 - pow(1 - t, 3) : t
             return CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
@@ -262,7 +272,7 @@ actor SimulatorHands: Hands {
     }
 
     /// Goes on when nobody waits for it any more: a finger must not be left on the screen, nor rush.
-    private func rest(_ ms: UInt64) async { await withCheckedContinuation { c in Self.queue.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) { c.resume() } } }
+    func rest(_ ms: UInt64) async { await withCheckedContinuation { c in Self.queue.asyncAfter(deadline: .now() + .milliseconds(Int(ms))) { c.resume() } } }
 
     private func scroll(_ direction: ScreenAct.Direction, isFar: Bool, _ before: Look) async throws(ScreenProblem) -> Look {
         guard let (a, b) = Self.path(direction, before.reading) else { throw .notPossible }
@@ -427,7 +437,7 @@ actor SimulatorHands: Hands {
     // MARK: The picture
 
     /// One point of brightness in every twelve of the picture, without the clock.
-    private func sample() async -> [UInt8] {
+    func sample() async -> [UInt8] {
         guard let p = await eyes.picture(), CVPixelBufferGetPixelFormatType(p.pixels) == kCVPixelFormatType_32BGRA else { return [] }
         CVPixelBufferLockBaseAddress(p.pixels, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(p.pixels, .readOnly) }
@@ -447,16 +457,22 @@ actor SimulatorHands: Hands {
     }
 
     /// A cursor that blinks is less than this.
-    private static func differ(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+    static func differ(_ a: [UInt8], _ b: [UInt8]) -> Bool {
         a.count != b.count || zip(a, b).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 20 ? 1 : 0) } >= 8
     }
 
     func photo() async -> URL? {
-        guard let p = await eyes.picture() else { return nil }
-        let turned = CIImage(cvPixelBuffer: p.pixels).oriented([.up, .right, .down, .left][p.turns % 4]), k = min(1, 1600 / max(turned.extent.width, turned.extent.height, 1))
+        guard let turned = await upright() else { return nil }
+        let k = min(1, 1600 / max(turned.extent.width, turned.extent.height, 1))
+        return Self.file(turned.transformed(by: CGAffineTransform(scaleX: k, y: k)))
+    }
+
+    func upright() async -> CIImage? { await eyes.picture().map { CIImage(cvPixelBuffer: $0.pixels).oriented([.up, .right, .down, .left][$0.turns % 4]) } }
+
+    static func file(_ picture: CIImage) -> URL? {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("era-screen-\(UUID().uuidString).jpg")
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let d = Self.drawing.jpegRepresentation(of: turned.transformed(by: CGAffineTransform(scaleX: k, y: k)), colorSpace: space,
+              let d = drawing.jpegRepresentation(of: picture, colorSpace: space,
                                                       options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.75]),
               FileManager.default.createFile(atPath: file.path, contents: d, attributes: [.posixPermissions: 0o600]) else { return nil }
         return file

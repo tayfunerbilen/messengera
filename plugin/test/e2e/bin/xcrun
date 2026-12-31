@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""Stands in for `xcrun simctl list`, so that the cases neither need nor see the simulators of this Mac.
+`simulators.json` in FAKE_ERA_DIR replaces the two that there are: [[name, udid, state], …]."""
+import json, os, sys
+
+if sys.argv[1:3] != ["simctl", "list"]:
+    sys.exit(1)
+rows = [["Era Kasa", "AAAAAAAA-0000-4000-8000-000000000001", "Booted"], ["Era Raf", "AAAAAAAA-0000-4000-8000-000000000002", "Shutdown"]]
+others = os.path.join(os.environ.get("FAKE_ERA_DIR", ""), "simulators.json")
+if os.path.exists(others):
+    rows = json.load(open(others))
+print(json.dumps({"devices": {"iOS": [{"name": n, "udid": u, "state": s, "isAvailable": True} for n, u, s in rows]}}))

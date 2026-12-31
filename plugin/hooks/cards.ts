@@ -1,8 +1,9 @@
+import type { Draft, Outcome } from './era'
 import { tx } from './language'
 
 type Input = Record<string, unknown>
 
-/** A question that the Claude app or Claude Code asks with a card of its own. No answer from the phone settles it. */
+/** A question that the Claude app or Claude Code asks with a card of its own. No answer from the phone can grant it. */
 export type Card = {
   tool: string
   input: Input
@@ -53,20 +54,46 @@ function reasonOf({ input }: Card): string {
 }
 
 /**
- * The line about a card on the Mac. `allowed`: the phone was asked first, but its yes had no effect.
- * `known`: that was so the last time, so it is not asked again. `running`: the tool itself opened the card.
+ * `allowed`: the phone was asked first, but its yes had no effect. `known`: that was so the last time.
+ * `running`: the tool itself opened the card. `probable`: nobody has seen one, but the call hangs as if there were one.
  */
-export function cardNote(card: Card, how: 'allowed' | 'known' | 'running', isTerminal = false): string {
+export type CardStage = 'allowed' | 'known' | 'running' | 'probable'
+
+const LOOK = '1'
+const WITHOUT = '2'
+
+/** A suggested new chat holds nothing back: a no means "do it here, or leave it". */
+export const isOffer = (tool: string) => /__start_session$/.test(tool)
+
+/** Rings about a card on the Mac. The words must not promise that the phone can settle it. */
+export function cardDraft(card: Card, stage: CardStage, isTerminal = false): Draft {
   const asker = isTerminal ? 'Claude Code' : tx('the Claude app', 'Claude uygulaması')
   const what = nameOf(card)
-  const line = {
-    allowed: tx(`Your approval arrived, but ${asker} asks about this one itself on your Mac: ${what}.`, `Onayın ulaştı ama bu kartı ${asker} kendisi soruyor: ${what}.`),
-    known: tx(`You can't approve this one from your phone, because ${asker} asks about it on your Mac: ${what}.`, `Bu kartı ${asker} kendisi soruyor, telefondan onaylanamıyor: ${what}.`),
-    running: tx(`Approval needed on your Mac: ${what}.${reasonOf(card)}`, `Mac'inde bir onay kartı açık: ${what}.${reasonOf(card)}`),
-  }[how]
-  const hint = card.isKept ? tx(' Choose “Always allow” there and it won\'t ask again.', ' Orada bir kez “Always allow” seçersen bir daha sormaz.') : ''
-  return tx(`${line} I'm waiting for you to answer it there.${hint}`, `${line} Mac'inde cevaplanana kadar bekliyorum.${hint}`)
+  const lines = {
+    allowed: tx(`Your approval arrived, but ${asker} asks about this one itself on your Mac: ${what}.`, `Onayın ulaştı ama bu kartı ${asker} Mac'inde kendisi soruyor: ${what}.`),
+    known: tx(`${asker[0]!.toUpperCase()}${asker.slice(1)} asks about this one itself on your Mac: ${what}.`, `Bu kartı ${asker} Mac'inde kendisi soruyor: ${what}.`),
+    running: tx(`A card is open on your Mac: ${what}.${reasonOf(card)}`, `Mac'inde bir onay kartı açık: ${what}.${reasonOf(card)}`),
+    probable: tx(`This has been stuck for a while: ${what}. A card is probably open on your Mac.`, `Bir süredir ilerlemiyor: ${what}. Mac'inde büyük olasılıkla bir onay kartı açık.`),
+  }
+  const hint = card.isKept ? tx(' If you choose “Always allow” there, it won\'t ask again.', ' Orada “Always allow” seçersen bir daha sormaz.') : ''
+  return {
+    kind: 'call',
+    title: tx('A card is waiting on your Mac', 'Mac\'inde bir kart bekliyor'),
+    summary: `${lines[stage]} ${tx('You can\'t answer it from here.', 'Buradan cevaplanamıyor.')}${hint}`,
+    prompt: isOffer(card.tool)
+      ? tx('Will you look at your Mac, or should I go on here without a new chat?', 'Mac\'ine bakacak mısın, yoksa yeni sohbet açmadan devam edeyim mi?')
+      : tx('Will you look at your Mac, or should I go on without it?', 'Mac\'ine bakacak mısın, yoksa onsuz devam edeyim mi?'),
+    choices: [
+      { id: LOOK, label: tx('I\'ll look', 'Bakacağım') },
+      { id: WITHOUT, label: tx('Go on without it', 'Onsuz devam et') },
+    ],
+    risk: 'low',
+  }
 }
+
+/** The user will look at the Mac, so the card stays. Every other answer lets Claude go on without it. */
+export const willLook = ({ verdict, choiceId, text }: Outcome) =>
+  verdict === 'allow' || (choiceId !== undefined ? choiceId === LOOK : verdict !== 'deny' && !text?.trim())
 
 /** The card for a simulator offers to remember the yes, although Claude Code suggests no rule for it. */
 export const offersToKeep = (tool: string, suggestions: readonly unknown[] = []) => suggestions.length > 0 || /^mcp__.*simulator/i.test(tool)

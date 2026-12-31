@@ -65,6 +65,8 @@ typedef NS_ENUM(NSInteger, EraSimTouch) { EraSimTouchDown = 1, EraSimTouchUp = 2
 
 /// Of the screen that was lit when it was read last, upright, in points.
 @property (nonatomic, readonly) CGSize size;
+/// Looks anew which screen is lit and how it stands, without asking the app. Zero when there is none.
+- (CGSize)measuredSize;
 /// The process of the app that was read last.
 @property (nonatomic, readonly) pid_t process;
 
@@ -72,6 +74,8 @@ typedef NS_ENUM(NSInteger, EraSimTouch) { EraSimTouchDown = 1, EraSimTouchUp = 2
 - (nullable EraSimElement *)read;
 /// What a finger would hit there, without its children.
 - (nullable EraSimElement *)elementAt:(CGPoint)point;
+/// The same with all that is told of it, for example its text.
+- (nullable EraSimElement *)wholeElementAt:(CGPoint)point;
 /// Replaces the text of a field that was read last. NO: it cannot be written into.
 - (BOOL)write:(NSString *)text into:(EraSimElement *)element;
 /// Moves need 16 ms between them, or they are left out. NO: it did not get there.

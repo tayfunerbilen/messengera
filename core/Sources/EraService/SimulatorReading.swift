@@ -63,7 +63,7 @@ struct SimulatorReading {
             // The dark area around a sheet or a menu. A finger there closes it.
             if n.id == Self.darkArea { isModal = true; return }
             // A voice does not spell. For the one key that matters there is `.key`.
-            if let keyboardTop, n.frame.midY > keyboardTop, n.frame.minY >= keyboardTop - 2 { return }
+            if isKey(n) { return }
             let visible = n.frame.intersection(screen)
             if n.canScroll, !visible.isNull { scrollers.append(visible) }
             if let e = Self.element(n), !visible.isNull, visible.width >= 4, visible.height >= 4, visible.width * visible.height * 3 >= n.frame.width * n.frame.height,
@@ -94,7 +94,9 @@ struct SimulatorReading {
         }
     }
 
-    private static func element(_ n: SimulatorNode) -> ScreenElement? {
+    func isKey(_ n: SimulatorNode) -> Bool { keyboardTop.map { n.frame.midY > $0 && n.frame.minY >= $0 - 2 } ?? false }
+
+    static func element(_ n: SimulatorNode) -> ScreenElement? {
         let kind: ScreenElement.Kind
         switch n.role {
         case "AXButton", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXDisclosureTriangle": kind = .button

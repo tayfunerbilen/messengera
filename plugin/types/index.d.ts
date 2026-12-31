@@ -58,6 +58,10 @@ declare module 'claude-code' {
       tuning: { model?: string; effort?: string; ultracode?: boolean } | null
       /** The one that the rules named which Claude has read. Missing before version 0.12: Turkish. Kept with the conversation. */
       language: 'en' | 'tr'
+      /** Simulators with a yes of the user, the last used one at the end. Not kept for a new process, and no other session gets anything from it. */
+      simulators: { sessionId: string; granted: { id: string; name: string }[] } | null
+      /** The ids of all simulators the user was ever asked about here: nothing but a yes may let anything use them. Kept with the conversation. */
+      askedSimulators: string[]
       /** A usage limit whose end is known. `isOwed`: it ended a turn before the user's words got an answer. Kept with the conversation. */
       limit: { until: number; since: number; isOwed?: boolean } | null
     }

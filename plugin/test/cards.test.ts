@@ -1,55 +1,64 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { CARD_TOOLS, cardNote, deviceId, offersToKeep } from '../hooks/cards'
+import { CARD_TOOLS, cardDraft, deviceId, offersToKeep } from '../hooks/cards'
+import type { Outcome } from '../hooks/era'
+import { withoutCard } from '../hooks/words'
 import { inEnglish } from './speaking'
 
 const SIMULATOR = 'mcp__Claude_Code_iOS_Simulator__control'
 const DEVICE = 'C0B2358D-35B9-4858-91A0-EB2F7CC01E06'
 
+const FOLDER = 'mcp__ccd_directory__request_directory'
+const said = (...given: Parameters<typeof cardDraft>) => cardDraft(...given).summary
+
 describe('a card that only the Mac can answer', () => {
-  test('after a yes on the phone names tool and device', () => {
-    const card = { tool: SIMULATOR, input: { action: 'attach', device: 'Era Ses' }, isKept: true }
-    expect(cardNote(card, 'allowed')).toBe(
-      "Onayın ulaştı ama bu kartı Claude uygulaması kendisi soruyor: iOS Simulator, “Era Ses”. Mac'inde cevaplanana kadar bekliyorum. Orada bir kez “Always allow” seçersen bir daha sormaz.",
+  const card = { tool: SIMULATOR, input: { action: 'attach', device: 'Era Ses' }, isKept: true }
+
+  test('says what waits, and never that the phone can allow it', () => {
+    expect(said(card, 'allowed')).toBe(
+      "Onayın ulaştı ama bu kartı Claude uygulaması Mac'inde kendisi soruyor: iOS Simulator, “Era Ses”. Buradan cevaplanamıyor. Orada “Always allow” seçersen bir daha sormaz.",
     )
-    expect(cardNote({ ...card, isKept: false }, 'known')).toBe(
-      "Bu kartı Claude uygulaması kendisi soruyor, telefondan onaylanamıyor: iOS Simulator, “Era Ses”. Mac'inde cevaplanana kadar bekliyorum.",
+    expect(said({ tool: 'mcp__my_bank__pay_now', input: {} }, 'known', true)).toBe("Bu kartı Claude Code Mac'inde kendisi soruyor: my bank, pay now. Buradan cevaplanamıyor.")
+    expect(said({ tool: FOLDER, input: { path: '/Users/a/Fotograflar', reason: 'Resimler\norada' } }, 'running')).toBe(
+      "Mac'inde bir onay kartı açık: klasör izni, “/Users/a/Fotograflar”. “Resimler orada” Buradan cevaplanamıyor.",
     )
-    expect(cardNote({ tool: 'mcp__my_bank__pay_now', input: {} }, 'allowed', true)).toBe(
-      "Onayın ulaştı ama bu kartı Claude Code kendisi soruyor: my bank, pay now. Mac'inde cevaplanana kadar bekliyorum.",
-    )
+    expect(said(card, 'probable')).toContain('büyük olasılıkla')
+    expect(cardDraft(card, 'allowed')).toMatchObject({ kind: 'call', choices: [{ label: 'Bakacağım' }, { label: 'Onsuz devam et' }] })
   })
 
   test('in English', inEnglish(() => {
-    const card = { tool: SIMULATOR, input: { action: 'attach', device: 'Era Ses' }, isKept: true }
-    expect(cardNote(card, 'allowed')).toBe(
-      "Your approval arrived, but the Claude app asks about this one itself on your Mac: iOS Simulator, “Era Ses”. I'm waiting for you to answer it there. Choose “Always allow” there and it won't ask again.",
-    )
-    expect(cardNote({ tool: 'mcp__my_bank__pay_now', input: {} }, 'known', true)).toBe(
-      "You can't approve this one from your phone, because Claude Code asks about it on your Mac: my bank, pay now. I'm waiting for you to answer it there.",
-    )
-    expect(cardNote({ tool: 'mcp__ccd_directory__request_directory', input: { path: '/Users/a/Photos' } }, 'running')).toBe(
-      "Approval needed on your Mac: access to a folder, “/Users/a/Photos”. I'm waiting for you to answer it there.",
-    )
-    const long = 'x'.repeat(500)
-    expect(cardNote({ tool: 'mcp__computer-use__request_access', input: { url: long, reason: long }, isKept: true }, 'running').length).toBeLessThan(300)
+    expect(said({ tool: 'mcp__my_bank__pay_now', input: {} }, 'known', true)).toBe("Claude Code asks about this one itself on your Mac: my bank, pay now. You can't answer it from here.")
+    expect(cardDraft(card, 'running').choices?.map(({ label }) => label)).toEqual(["I'll look", 'Go on without it'])
   }))
 
   test('has no number in place of a name', () => {
     expect(deviceId({ action: 'attach', udid: DEVICE })).toBe(DEVICE)
     expect(deviceId({ device: 'Era Duo' })).toBe(undefined)
-    expect(cardNote({ tool: SIMULATOR, input: { device: DEVICE } }, 'allowed')).not.toContain('C0B2')
+    expect(said({ tool: SIMULATOR, input: { device: DEVICE } }, 'allowed')).not.toContain('C0B2')
   })
 
-  test('that a tool opened comes with its own words', () => {
-    expect(cardNote({ tool: 'mcp__ccd_directory__request_directory', input: { path: '/Users/a/Fotograflar', reason: 'Resimler\norada' } }, 'running')).toBe(
-      "Mac'inde bir onay kartı açık: klasör izni, “/Users/a/Fotograflar”. “Resimler orada” Mac'inde cevaplanana kadar bekliyorum.",
-    )
-  })
-
-  test('fits into one line of the chat', () => {
+  test('is short enough to be read aloud', () => {
     const long = 'x'.repeat(500)
-    expect(cardNote({ tool: 'mcp__computer-use__request_access', input: { url: long, reason: long }, isKept: true }, 'running').length).toBeLessThan(300)
+    expect(said({ tool: 'mcp__computer-use__request_access', input: { url: long, reason: long }, isKept: true }, 'running').length).toBeLessThan(350)
+  })
+
+  const answers: [string, Outcome, string | undefined][] = [
+    ["I'll look", { verdict: 'answer', choiceId: '1', spoken: false }, undefined],
+    ['go on', { verdict: 'answer', choiceId: '2', spoken: false }, 'Nothing was allowed'],
+    ['no', { verdict: 'deny', spoken: true }, 'Nothing was allowed'],
+    ['an instruction', { verdict: 'instruct', text: 'başka klasör kullan', spoken: false }, 'başka klasör kullan'],
+  ]
+  for (const [name, outcome, words] of answers) {
+    test(`answered with ${name}`, () => (words ? expect(withoutCard(FOLDER, outcome)).toContain(words) : expect(withoutCard(FOLDER, outcome)).toBe(undefined)))
+  }
+
+  test('given up for a simulator, closes every other way to it', () => {
+    expect(withoutCard(SIMULATOR, { verdict: 'deny', spoken: false }, 'Era Ses')).toContain('not with simctl')
+  })
+
+  test('for a new chat, a no means here or not at all', () => {
+    expect(withoutCard('mcp__ccd_session__start_session', { verdict: 'deny', spoken: false })).toContain('do it here')
+    expect(cardDraft({ tool: 'mcp__ccd_session__start_session', input: {} }, 'running').prompt).toContain('yeni sohbet açmadan')
   })
 
   test('mentions “Always allow” only where it stands', () => {

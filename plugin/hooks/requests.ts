@@ -289,6 +289,19 @@ export function windowDraft(form?: { server: string; message: string }): Draft {
   }
 }
 
+/** Asked once for a simulator, whichever tool wanted it. Without the tool's name: the yes is for all that can be done there. */
+export function simulatorDraft(name: string): Draft {
+  return {
+    kind: 'permission',
+    title: tx(`Use the simulator “${name}”`, `“${name}” simülatörünü kullanma izni`),
+    summary: tx(
+      `I'd like to use the simulator “${name}”: open apps, tap, type and look at its screen. A yes holds until this chat ends.`,
+      `“${name}” simülatörünü kullanmak istiyorum: uygulama açmak, dokunmak, yazmak ve ekranına bakmak için. İznin bu sohbet bitene kadar geçerli olur.`,
+    ),
+    prompt: tx('Do you allow this?', 'İzin veriyor musun?'),
+  }
+}
+
 export const sentence = (words: string) => `${words.replace(/[.\s]*$/, '')}.`
 
 /** The line about files that do not reach the phone. Some reasons name the file themselves. */

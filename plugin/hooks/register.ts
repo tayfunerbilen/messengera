@@ -1,20 +1,22 @@
-import type { EngineInterface, PluginState, Register, SessionRateLimit, SessionState, TurnCompleteInput } from 'claude-code'
+import type { EngineInterface, PluginState, Register, SessionRateLimit, SessionState, ToolCallResult, TurnCompleteInput } from 'claude-code'
 
 import type { Activity } from './activity'
 import { Bubbles, StepText } from './bubbles'
 import { commandFailed, commandIn, commandOnlyAtMac, commandRan, commandRefused, isOnlyAtMac, isRefused, outputOf, RELOAD, reloadSent } from './commands'
-import { CARD_TOOLS, cardNote, deviceId, offersToKeep, type Card } from './cards'
+import { CARD_TOOLS, cardDraft, deviceId, offersToKeep, willLook, type Card, type CardStage } from './cards'
 import { failedNote, finished, limitEnd, notTaken, refused, stoppedOnMac } from './endings'
-import { cancelRequest, era, isOpen, newId, rest, runLong, sendFiles, sendMessage, service, waitUntilClosed, WAIT_MS, type Closed, type Commands, type Draft, type Failure, type InboxMessage, type Reply } from './era'
+import { cancelRequest, era, isOpen, isUnknownCommand, newId, rest, runLong, sendFiles, sendMessage, service, waitUntilClosed, WAIT_MS, type Closed, type Commands, type Draft, type Failure, type InboxMessage, type Outcome, type Reply } from './era'
 import { language, languageIn, languageBefore, speak, tx, type Language } from './language'
 import { Live } from './live'
 import { Prompts } from './prompts'
 import { sessionOf, type Session } from './session'
 import { seenIn, type Seen } from './showing'
+import { ACTIONS, APP_SIMULATOR, canSteer, deviceIn, deviceMeant, forgetYes, grant, granted, isGranted, latestDevice, noteAsked, OUR_SIMULATOR, steer, wasAsked, writtenIn, type Device, type Unclear } from './simulator'
 import { carryOut, changeIn, ultracodeIn, type Tuning, type TuningOrder } from './tuning'
-import { absolutePaths, callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
+import { absolutePaths, callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, simulatorDraft, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
 import {
   answerTo,
+  askedAgain,
   asPrompt,
   CALL_USER,
   callResult,
@@ -33,7 +35,11 @@ import {
   newLanguage,
   noFilesSent,
   noLive,
+  noOtherWay,
+  NO_PICTURE,
   notHere,
+  notPossible,
+  notSteered,
   NOW_ON_PHONE,
   refusedByService,
   rule,
@@ -41,8 +47,15 @@ import {
   ruleForAgents,
   SEND_FILES,
   SHOW_LIVE,
+  SIMULATOR,
+  simulatorResult,
+  simulatorTitle,
+  STEERING_AWAY,
+  STEERING_UNKNOWN,
   TYPED_INSTEAD,
   ULTRACODE,
+  useOurs,
+  withoutCard,
   wroteInstead,
   wroteUnclear,
   wroteWhileBusy,
@@ -70,6 +83,7 @@ type Dialog = {
   agentId?: string
   tool: string
   input: Record<string, unknown>
+  simulator?: Device
   requestId?: string
   end: (how: Closed, by?: 'chat') => boolean
 }
@@ -84,8 +98,24 @@ let answered: (Card & { agentId?: string; at: number; isTold?: true })[] = []
 let dialogsEndedAt = 0
 /** Calls whose yes from the phone had no effect. Asking for it again would be a promise that cannot be kept. */
 const onlyHere = new Set<string>()
-/** Cards of running tools that the phone has been told about. */
-const openCards = new Set<{ isMain: boolean }>()
+/** What the phone was asked about a card of this call. `isOver`: the card is gone. */
+type Ring = { card: Card; device?: Device; requestId?: string; isOver?: true }
+/** A tool call from its beginning, also while it waits for a permission. `leave` ends it with a text for Claude; what runs beneath is stopped. */
+type ToolCall = Pick<Card, 'tool' | 'input'> & { id: string; isMain: boolean; agentId?: string; ring?: Ring; leave: (words: string) => void }
+const toolCalls = new Map<string, ToolCall>()
+/** Calls that hold a card open while they run, as far as the phone has been told. */
+const openCards = new Set<ToolCall>()
+/** A dialog's request on the phone. Those about one simulator share it: `waiting` counts them. */
+type Ask = { requestId?: string; isOver?: true; waiting: number; isAnswered?: true; endedHere?: { by?: 'chat' } }
+const simulatorAsks = new Map<string, Ask>()
+/** Calls of our simulator tool that a person was asked about. When one begins, they have said yes. */
+const askedCalls = new Set<string>()
+/** What the app's simulator tool has worked for, as the calls name it. No card can be open for these. */
+const worksInApp = new Set<string>()
+const namedInApp = (input: Record<string, unknown>) => JSON.stringify([input.udid, input.device])
+/** A call of the app's simulator tool that takes longer than this probably waits for a card. */
+const STUCK_MS = 25_000
+const STUCK_STARTING_MS = 70_000
 /** The form or sign-in of an MCP server that is open now. */
 let openForm: { server: string; message: string } | undefined
 const WINDOW_GRACE_MS = 2_000
@@ -131,7 +161,8 @@ type Message = Pick<Commands['message'][0], 'text' | 'isLast' | 'isNote' | 'isUr
 let session: (Session & {
   report: (activity: Activity) => Promise<boolean>
   send: (messages: Message[]) => void
-  takeBack: (requestId: string) => void
+  takeBack: (requestId: string, reason?: 'resolvedLocally' | 'cancelled', by?: 'chat') => void
+  ringAboutCard: (call: ToolCall, card: Card, stage: CardStage) => void
   listen: () => void
   lookAtWindow: () => void
   lookAtBackground: () => void
@@ -317,7 +348,7 @@ function showStatus($: EngineInterface) {
 
 async function start($: EngineInterface) {
   const isNew = tools === undefined
-  tools ??= await Promise.all([$.tool.register({ ...CALL_USER, title: callTitle() }), $.tool.register({ ...SEND_FILES, title: filesTitle() }), $.tool.register({ ...SHOW_LIVE, title: liveTitle() })])
+  tools ??= await Promise.all([$.tool.register({ ...CALL_USER, title: callTitle() }), $.tool.register({ ...SEND_FILES, title: filesTitle() }), $.tool.register({ ...SHOW_LIVE, title: liveTitle() }), $.tool.register({ ...SIMULATOR, title: simulatorTitle() })])
   showStatus($)
   if (isNew) {
     isPhoneHere = (await $.state.get(ON_PHONE)).value === true
@@ -353,6 +384,8 @@ async function stop($: EngineInterface) {
   limit = undefined
   inBackground = []
   live.doing.end('limited', 'stopped', 'background')
+  askedCalls.clear()
+  worksInApp.clear()
   openWindow = undefined
   answered = []
   unanswered = undefined
@@ -398,6 +431,7 @@ async function turnOff($: EngineInterface) {
   await $.state.set(IS_ON, false, { lasts: 'transcript' })
   await $.state.set(STOPPED, null)
   await $.state.set(ENDED, null)
+  await forgetYes($)
   await session?.keepLimit(null)
   await setOnPhone($, false)
   await stop($)
@@ -556,6 +590,7 @@ async function listen($: EngineInterface) {
           await rests()
           if (signal.aborted) return
           service.isOld = false
+          service.canSteer = undefined
         } while ((await announce($, { enabled: true, online: true }, sessionId)).failure !== undefined)
         saidUnreachable = false
         live.reporter.again()
@@ -619,19 +654,27 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
   const isStoppedOpen = Boolean(open)
   // The session is blocked in a call or a dialog and could not read the message otherwise.
   const calls = [...openCalls.values()].filter(call => call.isMain)
-  const dialogs = [...openDialogs].filter(dialog => dialog.agentId === undefined)
+  // Several dialogs can share one request.
+  const dialogs = [...openDialogs].filter((dialog, i, all) => dialog.agentId === undefined && (dialog.requestId === undefined || all.findIndex(d => d.requestId === dialog.requestId) === i))
+  const cards = [...toolCalls.values()].filter(c => c.ring?.requestId !== undefined)
+  const mainCards = cards.filter(c => c.isMain)
   // The message answers what it names, or the only thing that waits.
-  const isOnlyOne = message.requestId === undefined && !isSaid && !isStoppedOpen && calls.length + dialogs.length === 1
+  const isOnlyOne = message.requestId === undefined && !isSaid && !isStoppedOpen && calls.length + dialogs.length + mainCards.length === 1
   const dialog = [...openDialogs].find(d => d.requestId !== undefined && d.requestId === message.requestId) ?? (isOnlyOne ? dialogs[0] : undefined)
   const call = openCalls.get(message.requestId ?? '') ?? (isOnlyOne ? calls[0] : undefined)
+  const card = cards.find(c => c.ring?.requestId === message.requestId) ?? (isOnlyOne ? mainCards[0] : undefined)
+  const outcome = { verdict: 'instruct', text: message.text, spoken: false } as const
   const isTaken = dialog
-    ? dialog.end({ status: 'decided', outcome: { verdict: 'instruct', text: message.text, spoken: false } }, 'chat')
-    : call
-      ? call.endHere(wroteInstead(message.text), 'chat')
-      : !isSaid && calls.map(c => c.endHere(wroteUnclear(message.text), 'chat')).includes(true)
+    ? [...openDialogs].filter(d => d === dialog || (d.requestId !== undefined && d.requestId === dialog.requestId)).map(d => d.end({ status: 'decided', outcome }, 'chat')).includes(true)
+    : card
+      ? leaveCard(card, outcome, 'chat')
+      : call
+        ? call.endHere(wroteInstead(message.text), 'chat')
+        : !isSaid && calls.map(c => c.endHere(wroteUnclear(message.text), 'chat')).includes(true)
   if (isTaken) {
-    if (!dialog?.agentId) lastSaid = message.text
-    await prompts.addToTool({ ...prompt, agentId: dialog?.agentId })
+    const agentId = dialog ? dialog.agentId : card?.agentId
+    if (!agentId) lastSaid = message.text
+    await prompts.addToTool({ ...prompt, agentId })
     return true
   }
 
@@ -746,8 +789,6 @@ function showRefusal(isRefusing: boolean) {
 }
 
 // ---- What the session does, for the phone
-
-const isUnknownCommand = (reason = '') => /^(Bilinmeyen komut|Unknown command|(Kullanım|Usage): era plugin)/.test(reason)
 
 /** Tells whether the service knows it now. */
 async function report($: EngineInterface, activity: Activity): Promise<boolean> {
@@ -1022,7 +1063,11 @@ async function tellAboutWindow($: EngineInterface) {
     if (card.isTold || Date.now() < card.at + WINDOW_GRACE_MS) continue
     card.isTold = watched.isTold = true
     if (isOfServer(card.tool)) onlyHere.add(callKey(card))
-    void tellAboutCard($, card, 'allowed').catch(() => undefined)
+    const isIt = (call: ToolCall) => !call.ring && call.agentId === card.agentId && callKey(call) === callKey(card)
+    // A hook of somebody else can have changed the arguments in between.
+    const isLike = (call: ToolCall) => !call.ring && call.agentId === card.agentId && call.tool === card.tool
+    const call = [...toolCalls.values()].find(isIt) ?? [...toolCalls.values()].find(isLike)
+    if (call) session?.ringAboutCard(call, card, 'allowed')
   }
   const left = dialogsEndedAt + WINDOW_GRACE_MS - Date.now()
   if (left > 0) return lookAtWindow(left)
@@ -1049,16 +1094,125 @@ const isOfServer = (tool: string) => tool.startsWith('mcp__')
 /** `tool.run` has these beside the arguments of the tool. */
 const ENVELOPE = ['tool', 'tool_use_id', 'agentId', 'requestMeta']
 /** The same for a call when it asks and when it begins. */
-const callKey = ({ tool, input }: Card) =>
+const callKey = ({ tool, input }: Pick<Card, 'tool' | 'input'>) =>
   JSON.stringify([tool, tool === 'Bash' ? input.command : Object.entries(input).filter(([key]) => !ENVELOPE.includes(key)).sort(([a], [b]) => (a < b ? -1 : 1))])
 
-/** One line in the chat, with a sound. It does not ring: there is nothing to answer on the phone. What waits, the phone shows until it is over. */
-async function tellAboutCard($: EngineInterface, card: Card, how: Parameters<typeof cardNote>[1]) {
+const argumentsOf = (e: object): Record<string, unknown> => Object.fromEntries(Object.entries(e).filter(([key]) => !ENVELOPE.includes(key)))
+
+/** The types lose `e` in a hook with this much in it. */
+const agentOf = (e: object) => (e as { agentId?: string }).agentId
+
+/** People know a simulator by its name, not by its number. */
+async function withDeviceName($: EngineInterface, card: Card): Promise<Card> {
   const id = deviceId(card.input)
   const plist = id && `${await $.env.get('HOME')}/Library/Developer/CoreSimulator/Devices/${id.toUpperCase()}/device.plist`
   const found = plist ? await $.process.run(['/usr/bin/plutil', '-extract', 'name', 'raw', plist], { timeoutMs: 1_000 }).catch(() => undefined) : undefined
-  const device = found?.exitCode === 0 ? found.stdout.trim() : undefined
-  session?.send([{ text: cardNote(device ? { ...card, input: { ...card.input, device } } : card, how, isTerminal), isNote: true, isUrgent: true }])
+  return found?.exitCode === 0 ? { ...card, input: { ...card.input, device: found.stdout.trim() } } : card
+}
+
+/** The phone cannot settle the card, but the user can say there that Claude shall go on without it. */
+async function ringAboutCard($: EngineInterface, call: ToolCall, card: Card, stage: CardStage) {
+  if (call.ring) return
+  const ring: Ring = (call.ring = { card })
+  if (card.tool === APP_SIMULATOR) {
+    ring.device = await deviceOfApp($, card.input)
+    // They have said yes to it on the phone: ours can do it.
+    if (ring.device && (await isGranted($, ring.device)) && (await canSteer($))) return ring.isOver ? undefined : call.leave(useOurs(ring.device))
+    if (ring.device) await noteAsked($, ring.device)
+  }
+  const draft = cardDraft(await withDeviceName($, card), stage, isTerminal)
+  const requestId = (await createRequest($, draft, () => ring.isOver === true)).value?.requestId
+  if (requestId === undefined) return
+  if (ring.isOver) return void cancelRequest($, requestId, 'resolvedLocally')
+  ring.requestId = requestId
+  const closed = await waitUntilClosed($, requestId, true)
+  if (closed.status === 'lost') void cancelRequest($, requestId, 'cancelled')
+  if (ring.isOver) return
+  ring.requestId = undefined
+  if (closed.status !== 'decided') return
+  await nowOnPhone($)
+  const { outcome } = closed
+  if (!willLook(outcome)) return void leaveCard(call, outcome)
+  // Whatever they said beside "I'll look" reaches Claude after the card.
+  if (!outcome.text?.trim()) return
+  const words = wroteWhileBusy(answerTo(draft.prompt, outcome.text))
+  await prompts.add({ id: `card:${requestId}`, now: words, later: words, at: Date.now(), isOwn: true })
+}
+
+/** Claude goes on without the card. Tells whether the call still waited for it. */
+function leaveCard(call: ToolCall, outcome: Outcome, by?: 'chat') {
+  const { ring } = call
+  const words = ring && withoutCard(call.tool, outcome, call.tool === APP_SIMULATOR ? (ring.device?.name ?? '?') : undefined)
+  if (words === undefined) return false
+  endRing(call, by)
+  call.leave(words)
+  return true
+}
+
+/** The card is gone: answered at the Mac, or given up. */
+function endRing(call: ToolCall | undefined, by?: 'chat') {
+  const ring = call?.ring
+  if (!call || !ring) return
+  ring.isOver = true
+  call.ring = undefined
+  if (ring.requestId !== undefined) session?.takeBack(ring.requestId, 'resolvedLocally', by)
+}
+
+/** Runs a tool that may open a card of its own meanwhile, and rings when it takes longer than `ms`. */
+async function besideCard<T>(id: string, card: Card, stage: CardStage, ms: number, run: () => Promise<T>): Promise<T> {
+  const call = toolCalls.get(id)
+  const timer = call && session?.after(ms, () => {
+    if (tools === undefined) return
+    openCards.add(call)
+    session?.ringAboutCard(call, card, stage)
+    showWaiting()
+  })
+  try {
+    return await run()
+  } finally {
+    timer?.cancel()
+    if (call) openCards.delete(call)
+    endRing(call)
+    showWaiting()
+  }
+}
+
+// ---- Simulators
+
+/** The one that a call of the app's tool means. Undefined: it is not plain. */
+async function deviceOfApp($: EngineInterface, input: Record<string, unknown>) {
+  const meant = await deviceMeant($, input, await latestDevice($))
+  return 'problem' in meant ? undefined : meant
+}
+
+/** The simulator that a permission is about, when a yes on the phone can be of use for it. */
+async function simulatorAskedFor($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<Device | Unclear | undefined> {
+  if (tool === OUR_SIMULATOR) return deviceIn(input) ?? { problem: STEERING_AWAY }
+  // To close the app's panel moves nothing.
+  if (tool !== APP_SIMULATOR || input.action === 'detach' || !(await canSteer($))) return undefined
+  const meant = await deviceMeant($, input, await latestDevice($))
+  return 'problem' in meant && meant.isBlind ? undefined : meant
+}
+
+const askedAs = (input: Record<string, unknown>, agentId = '') => `${agentId} ${callKey({ tool: OUR_SIMULATOR, input })}`
+
+/** Waits until another dialog has put the same question on the phone. */
+async function requestOf($: EngineInterface, ask: Ask, isSettled: () => boolean) {
+  while (ask.requestId === undefined && !ask.isOver && !isSettled()) await runLong($, ['/bin/sleep', '0.3']).catch(() => undefined)
+  return ask.requestId
+}
+
+/**
+ * Learns from a call of the app's tool whether its card was refused. How the app says so is not known, so until the tool has worked once,
+ * every failure counts as a no. At worst the user is asked for ours where their mode would not have asked.
+ */
+async function learnFromApp($: EngineInterface, input: Record<string, unknown>, ran: ToolCallResult) {
+  const named = namedInApp(input)
+  // To close the app's panel needs no card, so it tells nothing.
+  if (input.action === 'detach' || worksInApp.has(named)) return
+  if (ran.isError !== true && ran.deny === undefined) return void worksInApp.add(named)
+  const device = await deviceOfApp($, input)
+  if (device) await noteAsked($, device)
 }
 
 function closeWindow($: EngineInterface) {
@@ -1078,7 +1232,8 @@ export const register: Register = on => {
       ...sessionOf($),
       report: activity => report($, activity),
       send: messages => send($, messages),
-      takeBack: requestId => void cancelRequest($, requestId, 'cancelled'),
+      takeBack: (requestId, reason = 'cancelled', by) => void cancelRequest($, requestId, reason, by),
+      ringAboutCard: (call, card, stage) => void ringAboutCard($, call, card, stage).catch(() => undefined),
       listen: () => void listen($).catch(() => undefined),
       lookAtWindow: () => void tellAboutWindow($).catch(() => undefined),
       lookAtBackground: () => void lookAtBackground($),
@@ -1138,7 +1293,7 @@ export const register: Register = on => {
       await Promise.all([goodbye, service.isOld && era($, 'cancel', { sessionId: e.sessionId, reason: 'cancelled' })])
     }
     // After /clear and /resume the process goes on with another conversation.
-    if (e.reason === 'clear' || e.reason === 'resume') await Promise.all([stop($), prompts.clear()])
+    if (e.reason === 'clear' || e.reason === 'resume') await Promise.all([stop($), prompts.clear(), forgetYes($)])
     return next(e)
   })
 
@@ -1213,14 +1368,20 @@ export const register: Register = on => {
   })
 
   // Answered at tool.call, ahead of the permission check: calling the user must not need the user's permission.
-  // Only listens.
+  // Listens, and ends a call that a card at the Mac holds up once the user wants that.
   on('tool.call', async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e)
-    live.callBegan(e.tool_use_id, e.tool)
+    const isMain = e.agentId === undefined
+    let leave: ToolCall['leave'] = () => undefined
+    const left = new Promise<ToolCallResult>(resolve => (leave = deny => resolve({ deny })))
+    const call: ToolCall = { id: e.tool_use_id, tool: e.tool, input: argumentsOf(e), isMain, agentId: e.agentId, leave }
+    if (tools !== undefined) toolCalls.set(call.id, call)
+    if (isMain) live.callBegan(call.id, call.tool)
     try {
-      return await next(e)
+      return await Promise.race([next(e), left])
     } finally {
-      live.callEnded(e.tool_use_id, e.tool)
+      endRing(call)
+      toolCalls.delete(call.id)
+      if (isMain) live.callEnded(call.id, call.tool)
     }
   })
 
@@ -1323,17 +1484,64 @@ export const register: Register = on => {
     return value ? { result: liveResult(wanted, value, !simulator) } : { deny: isUnknownCommand(reason) ? LIVE_UNKNOWN : noLive(reason) }
   }).catch(() => ({ deny: noLive() }))
 
+  // From here on the call names the simulator, so that everybody is asked about the one that is moved.
+  on('tool.call', { tool: OUR_SIMULATOR }, async ($, e, next) => {
+    const input = argumentsOf(e)
+    if (!ACTIONS.some(action => action === input.action)) return { deny: notPossible(input.action) }
+    const isPossible = await canSteer($)
+    if (!isPossible) return { deny: isPossible === undefined ? STEERING_AWAY : STEERING_UNKNOWN }
+    if (input.action === 'list') return next(e)
+    const device = await deviceMeant($, input, await latestDevice($))
+    if ('problem' in device) return { deny: device.problem }
+    const named = { ...(e as object), ...writtenIn(device) }
+    const asked = askedAs(argumentsOf(named), agentOf(e))
+    const call = toolCalls.get((e as { tool_use_id: string }).tool_use_id)
+    if (call) call.input = argumentsOf(named)
+    try {
+      return await next(named as never)
+    } finally {
+      // Refused at the Mac: that it was asked about must not count as a yes for a later call. The same call can wait a second time beside this one.
+      if (![...toolCalls.values()].some(other => other !== call && other.tool === OUR_SIMULATOR && askedAs(other.input, other.agentId) === asked)) askedCalls.delete(asked)
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: STEERING_AWAY }))
+
+  // A yes of the user lets it run in every mode, and so does nothing else once they were asked: neither a mode nor a rule.
+  on('tool.check', { tool: OUR_SIMULATOR }, async ($, e, next) => {
+    const beneath = await next(e)
+    if (beneath.decision === 'deny') return beneath
+    const input = (e.input ?? {}) as Record<string, unknown>
+    // The names of the simulators only.
+    if (input.action === 'list') return { decision: 'allow' }
+    const device = deviceIn(input)
+    if (!device) return { decision: 'ask' }
+    if (await isGranted($, device)) return { decision: 'allow' }
+    return (await wasAsked($, device)) ? { decision: 'ask', reason: askedAgain(device.name) } : beneath
+  }).catch(() => ({ decision: 'ask' }))
+
   on('classic.PermissionRequest', async ($, e, next) => {
     const beneath = await next(e)
     if (beneath.decision !== undefined || !(await isOn($))) return beneath
     const input = (e.tool_input ?? {}) as Record<string, unknown>
     if (isPhonePicture(e.tool_name, input, await $.env.get('HOME'))) return { ...beneath, decision: { behavior: 'allow' } }
     const card: Card = { tool: e.tool_name, input, isKept: offersToKeep(e.tool_name, e.permission_suggestions) }
-    if (onlyHere.has(callKey(card))) {
+    const isOurs = e.tool_name === OUR_SIMULATOR
+    const meant = await simulatorAskedFor($, e.tool_name, input)
+    // Nobody can say yes or no to a simulator that has no name yet, and Claude can give it at once.
+    if (meant && 'problem' in meant) return { ...beneath, decision: { behavior: 'deny', message: meant.problem } }
+    const simulator = meant
+    const sessionId = await $.session.id()
+    const allowed = (device: Device, outcome?: Outcome) => (isOurs ? { behavior: 'allow' as const } : { behavior: 'deny' as const, message: useOurs(device, outcome) })
+    const asked = isOurs ? askedAs(input, e.agent_id) : undefined
+    if (simulator) {
+      await noteAsked($, simulator)
+      if (await isGranted($, simulator)) return { ...beneath, decision: allowed(simulator) }
+      if (asked) askedCalls.add(asked)
+    }
+    // The last time the yes from the phone had no effect.
+    const isKnown = !simulator && onlyHere.has(callKey(card))
+    if (isKnown) {
       openWindow ??= {}
       openWindow.isTold = true
-      void tellAboutCard($, card, 'known').catch(() => undefined)
-      return beneath
     }
     // An answer in the dialog does not abort this hook: the hooks below tell of it, maybe before the request exists.
     let isEndedHere = false
@@ -1348,12 +1556,19 @@ export const register: Register = on => {
         return true
       }
     })
-    const dialog: Dialog = { agentId: e.agent_id, tool: e.tool_name, input, end }
+    const dialog: Dialog = { agentId: e.agent_id, tool: e.tool_name, input, simulator, end }
     openDialogs.add(dialog)
     showWaiting()
+    const before = simulator && simulatorAsks.get(simulator.id)
+    const ask: Ask = before ?? { waiting: 0 }
+    ask.waiting += 1
+    if (simulator) simulatorAsks.set(simulator.id, ask)
     try {
-      const requestId = (await createRequest($, permissionDraft(e.tool_name, input), () => isEndedHere)).value?.requestId
+      const draft = isKnown ? cardDraft(await withDeviceName($, card), 'known', isTerminal) : simulator ? simulatorDraft(simulator.name) : permissionDraft(e.tool_name, input)
+      const shared = before && (await requestOf($, before, () => isEndedHere))
+      const requestId = shared ?? (await createRequest($, draft, () => isEndedHere)).value?.requestId
       if (requestId === undefined) return beneath
+      ask.requestId = requestId
       dialog.requestId = requestId
       if (isTerminal && e.agent_id !== undefined) {
         $.ui.log(tx('A subagent needs a permission, and the question is on your phone. To answer it here: /callme here', 'Bir alt ajan izin istiyor, soru telefonunda. Buradan cevaplamak için: /callme burada'))
@@ -1361,15 +1576,34 @@ export const register: Register = on => {
       const closed = await Promise.race([waitUntilClosed($, requestId), ended, whenAborted(next.signal)])
       const wasEndedHere = isEndedHere
       isEndedHere = true
-      if (wasEndedHere || closed === 'aborted' || closed.status === 'lost') void cancelRequest($, requestId, 'resolvedLocally', endedBy)
+      if (wasEndedHere || closed === 'aborted' || closed.status === 'lost') ask.endedHere = { by: endedBy }
       if (closed === 'aborted' || closed.status !== 'decided') return beneath
-      await nowOnPhone($)
+      if (!wasEndedHere) ask.isAnswered = true
+      if (!wasEndedHere || endedBy) await nowOnPhone($)
+      if (isKnown) {
+        const message = withoutCard(e.tool_name, closed.outcome)
+        return message === undefined ? beneath : { ...beneath, decision: { behavior: 'deny', message } }
+      }
       const decision = permissionDecision(e.tool_name, input, closed.outcome)
       if (!decision) return beneath
+      if (simulator && decision.behavior === 'allow') {
+        // Another session by now, or calls are off: nobody has said yes to that.
+        if (!(await grant($, simulator, sessionId))) return beneath
+        return { ...beneath, decision: allowed(simulator, closed.outcome) }
+      }
+      if (simulator && decision.behavior === 'deny') {
+        if (asked) askedCalls.delete(asked)
+        return { ...beneath, decision: { behavior: 'deny', message: `${decision.message}\n${noOtherWay(simulator.name)}` } }
+      }
       // A no always counts.
       if (decision.behavior === 'allow' && (card.tool === 'Bash' || isOfServer(card.tool))) answered.push({ ...card, agentId: e.agent_id, at: Date.now() })
       return { ...beneath, decision }
     } finally {
+      ask.isOver = true
+      ask.waiting -= 1
+      // Another dialog may still wait for the same answer.
+      if (ask.waiting === 0 && ask.endedHere && !ask.isAnswered && ask.requestId !== undefined) void cancelRequest($, ask.requestId, 'resolvedLocally', ask.endedHere.by)
+      if (simulator && simulatorAsks.get(simulator.id) === ask) simulatorAsks.delete(simulator.id)
       openDialogs.delete(dialog)
       dialogsEndedAt = Date.now()
       lookAtWindow(WINDOW_GRACE_MS)
@@ -1424,6 +1658,8 @@ export const register: Register = on => {
   // While one dialog stays open, session.state does not tell that another one was answered.
   on('tool.run', { tool: /^(Bash|mcp__.+)$/ }, async ($, e, next) => {
     const key = callKey({ tool: e.tool, input: e as unknown as Card['input'] })
+    // Whatever held it up before it began has been answered.
+    endRing(toolCalls.get(e.tool_use_id))
     const begun = answered.find(a => a.agentId === e.agentId && callKey(a) === key)
     if (begun) answered = answered.filter(a => a !== begun)
     else endDialogs(e.agentId, dialog => callKey(dialog) === key)
@@ -1433,21 +1669,46 @@ export const register: Register = on => {
   // These ask with a card of their own while they run, and the session only looks busy.
   on('tool.run', { tool: CARD_TOOLS }, async ($, e, next) => {
     if (tools === undefined) return next(e)
-    const card = { isMain: e.agentId === undefined }
-    const timer = session?.after(WINDOW_GRACE_MS, () => {
-      if (tools === undefined) return
-      openCards.add(card)
-      void tellAboutCard($, { tool: e.tool, input: e as unknown as Record<string, unknown> }, 'running').catch(() => undefined)
-      showWaiting()
-    })
-    try {
-      return await next(e)
-    } finally {
-      timer?.cancel()
-      openCards.delete(card)
-      showWaiting()
-    }
+    return besideCard(e.tool_use_id, { tool: e.tool, input: argumentsOf(e) }, 'running', WINDOW_GRACE_MS, () => next(e))
   })
+
+  // Without a permission dialog of Claude Code nothing tells that the app asks: the call only hangs.
+  on('tool.run', { tool: APP_SIMULATOR }, async ($, e, next) => {
+    if (tools === undefined) return next(e)
+    const input = argumentsOf(e)
+    const card = { tool: e.tool, input, isKept: true }
+    const isStarting = input.action === 'attach' || input.action === 'launch'
+    const ran = worksInApp.has(namedInApp(input)) ? await next(e) : await besideCard(e.tool_use_id, card, 'probable', isStarting ? STUCK_STARTING_MS : STUCK_MS, () => next(e))
+    await learnFromApp($, input, ran).catch(() => undefined)
+    return ran
+  })
+
+  on('tool.run', { tool: OUR_SIMULATOR }, async ($, e, next) => {
+    const input = argumentsOf(e)
+    const device = deviceIn(input)
+    if (!device && input.action !== 'list') return { deny: STEERING_AWAY }
+    if (device && input.action !== 'list') {
+      const sessionId = await $.session.id()
+      const before = await granted($)
+      if (askedCalls.delete(askedAs(input, agentOf(e)))) {
+        await grant($, device, sessionId)
+        // The same question may still be open for another call.
+        for (const dialog of openDialogs) if (dialog.simulator?.id === device.id) dialog.end({ status: 'decided', outcome: { verdict: 'allow', spoken: false } })
+      } else if (before.some(({ id }) => id === device.id)) {
+        if (before.at(-1)?.id !== device.id) await grant($, device, sessionId)
+      } else if (await wasAsked($, device)) return { deny: noOtherWay(device.name) }
+    }
+    const { value, failure, reason } = await steer($, input, device, next.signal)
+    if (isUnknownCommand(reason)) service.canSteer = false
+    if (value === undefined) return { deny: isUnknownCommand(reason) ? STEERING_UNKNOWN : failure === 'down' || failure === 'missing' ? STEERING_AWAY : notSteered(reason) }
+    const picture = value.image ? await $.fs.read(value.image, { as: 'bytes' }).catch(() => undefined) : undefined
+    const said = [simulatorResult(value, picture !== undefined), value.image && !picture ? NO_PICTURE : ''].filter(Boolean).join('\n')
+    if (value.problem && !value.text && !picture) return { deny: said }
+    return {
+      result: said,
+      content: [{ type: 'text', text: said }, ...(picture ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: picture.base64 } }] : [])],
+    }
+  }).catch(() => ({ deny: notSteered() }))
 
   on('classic.PostToolUse', async ($, e, next) => {
     // A simulator or page that the session uses can be shown without Claude naming it. Nobody waits for it, and nobody hears when it does not work.

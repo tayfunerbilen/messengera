@@ -66,8 +66,8 @@ export function seenIn(tool: string, input: Input, response: unknown): Seen | un
   if (tool === 'Bash') return /simctl|xcodebuild/.test(text(input.command)) ? seenInCommand(text(input.command)) : undefined
   const browser = /^mcp__.*(?:browser|chrome|playwright).*__(preview_start|browser_batch|(?:browser_)?navigate)$/i.exec(tool)?.[1]
   if (browser) return seenInBrowser(browser, input, response)
-  if (!/^mcp__.*simulator.*__control$/i.test(tool) || !['attach', 'launch'].includes(text(input.action))) return undefined
-  let device = text(input.device) || text(input.udid)
+  if (!/^mcp__(.*simulator.*__control|callme__simulator)$/i.test(tool) || !['attach', 'boot', 'launch'].includes(text(input.action))) return undefined
+  let device = text(input.udid) || text(input.device)
   if (!device) {
     const named = new Set((JSON.stringify(response ?? '').match(UUIDS) ?? []).map(id => id.toUpperCase()))
     if (named.size !== 1) return undefined

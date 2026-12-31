@@ -7,14 +7,14 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
              "refused": {"name.ext": reason}, "convert": seconds until files are prepared,
              "automatic": new conversations come to the phone by themselves,
              "language": that of the phone, "en" or "tr"; without it the reply names none, like an older service,
-             "old": a service that knows neither `activity` nor `files` nor ids of the plugin,
+             "old": a service that knows neither `activity` nor `files` nor `simulator` nor ids of the plugin,
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
 answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
 inbox/<messageId>.json   {"text", "requestId"?, "urgent"?}   a chat message from the phone, or {"tuning": {...}}: a choice of the model, handed out once
 log.jsonl                every command with its input, written when it starts
 """
-import json, os, sys, time, uuid
+import base64, json, os, sys, time, uuid
 
 ROOT = os.environ["FAKE_ERA_DIR"]
 path = lambda *parts: os.path.join(ROOT, *parts)
@@ -90,6 +90,9 @@ def is_turn(what, command):
         return False
     write(path(what + ".json"), {**used, command: used.get(command, 0) + 1})
     return True
+
+
+PICTURE = "/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAQAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAPDw8PDw8aDw8aJBoaGiQxJCQkJDE+MTExMTE+Sz4+Pj4+PktLS0tLS0tLWlpaWlpaaWlpaWl2dnZ2dnZ2dnZ2/9sAQwESExMeHB40HBw0e1RFVHt7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7e3t7/90ABAAB/9oADAMBAAIRAxEAPwCKiiivXPEP/9k="
 
 
 def main():
@@ -181,6 +184,17 @@ def main():
             fail("Bilinmeyen komut: plugin.live")
         name = data.get("url") or (data["simulators"] or [None])[-1]
         return {"state": "ready", "name": name, "isPossible": True} if name else {"state": "unknown", "isPossible": True}
+    if command == "simulator":
+        if script().get("old"):
+            fail("Bilinmeyen komut: plugin.simulator")
+        if data["action"] == "list":
+            return {"text": "Era Kasa (running), Era Raf"}
+        reply = {"device": {"udid": data["device"], "name": "Era Kasa"}, "width": 8, "height": 16}
+        if data["action"] != "screenshot":
+            return {**reply, "text": "Sent."}
+        with open(path("screen.jpg"), "wb") as f:
+            f.write(base64.b64decode(PICTURE))
+        return {**reply, "image": path("screen.jpg")}
     if command == "ack":
         if (data["delivered"] or data.get("reason")) and os.path.exists(path("inbox", data["messageId"] + ".json")):
             os.remove(path("inbox", data["messageId"] + ".json"))

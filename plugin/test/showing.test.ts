@@ -22,6 +22,7 @@ describe('the simulator or page that a session has touched', () => {
     ['the simulator tool', CONTROL, { action: 'launch', device: A, bundle_id: 'com.example.app' }, {}, { simulators: [A], isSure: true, app: 'com.example.app' }],
     ['its answer', CONTROL, { action: 'attach' }, [{ type: 'text', text: `Attached to iPhone (${A})` }], { simulators: [A], isSure: true }],
     ['several in the answer', CONTROL, { action: 'attach' }, `${A} ${B}`, undefined],
+    ['our own tool', 'mcp__callme__simulator', { action: 'launch', device: 'Era Ses', udid: A, bundle_id: 'com.example.app' }, {}, { simulators: [A], isSure: true, app: 'com.example.app' }],
     ['a tap', CONTROL, { action: 'tap', device: A }, {}, undefined],
     ['a dev server', PREVIEW, { name: 'web' }, [{ type: 'text', text: '{\n  "serverId": "x",\n  "port": 5173,\n  "name": "web"\n}\nServer started on port 5173. Opened tab "seed" at http://localhost:5173' }], { simulators: [], url: 'http://localhost:5173/', isSure: true }],
     ['one that did not start', PREVIEW, { name: 'web' }, 'The dev server exited during startup on port 5173', undefined],
@@ -37,6 +38,7 @@ describe('the simulator or page that a session has touched', () => {
 
 test('Claude knows about it, and when no longer', () => {
   for (const text of [rule(), ruleForAgents(), RULE_OFF]) expect(text).toContain('mcp__callme__show_live')
+  for (const text of [rule(), ruleForAgents(), RULE_OFF]) expect(text).toContain('mcp__callme__simulator')
   expect(callDraft({ summary: 'a', question: 'b?', live: true }, '/w').live).toBe(true)
   expect(callDraft({ summary: 'a', question: 'b?' }, '/w')).not.toHaveProperty('live')
 })

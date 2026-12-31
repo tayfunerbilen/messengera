@@ -8,7 +8,7 @@ from harness import HERE, PLUGIN, DesktopSession, Session, mock
 MANUAL = ("--permission-mode", "manual")
 BYPASS = ("--permission-mode", "bypassPermissions")
 FORM = (*BYPASS, "--mcp-config", json.dumps({"mcpServers": {"form": {"command": "python3", "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "form-server.py")]}}}))
-SERVERS = ("--mcp-config", json.dumps({"mcpServers": {name: {"command": "python3", "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "form-server.py")]} for name in ("shop", "ccd_directory")}}))
+SERVERS = ("--mcp-config", json.dumps({"mcpServers": {name: {"command": "python3", "args": [os.path.join(os.path.dirname(os.path.abspath(__file__)), "form-server.py")]} for name in ("shop", "ccd_directory", "Claude_Code_iOS_Simulator")}}))
 PAY = {"tool": "mcp__shop__pay_now", "input": {"device": "Era Kasa"}}
 LOOK = {"tool": "mcp__shop__slow_look", "input": {"path": "/tmp/rapor"}}
 SIGN_IN = mock([{"tool": "mcp__form__sign_in", "input": {}}, {"text": "tamam"}])
@@ -1290,46 +1290,60 @@ def case_a_form_closed_here_leaves_the_phone(s, args=FORM):
 
 # ---- Cards that no answer from the phone settles
 
+def card(s, n=1):
+    """The nth ringing request about a card."""
+    rid, r = request(s, n, kind="call")[n - 1]
+    assert [c["label"] for c in r["input"]["choices"]] == ["Bakacağım", "Onsuz devam et"], r["input"]
+    return rid, r
+
+
+LOOKS = {"verdict": "answer", "choiceId": "1", "choiceLabel": "Bakacağım"}
+WITHOUT = {"verdict": "answer", "choiceId": "2", "choiceLabel": "Onsuz devam et"}
+
+
 def paying(s):
     """Allows on the phone, and Claude Code asks all the same."""
     on(s)
     s.type(mock([PAY, PAY, {"text": "tamam"}]))
     s.answer(request(s, kind="permission")[0][0], {"verdict": "allow", "spoken": False})
     began = time.time()
-    line = note(s, seconds=8)
+    rid, r = card(s)
     took = time.time() - began
+    line = r["input"]["summary"]
     assert line.startswith("Onayın ulaştı ama bu kartı ") and "shop, pay now, “Era Kasa”" in line, line
-    assert took < 5, took
-    assert s.log("message")[-1]["in"]["isUrgent"] is True
+    assert took < 6, took
     phase(s, "waitingAtMac", cause="permission")
     s.pump(4)
-    assert len(s.requests()) == 1 and len(s.log("message")) == 1, "asked again, or rang"
-    assert not s.tool_results()
+    assert len(s.requests()) == 2 and not s.log("message") and not s.tool_results()
+    return rid, line
 
 
 def case_a_yes_without_effect_is_told(s, args=(*MANUAL, *SERVERS)):
-    paying(s)
-    assert "Claude Code kendisi" in note(s), note(s)
+    rid, line = paying(s)
+    assert "Claude Code Mac'inde kendisi" in line, line
     s.keys("\r")
     result(s, "DONE pay_now")
+    closed(s, rid, "resolvedLocally")
     # The same once more: the phone is not asked for a yes that counts for nothing.
-    assert "telefondan onaylanamıyor" in note(s, 2)
-    s.pump(4)
-    assert len(s.requests()) == 1 and len(s.log("message")) == 2, "asked again, or rang"
+    rid, r = card(s, 2)
+    assert r["input"]["summary"].startswith("Bu kartı Claude Code Mac'inde kendisi soruyor"), r["input"]
+    s.answer(rid, LOOKS)
+    s.pump(6)
+    assert len(s.requests()) == 3, "rang twice for one card"
     phase(s, "waitingAtMac", cause="permission")
     s.keys("\r")
     phase(s, "idle")
 
 
 def case_desktop_a_yes_without_effect_is_told(s, args=(*MANUAL, *SERVERS), desktop=True):
-    paying(s)
-    assert "Claude uygulaması kendisi" in note(s), note(s)
-    s.settle(s.dialogs()[-1])
-    result(s, "DONE pay_now")
-    assert "telefondan onaylanamıyor" in note(s, 2)
-    s.until(lambda: len(s.dialogs()) == 2, 10, "the second card")
-    s.settle(s.dialogs()[-1])
+    rid, line = paying(s)
+    assert "Claude uygulaması Mac'inde kendisi" in line, line
+    s.answer(rid, WITHOUT)
+    assert "go on without it" in result(s, "[VOICE RELAY]")
+    # At the second one Claude Code itself still asks, so a no settles that.
+    s.answer(card(s, 2)[0], {"verdict": "deny"})
     phase(s, "idle")
+    assert not any("DONE" in t for t in s.tool_results()) and len(s.requests()) == 3
 
 
 def case_a_yes_that_counts_is_not_followed_by_a_line(s):
@@ -1366,18 +1380,19 @@ def card_beside(s, verdict):
     s.answer(asked["pay_ro"], {"verdict": "allow", "spoken": False})
     s.pump(0.7)
     s.answer(asked["slow_look"], {"verdict": verdict, "spoken": False})
-    assert "shop, pay ro, “Era Kasa”" in note(s, seconds=8), note(s)
+    rid, r = card(s)
+    assert "shop, pay ro, “Era Kasa”" in r["input"]["summary"], r["input"]
     phase(s, "waitingAtMac", cause="permission")
     s.pump(3)
-    assert len(notes(s)) == 1, notes(s)
     if hasattr(s, "events"):
         s.settle(next(d for d in s.dialogs() if d["request"]["tool_name"].endswith("pay_ro")))
     else:
         s.keys("\r")
+    closed(s, rid, "resolvedLocally")
     # The ordinary one is still settled from the phone.
-    s.answer(request(s, 3)[2][0], {"verdict": "allow", "spoken": False})
+    s.answer(request(s, 3, kind="permission")[2][0], {"verdict": "allow", "spoken": False})
     s.pump(5)
-    assert len(notes(s)) == 1, notes(s)
+    assert len(s.requests()) == 4 and not notes(s), s.requests()
     phase(s, "working")
 
 
@@ -1405,9 +1420,9 @@ def case_a_card_beside_an_agent(s, args=(*MANUAL, *SERVERS)):
     s.answer(asked["pay_now"], {"verdict": "allow", "spoken": False})
     s.pump(1)
     s.answer(asked["slow_look"], {"verdict": "allow", "spoken": False})
-    assert "shop, pay now, “Era Kasa”" in note(s, seconds=8), note(s)
+    assert "shop, pay now, “Era Kasa”" in card(s)[1]["input"]["summary"]
     s.pump(5)
-    assert len(notes(s)) == 1 and len(s.requests()) == 2, notes(s)
+    assert not notes(s) and len(s.requests()) == 3, s.requests()
     phase(s, "waitingAtMac", cause="permission")
 
 
@@ -1421,33 +1436,272 @@ def case_desktop_two_cards_are_both_named(s, args=(*MANUAL, *SERVERS), desktop=T
     rows = {r["input"]["toolInput"]["device"]: rid for rid, r in request(s, 2)}
     s.answer(rows["Kasa A"], {"verdict": "allow", "spoken": False})
     # The other one is still a question on the phone.
-    assert "Kasa A" in note(s, seconds=8), notes(s)
+    first, r = card(s)
+    assert "Kasa A" in r["input"]["summary"], r["input"]
     s.answer(rows["Kasa B"], {"verdict": "allow", "spoken": False})
-    assert "Kasa B" in note(s, 2, seconds=8), notes(s)
+    second, r = card(s, 2)
+    assert "Kasa B" in r["input"]["summary"], r["input"]
     phase(s, "waitingAtMac", cause="permission")
-    s.settle(s.dialogs()[0])
+    s.settle(next(d for d in s.dialogs() if d["request"]["input"]["device"] == "Kasa A"))
+    closed(s, first, "resolvedLocally")
     s.pump(5)
-    assert len(notes(s)) == 2 and len(s.requests()) == 2, notes(s)
+    assert status(s, second) == "open" and len(s.requests()) == 4, s.requests()
     phase(s, "waitingAtMac", cause="permission")
-    s.settle(s.dialogs()[1])
+    s.settle(next(d for d in s.dialogs() if d["request"]["input"]["device"] == "Kasa B"))
     phase(s, "idle")
 
 
-def case_a_card_of_a_running_tool_is_told(s, args=(*BYPASS, *SERVERS)):
+def folder(path):
+    return {"tool": "mcp__ccd_directory__request_directory", "input": {"path": path}}
+
+
+def case_a_card_of_a_running_tool_rings(s, args=(*BYPASS, *SERVERS)):
     """The session looks busy meanwhile."""
     on(s)
-    s.type(mock([{"tool": "mcp__ccd_directory__request_directory", "input": {"path": "/tmp/resimler"}}, {"text": "tamam"}]))
-    line = note(s, seconds=12)
-    assert line.startswith("Mac'inde bir onay kartı açık: klasör izni, “/tmp/resimler”."), line
-    assert not s.tool_results()
+    s.type(mock([folder("/tmp/resimler"), {"text": "tamam"}]))
+    rid, r = card(s)
+    assert r["input"]["summary"].startswith("Mac'inde bir onay kartı açık: klasör izni, “/tmp/resimler”."), r["input"]
     phase(s, "waitingAtMac", cause="permission")
     result(s, "DONE request_directory")
+    closed(s, rid, "resolvedLocally")
     phase(s, "idle")
-    assert len(s.log("message")) == 1 and not s.requests()
+    assert not s.log("message") and len(s.requests()) == 1
 
 
-def case_desktop_a_card_of_a_running_tool_is_told(s, args=(*BYPASS, *SERVERS), desktop=True):
-    case_a_card_of_a_running_tool_is_told(s)
+def case_desktop_a_card_of_a_running_tool_rings(s, args=(*BYPASS, *SERVERS), desktop=True):
+    case_a_card_of_a_running_tool_rings(s)
+
+
+def case_without_the_card_claude_goes_on(s, args=(*BYPASS, *SERVERS)):
+    on(s)
+    s.type(mock([folder("uzun"), folder("uzun"), folder("uzun"), {"text": "tamam"}]))
+    s.answer(card(s)[0], WITHOUT)
+    assert "Nothing was allowed by that" in result(s, "go on without it", 8)
+    # What the user writes in the chat meanwhile is an instruction.
+    rid = card(s, 2)[0]
+    s.chat("m1", "resimleri bırak")
+    result(s, "resimleri bırak", 8)
+    closed(s, rid, "resolvedLocally")
+    # Whoever will look leaves it open.
+    s.answer(card(s, 3)[0], LOOKS)
+    s.pump(8)
+    assert len(s.tool_results()) == 2 and len(s.requests()) == 3
+    phase(s, "waitingAtMac", cause="permission")
+
+
+def case_desktop_without_the_card_claude_goes_on(s, args=(*BYPASS, *SERVERS), desktop=True):
+    case_without_the_card_claude_goes_on(s)
+
+
+# ---- Simulators: one question on the phone, one yes
+
+KASA, RAF = "AAAAAAAA-0000-4000-8000-000000000001", "AAAAAAAA-0000-4000-8000-000000000002"
+
+
+def app(action="tap", **more):
+    """The simulator tool of the desktop app."""
+    return {"tool": "mcp__Claude_Code_iOS_Simulator__control", "input": {"action": action, **more}}
+
+
+def ours(action="screenshot", **more):
+    return {"tool": "mcp__callme__simulator", "input": {"action": action, **more}}
+
+
+def moved(s):
+    """What the service was told to do, and with which simulator."""
+    return [(r["in"]["action"], r["in"].get("device")) for r in s.log("simulator") if r["in"]["action"] != "list"]
+
+
+def pictures(s):
+    blocks = [b for m in s.api_requests()[-1]["messages"] if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_result" and isinstance(b["content"], list)]
+    return [c for b in blocks for c in b["content"] if c["type"] == "image"]
+
+
+def case_one_yes_for_a_simulator(s, args=(*MANUAL, *SERVERS)):
+    on(s)
+    s.type(mock([app(device="Era Kasa"), ours(device="Era Kasa"), app("screenshot", device=KASA), ours("tap", x=1, y=2), {"text": "tamam"}]))
+    rid, r = request(s, kind="permission")[0]
+    assert "“Era Kasa”" in r["input"]["summary"] and "bu sohbet bitene kadar" in r["input"]["summary"], r["input"]
+    s.answer(rid, {"verdict": "allow", "spoken": False})
+    s.until(lambda: len(s.tool_results()) == 4, 25, "all four results")
+    said = s.tool_results()
+    assert "ALLOWED" in said[0] and "mcp__callme__simulator" in said[0] and KASA in said[0], said
+    assert "8 x 16" in said[1] and "ALLOWED" in said[2] and "Sent." in said[3], said
+    assert len(pictures(s)) == 1, "no picture"
+    assert moved(s) == [("screenshot", KASA), ("tap", KASA)], moved(s)
+    assert len(s.requests()) == 1 and not any("DONE" in t for t in said), s.requests()
+
+
+def case_desktop_one_yes_for_a_simulator(s, args=(*MANUAL, *SERVERS), desktop=True):
+    case_one_yes_for_a_simulator(s)
+
+
+def case_without_a_yes_no_simulator_moves(s, args=("--permission-mode", "manual", "--allowedTools", "mcp__callme__simulator", *SERVERS)):
+    """Not even where a rule of the user would let it through."""
+    on(s)
+    s.type(mock([ours(device="Era Raf"), app(device="Era Kasa"), ours(device="Era Kasa"), ours(device="Era Kasa"), {"text": "tamam"}]))
+    s.answer(request(s, kind="permission")[0][0], {"verdict": "deny"})
+    assert "NOT allowed" in result(s, "[VOICE RELAY]")
+    s.answer(request(s, 2, kind="permission")[1][0], {"verdict": "instruct", "text": "sonra bakarız"})
+    assert "NOT allowed" in result(s, "sonra bakarız")
+    s.answer(request(s, 3, kind="permission")[2][0], status="expired")
+    s.pump(5)
+    assert moved(s) == [("screenshot", RAF)], moved(s)
+
+
+def case_desktop_without_a_yes_no_simulator_moves(s, args=("--permission-mode", "manual", "--allowedTools", "mcp__callme__simulator", *SERVERS), desktop=True):
+    case_without_a_yes_no_simulator_moves(s)
+
+
+def case_a_yes_at_the_mac_counts_as_well(s, copy=True):
+    on(s)
+    s.type(mock([ours(device="Era Kasa"), ours("tap", x=1, y=2), {"text": "tamam"}]))
+    rid = request(s, kind="permission")[0][0]
+    s.pump(1)
+    s.keys("\r")
+    closed(s, rid, "resolvedLocally")
+    s.until(lambda: len(s.tool_results()) == 2, 25, "both results")
+    assert moved(s) == [("screenshot", KASA), ("tap", KASA)] and len(s.requests()) == 1, moved(s)
+    open(s.plugin + "/hooks/words.ts", "a").write("\n// changed\n")
+    s.pump(4)
+    s.type(mock([ours("tap", x=3, y=4), {"text": "tamam"}]))
+    s.until(lambda: len(moved(s)) == 3, 15, "the yes outlasts a reload")
+    s.pump(2)
+    s.type("/callme off")
+    s.pump(2)
+    s.type("/callme on")
+    s.pump(3)
+    s.type(mock([ours("tap", x=5, y=6), {"text": "tamam"}]))
+    request(s, 2, kind="permission")
+    assert len(moved(s)) == 3, "it does not outlast /callme off"
+
+
+def case_desktop_a_no_at_the_mac_is_no_yes(s, args=MANUAL, desktop=True):
+    """And the same call asks again."""
+    on(s)
+    s.type(mock([ours(device="Era Kasa"), ours(device="Era Kasa"), {"text": "tamam"}]))
+    rid = request(s, kind="permission")[0][0]
+    s.settle(s.dialogs()[-1], allow=False)
+    closed(s, rid, "resolvedLocally")
+    request(s, 2, kind="permission")
+    s.pump(3)
+    assert not moved(s), moved(s)
+
+
+def case_calls_for_one_simulator_ask_once(s, args=MANUAL, desktop=True):
+    on(s)
+    s.type(mock([[ours(device="Era Kasa"), ours("inspect", device=KASA)], {"text": "tamam"}]))
+    rid = request(s, kind="permission")[0][0]
+    s.pump(3)
+    s.answer(rid, {"verdict": "allow", "spoken": False})
+    s.until(lambda: len(s.tool_results()) == 2, 25, "both results")
+    assert len(moved(s)) == 2 and len(s.requests()) == 1, s.requests()
+
+
+def case_a_simulator_that_hangs_rings(s, args=(*BYPASS, *SERVERS)):
+    """Without a permission dialog only the time tells of the card."""
+    on(s)
+    s.type(mock([app(device="Era Kasa", element="uzun"), ours(device="Era Kasa"), {"text": "tamam"}]))
+    s.pump(10)
+    assert not s.requests()
+    rid, r = card(s)
+    assert "büyük olasılıkla" in r["input"]["summary"] and "Era Kasa" in r["input"]["summary"], r["input"]
+    s.answer(rid, WITHOUT)
+    assert "NOT allowed" in result(s, "go on without it")
+    # The mode would let ours through, but the user has just said no.
+    s.answer(request(s, kind="permission")[0][0], {"verdict": "deny"})
+    phase(s, "idle")
+    assert not moved(s), moved(s)
+
+
+def case_no_way_around_a_no(s, args=(*BYPASS, *SERVERS)):
+    """In a mode that never asks: after a refused card ours asks, and after a no neither the closed panel of the app nor a subagent, /callme off or a restart gets past it."""
+    on(s)
+    s.type(mock([app("attach", device="Era Kasa", element="olmaz"), ours(device=KASA), app("detach", device="Era Kasa"), ours(), agent(ours("inspect", device="Era Kasa")), {"text": "tamam"}]))
+    s.answer(request(s, kind="permission")[0][0], {"verdict": "deny"})
+    result(s, "DONE control")
+    s.answer(request(s, 2, kind="permission")[1][0], status="cancelled")
+    s.pump(2)
+    s.keys("\x1b")
+    s.pump(2)
+    s.type(mock([agent(ours("inspect", device="Era Kasa")), {"text": "tamam"}]))
+    s.answer(request(s, 3, kind="permission")[2][0], {"verdict": "deny"})
+    phase(s, "idle")
+    sid = s.log("session")[-1]["in"]["sessionId"]
+    s.type("/callme off")
+    s.pump(2)
+    s.type("/callme on")
+    s.pump(3)
+    s.type(mock([ours(device="Era Kasa"), {"text": "tamam"}]))
+    s.answer(request(s, 4, kind="permission")[3][0], {"verdict": "deny"})
+    phase(s, "idle")
+    s.kill()
+    s.start(("--resume", sid, *BYPASS, *SERVERS))
+    s.ready()
+    s.pump(3)
+    s.type(mock([ours(device="Era Kasa"), {"text": "tamam"}]))
+    request(s, 5, kind="permission")
+    s.pump(2)
+    assert not moved(s), moved(s)
+
+
+def case_a_yes_is_for_one_simulator_and_one_chat(s, args=MANUAL):
+    """Whatever a simulator is called by now, and however one comes back to the chat."""
+    on(s)
+    s.type(mock([ours(device="Era Kasa"), {"text": "tamam"}]))
+    s.answer(request(s, kind="permission")[0][0], {"verdict": "allow", "spoken": False})
+    s.until(lambda: len(moved(s)) == 1, 15, "allowed")
+    json.dump([["Era Kasa", RAF, "Booted"], ["Era Raf", KASA, "Booted"]], open(s.era + "/simulators.json", "w"))
+    s.type(mock([ours("inspect", device="Era Raf"), agent(ours("appearance", device=KASA)), ours("tap", device="Era Kasa", x=1, y=2), {"text": "tamam"}]))
+    s.answer(request(s, 2, kind="permission")[1][0], {"verdict": "deny"})
+    phase(s, "idle")
+    assert moved(s) == [("screenshot", KASA), ("inspect", KASA), ("appearance", KASA)], moved(s)
+    sid = s.log("session")[-1]["in"]["sessionId"]
+    s.type("/clear")
+    s.until(lambda: not s.log("session")[-1]["in"]["online"], 10, "offline after /clear")
+    s.pump(2)
+    n = len(s.log())
+    s.type("/resume " + sid)
+    s.until(lambda: any(r["cmd"] == "inbox" and r["in"]["sessionId"] == sid for r in s.log()[n:]), 20, "on again after /resume")
+    s.pump(1)
+    s.type(mock([ours(device=KASA), {"text": "tamam"}]))
+    request(s, 3, kind="permission")
+    s.kill()
+    s.start(("--resume", sid, *MANUAL))
+    s.ready()
+    s.pump(3)
+    s.type(mock([ours(device=KASA), {"text": "tamam"}]))
+    request(s, 4, kind="permission")
+    s.pump(2)
+    assert len(moved(s)) == 3, moved(s)
+
+
+def case_where_the_apps_tool_works_nothing_changes(s, args=("--permission-mode", "manual", "--allowedTools", "mcp__Claude_Code_iOS_Simulator__control", *SERVERS)):
+    """No question, no ring however long it takes, and nothing else runs beside it."""
+    on(s)
+    began = time.time()
+    s.type(mock([app("attach", device="Era Kasa"), app("tap", device="Era Kasa", element="uzun"), {"text": "tamam"}]))
+    s.until(lambda: len(s.tool_results()) == 2, 80, "both results")
+    assert time.time() - began > 55 and not s.requests() and not s.log("simulator"), s.requests()
+
+
+def case_a_simulator_without_a_name_is_no_question(s, args=(*MANUAL, *SERVERS)):
+    on(s)
+    json.dump([["Era Kasa", KASA, "Booted"], ["Era Raf", RAF, "Booted"]], open(s.era + "/simulators.json", "w"))
+    s.type(mock([app(), ours(), app(device="Era Raf"), {"text": "tamam"}]))
+    r = request(s, kind="permission")[0][1]
+    said = s.tool_results()
+    assert "“Era Raf”" in r["input"]["summary"] and len(said) == 2 and all(KASA in t and RAF in t for t in said), said
+    assert len(s.requests()) == 1 and not moved(s)
+
+
+def case_an_older_service_has_no_simulators(s, args=(*MANUAL, *SERVERS), script={"old": True}):
+    on(s)
+    s.type(mock([app(device="Era Kasa"), ours(device="Era Kasa"), {"text": "tamam"}]))
+    s.answer(request(s, kind="permission")[0][0], {"verdict": "allow", "spoken": False})
+    result(s, "DONE control")
+    assert "older than this plugin" in result(s, "Nothing was done")
+    assert len(s.requests()) == 1
 
 
 def case_a_menu_is_silent(s):

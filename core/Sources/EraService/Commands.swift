@@ -95,6 +95,10 @@ extension Service {
             touch(a.sessionId, cwd: a.cwd, plugin: true, name: nil)
             return SocketReply(try JSONValue(encoding: await nameLive(a.simulators ?? [], url: a.url, app: a.app, isSure: a.isSure ?? true, session: a.sessionId)))
 
+        case "plugin.simulator":
+            // What it types and opens is nobody else's business, so nothing of it is ever logged.
+            return SocketReply(try JSONValue(encoding: await simulate(args.decode(SimulatorCall.self))))
+
         case "call":
             try requirePhone()
             let a = try args.decode(CallArgs.self)
