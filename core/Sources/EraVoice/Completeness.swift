@@ -13,9 +13,15 @@ enum Completeness {
         let isOpen = words.count == 1 && goesOn.contains(last) && !choices.contains { Text.words($0.label) == words }
         if words.count <= 8, !isOpen, YesNo.match(text) != .other || ChoiceMatcher.exact(text, choices: choices) != nil { return true }
         if goesOn.contains(last) || Text.matches(words.suffix(2).joined(separator: " "), "\\b(bir de|ya da|ne de|o zaman|bir sey|az once|daha sonra|ondan sonra|bunun icin|su an)$") { return false }
-        if ends.contains(last) || Lexicon.isGoodbye(text) || Lexicon.isNegativeVerb(last) || Text.matches(last, finite) { return true }
+        if ends.contains(last) || orders.contains(last) || Lexicon.isGoodbye(text) || Lexicon.isNegativeVerb(last) || Text.matches(last, finite) { return true }
         if Text.trimmed(text).hasSuffix("?") { return true }
         return Text.matches(last, joining) ? false : nil
+    }
+
+    /// Whoever tells something in several sentences pauses behind finished ones. Only a question, an order or a closing word asks for an answer.
+    static func handsOver(_ text: String) -> Bool {
+        guard Text.words(text).count >= 14, let sentence = Text.sentences(text).last, let last = Text.words(sentence).last else { return true }
+        return Text.trimmed(text).hasSuffix("?") || orders.contains(last) || Lexicon.closes(text) || Text.matches(last, "^(m[iu](sin|sun|yim|yum|yiz|yuz|siniz|sunuz|ydi|ydu)?|\\w{2,}(alim|elim|sana|sene)|istiyorum|isterim|lazim|lutfen|tamam|olur|evet|hayir)$")
     }
 
     /// Nothing ends with these, or they are said while thinking.
@@ -27,6 +33,8 @@ enum Completeness {
     /// Short verbs and words that close a sentence. Bare stems look like nouns, so the common orders are listed.
     private static let ends: Set<String> = [
         "var", "yok", "degil", "degilim", "degilsin", "degiliz", "yanlis", "hazir", "kolay", "zor", "uygun", "iyi", "guzel", "super", "harika", "dogru", "peki", "fazla", "hepsi", "bitti", "lazim", "gerek", "tamam", "olur", "olmaz", "evet", "hayir", "lutfen", "yeter", "yeterli", "musait", "gitsin", "olsun", "kalsin", "dursun", "beklesin", "eminim", "sagol", "tesekkurler",
+    ]
+    private static let orders: Set<String> = [
         "yap", "et", "sil", "at", "ac", "al", "ver", "koy", "gec", "bak", "gonder", "ekle", "duzelt", "degistir", "buyut", "kucult", "kaldir", "calistir", "baslat", "basla", "durdur", "iptal", "guncelle", "yukle", "kur",
         "yaz", "tasi", "bitir", "kapat", "birak", "bekle", "dene", "commitle", "pushla", "deployla", "ilet", "sor", "goster", "anlat", "soyle", "oku", "temizle", "arsivle", "sakla", "kaydet", "uygula", "incele",
         "ara", "cikar", "topla", "ayir", "birlestir", "yayinla", "hallet", "dur", "vazgec", "kullan", "olustur", "hazirla",

@@ -34,6 +34,32 @@ import Testing
         #expect(to > 3.1)
     }
 
+    /// Ten minutes with rests of two and a half seconds are one answer.
+    @Test func whoTalksForMinutesIsNotInterrupted() {
+        var long: [(db: Double, seconds: Double)] = [(-60, 0.5), (-26, 50)]
+        for _ in 0..<20 { long += [(-60, 2.5), (-26, 25)] }
+        long.append((-60, 6))
+        for config in [Endpointer.Config(), Endpointer.Config().live] {
+            let r = run(long, config)
+            guard case .finished(_, let to) = r.last?.0 else { Issue.record("\(r)"); return }
+            #expect(abs(to - 600.8) < 0.5)
+            #expect(r.filter { if case .finished = $0.0 { true } else { false } }.count == 1)
+        }
+    }
+
+    /// The Mac says that the sentence is complete: after a "evet" half a second is enough, after a minute it is not.
+    @Test(arguments: [(1.5, 0.5), (10, 1.2), (60, 2.5)]) func moreIsToldWithMoreRests(spoken: Double, rest: Double) {
+        var e = Endpointer(Endpointer.Config().live), end: Double?
+        for i in 0..<Int((spoken + 8) / 0.02) where end == nil {
+            let t = Double(i) * 0.02
+            let syllable = [0.0, -3, -9, -2, -12][i / 2 % 5], isVoice = t > 0.5 && t < 0.5 + spoken
+            let r = e.add(level: isVoice ? -26 + syllable : -60, duration: 0.02)
+            if case .finished = r { end = e.time }
+            if r == .paused, case .finished = e.hint(isComplete: true) { end = e.time }
+        }
+        #expect(end.map { abs($0 - 0.5 - spoken - rest) < 0.12 } == true, "\(String(describing: end))")
+    }
+
     @Test func shortYesCounts() {
         #expect(run([(-58, 0.8), (-26, 0.28), (-58, 1.2)]).contains { if case .finished = $0.0 { true } else { false } })
     }
@@ -64,8 +90,9 @@ import Testing
         #expect(r.last?.0 == .finished(from: 0, to: 1.3) || r.contains { if case .finished(from: 0, _) = $0.0 { true } else { false } })
     }
 
-    @Test func neverLongerThanAMinute() {
-        guard case .finished(_, let to)? = run([(-60, 0.5), (-25, 70)]).last?.0 else { Issue.record("no end"); return }
+    /// Only a noise that never ends is cut off.
+    @Test func neverLongerThanTheLongest() {
+        guard case .finished(_, let to)? = run([(-60, 0.5), (-25, 70)], .init(maximum: 60)).last?.0 else { Issue.record("no end"); return }
         #expect(to <= 60)
     }
 

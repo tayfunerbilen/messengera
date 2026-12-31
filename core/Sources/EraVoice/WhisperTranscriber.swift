@@ -160,8 +160,9 @@ public enum Wave {
     struct Unreadable: Error {}
 
     /// Samples of a 16-bit mono PCM file.
-    static func samples(_ url: URL) throws -> [Int16] {
-        let d = try Data(contentsOf: url)
+    public static func samples(of file: Data) -> [Int16]? { try? samples(in: Data(file)) }
+    static func samples(_ url: URL) throws -> [Int16] { try samples(in: Data(contentsOf: url)) }
+    private static func samples(in d: Data) throws -> [Int16] {
         guard d.count > 44, d.prefix(4) == Data("RIFF".utf8), d[8..<12] == Data("WAVE".utf8) else { throw Unreadable() }
         func u32(_ o: Int) -> Int { Int(d[o]) | Int(d[o + 1]) << 8 | Int(d[o + 2]) << 16 | Int(d[o + 3]) << 24 }
         var o = 12
@@ -189,6 +190,25 @@ public enum Wave {
     static func hasSpeech(_ url: URL) throws -> Bool {
         // 0.004 is about -48 dBFS. A word lasts at least 120 ms.
         levels(try samples(url)).filter { $0 > 0.004 }.count >= 4
+    }
+
+    /// Whisper listens to 30 s at a time, so nothing is lost when a long talk is written down in parts of that length.
+    public static let part = 16_000 * 28
+    /// Where the next part of a long talk ends: in the middle of the longest rest near its end. Nil: there is not enough for a part yet.
+    /// `parts`: so many of them are wanted in one.
+    public static func cut(_ s: [Int16], from start: Int, parts: Int = 1) -> Int? {
+        let length = part * parts, rest = 6_400, step = 480
+        guard s.count - start >= length + 16_000 else { return nil }
+        let first = start + length / 2, energies = levels(Array(s[first..<(start + length)])).map { $0 * $0 }
+        let n = rest / step
+        guard energies.count > n else { return nil }
+        var sum = energies[..<n].reduce(0, +), best = (sum, 0)
+        for i in n..<energies.count {
+            sum += energies[i] - energies[i - n]
+            // The later of two that are as quiet.
+            if sum <= best.0 * 1.05 { best = (min(sum, best.0), i - n + 1) }
+        }
+        return first + best.1 * step + rest / 2
     }
 
     static func write(_ s: [Int16], to url: URL) throws { try data(s).write(to: url) }

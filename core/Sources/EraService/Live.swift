@@ -7,7 +7,7 @@ public extension Dependencies {
     static var live: Dependencies {
         let whisper = WhisperServer()
         var d = Dependencies(
-            makeConversation: { EraVoice.makeConversation(request: $0, history: $1, config: $2, whisper: whisper) },
+            makeConversation: { EraVoice.makeConversation(request: $0, history: $1, config: $2, whisper: whisper, place: $3) },
             assessRisk: { i in
                 RiskPolicy.assess(kind: i.kind, toolName: i.toolName, toolInput: i.toolInput.flatMap { try? String(decoding: EraJSON.encode($0), as: UTF8.self) },
                                   detail: i.detail, prompt: i.prompt, summary: i.summary, requested: i.requested)

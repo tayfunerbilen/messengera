@@ -90,6 +90,8 @@ public actor Service {
     var generations = 0
     /// Calls that are over while their last words are still being understood.
     var leaving: [Int: Call] = [:]
+    /// The last long talk that broke off with its call.
+    var unfinished: Unfinished?
     /// When the session's latest turn began.
     var workingSince: [String: Millis] = [:]
     /// What each session does now, see Presence.swift.
@@ -205,6 +207,7 @@ public actor Service {
         await deps.starter.stopAll()
         preparing.values.forEach { $0() }
         for c in leaving.values { settleTold(c) }
+        saveWhatIsWritten()
         if let c = call {
             settleTold(c)
             finishCall(c.id, reason: .failed, tell: true)
@@ -714,7 +717,7 @@ public actor Service {
                spoken: Bool = false, isProven: Bool = false) -> Bool {
         guard let i = index(id), state.requests[i].request.status.isOpen, status != .open else { return false }
         // While their last words are being understood, everything told so far comes along with those.
-        if !spoken, let c = call, c.requestId == id, c.ending == nil, !(c.isBusy && c.isListening) {
+        if !spoken, let c = call, c.requestId == id, c.ending == nil, !(c.isBusy && c.isListening), status == .decided || !isTalkingOn(c) {
             keep(c.aside, for: id)
             call?.aside = nil
         }

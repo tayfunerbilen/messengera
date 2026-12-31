@@ -138,6 +138,40 @@ import Testing
         #expect(m.active?.say?.turn == 2)
     }
 
+    /// "Hemen bakıyorum." Nobody listens after it, and the answer waits for its end.
+    @Test func theAnswerFollowsWithoutListening() {
+        var m = talking()
+        _ = m.handle(.speechFinished(id: speechId(m)))
+        _ = m.handle(.utterance(Data([1]), durationMs: 900))
+        _ = m.handle(.say(CallSay(callId: ring.callId, requestId: ring.requestId, turn: 2, text: "Hemen bakıyorum.", expects: .reply, goesOn: true)))
+        #expect(m.active?.mayBeCutShort == false)
+        var quick = m
+        #expect(m.handle(.speechFinished(id: speechId(m))) == [.think, .schedule(.reply, seconds: CallMachine.lookWait)])
+        #expect(m.active?.phase == .waiting && m.active?.isThinking == true)
+        #expect(m.handle(say(3, .reply, "Beş tane var.")).contains(.speak(id: speechId(m), "Beş tane var.")))
+        // Quicker than the sentence before it.
+        #expect(!quick.handle(say(3, .reply, "Beş tane var.")).contains(.stopSpeech))
+        #expect(quick.handle(.speechFinished(id: speechId(quick))).contains(.speak(id: speechId(quick), "Beş tane var.")))
+    }
+
+    /// Who mutes takes a short answer back, not the minutes before it.
+    @Test(arguments: [(5, false), (60, true)]) func mutedWordsCountWhenTheyWereMany(seconds: Int64, isSent: Bool) {
+        var m = talking()
+        _ = m.handle(.speechFinished(id: speechId(m)), now: 1_000)
+        _ = m.handle(.speechStarted, now: 2_000)
+        _ = m.handle(.muted(true), now: 2_000 + seconds * 1_000)
+        let fx = m.handle(.userEnded, now: 200_000)
+        #expect((fx.first == .uploadLastWords(callId: ring.callId, turn: 1, interrupts: false)) == isSent)
+    }
+
+    /// The Mac gave up while they were talking. It still gets the words.
+    @Test func wordsAreSentWhenTheMacEndsTheCall() {
+        var m = talking()
+        _ = m.handle(.speechFinished(id: speechId(m)))
+        _ = m.handle(.speechStarted)
+        #expect(m.handle(.macEnded(CallEnd(callId: ring.callId, reason: .failed))).first == .uploadLastWords(callId: ring.callId, turn: 1, interrupts: false))
+    }
+
     @Test func oldTurnsAndOtherCallsAreIgnored() {
         var m = talking()
         _ = m.handle(say(3))

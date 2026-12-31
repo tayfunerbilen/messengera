@@ -31,6 +31,8 @@ public struct Step: Sendable, Hashable {
     public var answersHeard = false
     /// Decided, but something may still come: "Evet, bir şey daha var", or a yes that was for a part only.
     public var goesOn = false
+    /// `text` only bridges the time: the answer has to be looked up. The service speaks it and then asks for `look()`.
+    public var looks = false
     /// How the utterance was understood, for the log: "tell", "approve, high risk". Never holds words of the user or the request.
     public var trace: String?
     /// How long writing it down and understanding it took, for the log.
@@ -77,9 +79,16 @@ public protocol Conversation: Sendable {
     func hear(wav: URL, over spoken: String) async -> Step
     /// The same, and tells what is known before the step is. `spoken` is nil when the phone was silent.
     func hear(wav: URL, over spoken: String?, early: Early) async -> Step
+    /// The same for the end of a long talk. `said`: what `write` made of everything before this recording, in order.
+    func hear(wav: URL, after said: String, over spoken: String?, early: Early) async -> Step
+    /// Writes down a part of a long talk that still goes on. Empty: there were no words in it. Nil: nobody can say what they were.
+    func write(part: URL) async -> String?
+    /// Looks up what the last step promised, and answers.
+    func look() async -> Step
     /// The user may be done: works on what there is of the recording so far. Nothing of it counts, and the conversation stays as it is, until `hearGuessed`.
     /// Removes the file when it is done with it.
     func guess(wav: URL, over spoken: String?, early: Early) async
+    func guess(wav: URL, after said: String, over spoken: String?, early: Early) async
     /// The recording ended just there. Nil when nothing was guessed.
     func hearGuessed() async -> Step?
     /// The user went on, or it was no answer.
@@ -104,6 +113,10 @@ public extension Conversation {
     func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav) }
     func hear(wav: URL, over spoken: String?, early: Early) async -> Step { if let spoken { await hear(wav: wav, over: spoken) } else { await hear(wav: wav) } }
     func guess(wav: URL, over spoken: String?, early: Early) async { try? FileManager.default.removeItem(at: wav) }
+    func hear(wav: URL, after said: String, over spoken: String?, early: Early) async -> Step { await hear(wav: wav, over: spoken, early: early) }
+    func guess(wav: URL, after said: String, over spoken: String?, early: Early) async { await guess(wav: wav, over: spoken, early: early) }
+    func write(part: URL) async -> String? { nil }
+    func look() async -> Step { Step(text: "Buna şu an bakamadım.", expects: .reply) }
     func hearGuessed() async -> Step? { nil }
     func dropGuess() async {}
     func likelyReplies() async -> [String] { [] }

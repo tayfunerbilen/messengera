@@ -76,7 +76,7 @@ extension Service {
         post(.usageReport(usageReport() ?? UsageReport(accounts: [])), ttl: Self.startLife)
     }
 
-    private func usageReport() -> UsageReport? {
+    func usageReport() -> UsageReport? {
         // After a week every limit has begun anew.
         var all = (state.usage ?? []).filter { $0.isAsked == true || now - $0.at < 7 * 86_400_000 }
         // One that has not told anything yet is named too.

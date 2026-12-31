@@ -37,7 +37,7 @@ enum StepDetails {
 
     static func isPicture(_ name: String) -> Bool { ["png", "jpg", "jpeg", "gif", "webp", "heic"].contains((name as NSString).pathExtension.lowercased()) }
 
-    private static func transcript(of session: String, in projects: String) -> String? {
+    static func transcript(of session: String, in projects: String) -> String? {
         let all = (try? FileManager.default.contentsOfDirectory(atPath: projects)) ?? []
         return all.map { "\(projects)/\($0)/\(session).jsonl" }.filter(FileManager.default.fileExists)
             .max { modified($0) < modified($1) }

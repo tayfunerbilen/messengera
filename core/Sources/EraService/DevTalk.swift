@@ -96,7 +96,7 @@ extension DevPhone {
     private func sendWhole(_ t: DevTake, _ to: Int) async throws {
         guard let client else { throw EraFailure("not connected") }
         let samples = t.bytes(t.first, to).withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
-        let blob = try await client.upload(Wave.data(samples))
+        let blob = try await client.upload(samples.count > 16_000 * 90 ? VoiceCodec.packed(samples) ?? Wave.data(samples) : Wave.data(samples))
         try await send(.callUtterance(CallUtterance(callId: t.call, turn: t.turn, audioBlobId: blob, durationMs: (to - t.first) * 20, interrupts: t.over ? true : nil)))
     }
 
@@ -131,7 +131,9 @@ extension DevPhone {
             guard t.seq > 0 else { continue }
             if silence == 8 || silence > 8 && !isPausing && t.sentTo < i { try await sendPiece(&t, i, isPause: true); isPausing = true } else if silence < 8, i - t.sentTo >= 10 { try await sendPiece(&t, i) }
             let hint = isPausing ? hints.last { $0.seq == t.seq - 1 && $0.isComplete != nil }?.isComplete : nil
-            if silence >= (hint == true ? 25 : hint == false ? 75 : isLive ? 60 : 45) {
+            // Who has talked for long gets more time to think.
+            let spoken = i - silence - first, more = spoken < 300 ? (0, 0, 0) : spoken < 750 ? (35, 60, 50) : spoken < 2250 ? (60, 100, 90) : (100, 175, 150)
+            if silence >= (hint == true ? 25 + more.0 : hint == false ? 75 + more.1 : (isLive ? 60 : 45) + more.2) {
                 hintsUsed = hint.map { $0 ? "complete" : "open" } ?? "none"
                 break
             }

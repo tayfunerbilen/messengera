@@ -3,13 +3,14 @@ import Foundation
 
 /// The call about one request. The model proposes, this code decides.
 /// `whisper`: a warm server, shared by all calls.
-public func makeConversation(request: EraRequest, history: [ChatMessage], config: VoiceConfig, whisper: WhisperServer? = nil) -> any Conversation {
+public func makeConversation(request: EraRequest, history: [ChatMessage], config: VoiceConfig, whisper: WhisperServer? = nil, place: LookPlace? = nil) -> any Conversation {
     RequestConversation(
         request: request,
         transcriber: WhisperTranscriber(whisperPath: config.whisperPath, modelPath: config.modelPath, server: whisper),
         interpreter: ClaudeInterpreter(claudePath: config.claudePath, model: config.claudeModel, request: request, history: history),
         secondEar: config.earFolder.flatMap(TinyEar.init),
-        written: written(before: request, history))
+        written: written(before: request, history),
+        looker: place.map { ClaudeLooker(claudePath: config.claudePath, model: config.claudeModel, place: $0) })
 }
 
 /// The first words of a call about this request, before there is a conversation.
@@ -68,8 +69,10 @@ public actor RequestConversation: Conversation {
         var isConfirmed = false
         /// Said along with an approval that was read out and never got its yes.
         var isBesideOpenApproval = false
+        /// Such words are never read back: nobody listens to their own ten minutes again. What is risky in them is marked as not approved.
+        var isLong: Bool { text.count > InterpreterTurn.long }
         var text: String { wish ?? (asked.map { "“\($0)” soruna cevabım: " } ?? "") + said.map(Text.asSentence).joined(separator: " ") }
-        var isRisky: Bool { wish.map(WordRisk.isRiskyInstruction) ?? false }
+        var isRisky: Bool { !isLong && wish.map(WordRisk.isRiskyInstruction) ?? false }
     }
     private enum Stage { case reply, confirming(Pending), finished }
 
@@ -77,6 +80,7 @@ public actor RequestConversation: Conversation {
     private let transcriber: any Transcriber
     private let interpreter: any Interpreter
     private let secondEar: (any SecondEar)?
+    private let looker: (any Looker)?
     private let composer: Composer
     private let terms: [String]
     /// What the session wrote lately, next to the request itself.
@@ -108,8 +112,26 @@ public actor RequestConversation: Conversation {
         var ownWords: [String] = []
         /// The way of the last utterance, for the log.
         var trace = ""
+        /// The words being answered, when somebody has told them for long.
+        var longTalk: String?
+        var isLong: Bool { longTalk != nil }
+        /// A long talk that did not say that this was all: they may only be catching their breath.
+        var goesOnTalking = false
+        /// What has to be looked up before the answer.
+        var looking: Looking?
+    }
+    private struct Looking {
+        var question: String
+        /// How the user's words were understood, and the words.
+        var meant: Interpretation
+        var said: String
+        /// Without the question: that one is noted only as long as nobody has answered it.
+        var notes: [Note]
+        var lastSpoken: String
     }
     private var memory = Memory()
+    /// Works on words that may go on.
+    private var isGuess = false
     private var stage: Stage { get { memory.stage } set { memory.stage = newValue } }
     private var lastSpoken: String { get { memory.lastSpoken } set { memory.lastSpoken = newValue } }
     private var notes: [Note] { get { memory.notes } set { memory.notes = newValue } }
@@ -136,10 +158,10 @@ public actor RequestConversation: Conversation {
     private var hasAskedElse: Bool { ownQuestion != nil && !lastSpoken.hasSuffix(shortQuestion) }
     /// The user is not asked for leave to do anything. Whatever they say is simply the next message to the session.
     private let isReport: Bool
-    private static let maxTurnsBack = 12
+    private static let maxTurnsBack = 30
 
-    public init(request: EraRequest, transcriber: any Transcriber, interpreter: any Interpreter, secondEar: (any SecondEar)? = nil, written: String = "") {
-        self.request = request; self.transcriber = transcriber; self.interpreter = interpreter; self.secondEar = secondEar; self.written = written
+    public init(request: EraRequest, transcriber: any Transcriber, interpreter: any Interpreter, secondEar: (any SecondEar)? = nil, written: String = "", looker: (any Looker)? = nil) {
+        self.request = request; self.transcriber = transcriber; self.interpreter = interpreter; self.secondEar = secondEar; self.written = written; self.looker = looker
         composer = Composer(request: request, written: written)
         terms = Vocabulary.terms(for: request)
         isReport = request.kind == .talk || request.kind == .stopped && RiskPolicy.isReport(prompt: request.prompt, detail: "\(request.detail ?? "")\n\(request.summary)")
@@ -164,10 +186,11 @@ public actor RequestConversation: Conversation {
     // MARK: Conversation
 
     public func open(greets: Bool = true) -> Step {
-        let (transcriber, interpreter) = (transcriber, interpreter)
+        let (transcriber, interpreter, looker) = (transcriber, interpreter, looker)
         // Both warm up while the phone reads the opening.
         Task { await interpreter.warmUp() }
         Task { await transcriber.prepare() }
+        Task { await looker?.prepare() }
         memory.opening = composer.opening(greets: greets)
         return say(memory.opening, .reply, image: request.attachments.first { $0.kind == .image }?.number)
     }
@@ -175,10 +198,12 @@ public actor RequestConversation: Conversation {
     public func hear(wav: URL) async -> Step { await hear(wav: wav, over: nil, early: Early()) }
     public func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav, over: spoken, early: Early()) }
 
-    public func hear(wav: URL, over spoken: String?, early: Early) async -> Step {
+    public func hear(wav: URL, over spoken: String?, early: Early) async -> Step { await hear(wav: wav, after: "", over: spoken, early: early) }
+
+    public func hear(wav: URL, after said: String, over spoken: String?, early: Early) async -> Step {
         await dropGuess()
         let started = ContinuousClock.now
-        var step = await react(to: wav, over: spoken, early)
+        var step = await react(to: wav, after: said, over: spoken, early)
         if step.commit == nil { (step.toldSoFar, step.asideSoFar) = soFar }
         step.thinkMs = max(0, Self.ms(since: started) - (step.listenMs ?? 0))
         return step
@@ -186,20 +211,65 @@ public actor RequestConversation: Conversation {
 
     private static func ms(since t: ContinuousClock.Instant) -> Int { Int((ContinuousClock.now - t) / .milliseconds(1)) }
 
+    public func write(part: URL) async -> String? {
+        switch try? await transcriber.transcribe(wav: part, terms: terms) {
+        case .text(let t): t
+        case .silence: ""
+        case .unclear, nil: nil
+        }
+    }
+
+    // MARK: Looking up
+
+    /// The user hears at once that somebody looks. When they hang up meanwhile, the question goes to the session like everything else they told.
+    private func promise(_ i: Interpretation, _ question: String, _ text: String) -> Step {
+        failures = 0
+        memory.looking = Looking(question: question, meant: i, said: text, notes: notes, lastSpoken: lastSpoken)
+        notes.append(Note(said: [text], wish: ["Sorum: \(Text.asSentence(question))", i.instruction.map(Text.asSentence)].compactMap { $0 }.joined(separator: " ")))
+        let said = sentence(i.reply, text, limit: 120).flatMap { Text.matches(Text.folded($0), "\\b(not al|yaza|kapat|bilmiyor)") ? nil : $0 }
+        var step = say(said ?? "Hemen bakıyorum.", .reply)
+        step.looks = true
+        return step
+    }
+
+    public func look() async -> Step {
+        guard let l = memory.looking, let looker else { return again("Buna bakamadım.") }
+        memory.looking = nil
+        let started = ContinuousClock.now
+        var found: Found?, problem: String?
+        do { found = try await looker.look(l.question, said: ["Agent: \(l.lastSpoken)", "User: \(l.said)"]) } catch { problem = "looker: \(Problem.category(error))" }
+        notes = l.notes
+        var meant = l.meant
+        let answer = found.flatMap { $0.answer.isEmpty ? nil : Text.asSentence($0.answer) }
+        if let answer, found?.isFound == true { meant.reply = answer } else {
+            // The session finds it out after the call. Where only a decision counts, the user is asked whether to pass it on.
+            meant.instruction = [l.question, meant.instruction].compactMap { $0 }.map(Text.asSentence).joined(separator: " ")
+            meant.reply = takesWords ? "\(answer ?? (problem == nil ? "Baktım ama bulamadım." : "Buna şu an bakamadım.")) Not aldım, kapatınca araştırıp sana yazarım." : nil
+        }
+        var step = reply(to: meant, l.said, isLookedUp: true)
+        step.trace = "looked up, \(found.map { $0.isFound ? "found" : "not found" } ?? "failed")"
+        step.problem = problem
+        if step.commit == nil { (step.toldSoFar, step.asideSoFar) = soFar }
+        step.thinkMs = Self.ms(since: started)
+        return step
+    }
+
     // MARK: Guessing
 
-    public func guess(wav: URL, over spoken: String?, early: Early) async {
+    public func guess(wav: URL, over spoken: String?, early: Early) async { await guess(wav: wav, after: "", over: spoken, early: early) }
+
+    public func guess(wav: URL, after said: String, over spoken: String?, early: Early) async {
         await dropGuess()
-        let copy = RequestConversation(request: request, transcriber: transcriber, interpreter: interpreter, secondEar: secondEar, written: written)
+        let copy = RequestConversation(request: request, transcriber: transcriber, interpreter: interpreter, secondEar: secondEar, written: written, looker: looker)
         await copy.take(memory)
         let choices = choices
         guess = Guess(copy: copy, work: Task {
             defer { try? FileManager.default.removeItem(at: wav) }
-            let step = await copy.hear(wav: wav, over: spoken, early: early)
+            let step = await copy.hear(wav: wav, after: said, over: spoken, early: early)
             guard !Task.isCancelled else { return step }
             // It was no answer, and the voice rests until the phone knows.
             if step.resumes { early.heard(true) } else if !step.text.isEmpty { early.reply(step.text) }
-            if let words = step.heard, await copy.hasAskedTheModel, Completeness.of(words, choices: choices) != false { early.heard(true) }
+            if let words = step.heard, await copy.hasAskedTheModel, Completeness.of(words, choices: choices) != false, Completeness.handsOver(words) { early.heard(true) }
             return step
         })
     }
@@ -220,7 +290,7 @@ public actor RequestConversation: Conversation {
         if let turn = await g.copy.lastAsked { await interpreter.forget(turn) }
     }
 
-    private func take(_ m: Memory) { memory = m }
+    private func take(_ m: Memory) { memory = m; isGuess = true }
     private var hasAskedTheModel: Bool { turnsAsked > 0 }
 
     /// Runs `work` and forgets what it did.
@@ -244,17 +314,32 @@ public actor RequestConversation: Conversation {
 
     // MARK: Hearing
 
-    private func react(to wav: URL, over spoken: String?, _ early: Early) async -> Step {
+    private func react(to wav: URL, after said: String, over spoken: String?, _ early: Early) async -> Step {
         if case .finished = stage { return Step(text: "Cevabını zaten aldım.", expects: .nothing) }
+        memory.longTalk = nil
+        memory.goesOnTalking = false
         async let second = secondEar?.hear(wav: wav)
         let started = ContinuousClock.now
-        let heard: Heard
-        do { heard = try await transcriber.transcribe(wav: wav, terms: terms) } catch {
+        var heard: Heard, problem: String?
+        do { heard = try await transcriber.transcribe(wav: wav, terms: terms) } catch where !said.isEmpty && !Task.isCancelled {
+            heard = .unclear
+            problem = "transcriber: \(Problem.category(error))"
+        } catch {
             var step = again("Sesini yazıya dökemedim.")
             step.problem = "transcriber: \(Problem.category(error))"
             return step
         }
         let listenMs = Self.ms(since: started)
+        // Only the end of a long talk is in the recording.
+        if !said.isEmpty {
+            heard = switch heard {
+            case .text(let end): .text("\(said) \(end)")
+            case .silence: .text(said)
+            case .unclear: .text("\(said) […]")
+            }
+            // Nothing but gaps.
+            if case .text(let all) = heard, Text.words(all).isEmpty { heard = .unclear }
+        }
         noteHeard(over: spoken)
         switch heard {
         case .silence, .unclear:
@@ -267,7 +352,9 @@ public actor RequestConversation: Conversation {
             }
             // They have told everything and only did not say goodbye.
             if hasOnlyNotes, !isConfirming { return commit(told("Tamam, hepsini aldım.")) }
-            return again(heard == .silence ? "Seni duyamadım." : "Söylediğini duyamadım.")
+            var step = again(heard == .silence ? "Seni duyamadım." : problem == nil ? "Söylediğini duyamadım." : "Sesini yazıya dökemedim.")
+            step.problem = problem
+            return step
         case .text(let text):
             mayBeEcho = spoken.map { Self.isPart(text, of: $0) || Self.isOurAsk(text, in: $0) } ?? false
             cutAt = spoken
@@ -277,11 +364,16 @@ public actor RequestConversation: Conversation {
                 if case .confirming = stage { return resumed }
                 if ChoiceMatcher.exact(text, choices: choices) == nil { return resumed }
             }
-            let also = await second.flatMap { Text.words($0).isEmpty || Text.words($0) == Text.words(text) ? nil : $0 }
+            // Half a minute of street noise around an "evet" is no long talk. With words missing nothing in it is certain.
+            memory.longTalk = text.count > InterpreterTurn.long || text.contains("[…]") || !said.isEmpty && Text.words(text).count > 15 ? text : nil
+            memory.goesOnTalking = memory.isLong && !Lexicon.closes(text)
+            // The second one heard only the end of it.
+            let also = memory.isLong || !said.isEmpty ? nil : await second.flatMap { Text.words($0).isEmpty || Text.words($0) == Text.words(text) ? nil : $0 }
             memory.also = also
             var step = await answer(to: text, also: also, early)
             step.putsOff = step.commit?.verdict == .allow || step.commit?.verdict == .answer ? nil : memory.putsOff
             step.heard = text
+            if step.problem == nil { step.problem = problem }
             step.listenMs = listenMs
             // They may have meant all of it, or are about to say more: the call does not end on that.
             if step.commit != nil { step.goesOn = step.goesOn || Lexicon.endsWithMore(text) }
@@ -329,6 +421,7 @@ public actor RequestConversation: Conversation {
         guess?.work.cancel()
         guess = nil
         await interpreter.close()
+        await looker?.close()
     }
 
     // MARK: Understanding
@@ -338,6 +431,7 @@ public actor RequestConversation: Conversation {
 
     private func plain(_ text: String, also: String?) -> Plain {
         trace = "matched"
+        if memory.isLong { return .ask(isYes: false) }
         var isYes = false
         /// Not when the other recogniser heard the opposite.
         func match(about: String) -> YesNo {
@@ -405,7 +499,10 @@ public actor RequestConversation: Conversation {
             question: isReview ? "Cevapların doğru mu?" : question, options: isReview ? [] : choices, allowsMultiple: allowsMultiple,
             readBack: readBack, review: isReview ? request.questions.map { ReviewedAnswer(question: $0, answer: (answers[$0.id] ?? []).joined(separator: ", ")) } : [], lastSpoken: lastSpoken,
             heardOnly: cutAt.flatMap { $0.count < lastSpoken.count ? $0 : nil },
-            saidBefore: notes.flatMap(\.said), mayAskBack: turnsBack < Self.maxTurnsBack, userSaid: text, alsoHeard: also)
+            saidBefore: notes.flatMap(\.said).map { $0.count > InterpreterTurn.long ? "\($0.prefix(300)) […] \($0.suffix(200))" : $0 },
+            mayAskBack: turnsBack < Self.maxTurnsBack, mayLook: looker != nil, userSaid: text, alsoHeard: also)
+        // Who tells much rests often. Not every breath is worth reading all of it, and the phone waits longer then.
+        if isGuess, memory.isLong { try? await Task.sleep(for: .milliseconds(text.count > 3000 ? 1200 : 600)) }
         turnsAsked += 1
         lastAsked = turn.id
         let number = turnsAsked
@@ -418,6 +515,11 @@ public actor RequestConversation: Conversation {
             return isYes ? approve(text, action: trusted(i.action), isCertain: true) : decide(i, text)
         } catch {
             trace = "failed"
+            if memory.isLong, !Task.isCancelled {
+                var step = keepAll(text)
+                step.problem = "interpreter: \(Problem.category(error))"
+                return step
+            }
             // The session understands the words itself.
             var step = isYes ? approve(text, isCertain: true) : isChat ? passOn(text, "Tamam, söylediklerini aynen iletiyorum.") : again("Cevabını şu an yorumlayamıyorum.")
             step.problem = "interpreter: \(Problem.category(error))"
@@ -433,7 +535,36 @@ public actor RequestConversation: Conversation {
         return also.map { !Lexicon.hasNegation($0) && divide($0)?.yes == part.yes } ?? true
     }
 
-    private func decide(_ i: Interpretation, _ text: String) -> Step {
+    private func decide(_ meant: Interpretation, _ text: String) -> Step {
+        var i = meant
+        if isReport, i.look != nil, looker != nil, i.intent == .deny || i.intent == .approve && !(trusted(i.action).map(WordRisk.actions) ?? false) {
+            // Nothing is decided here. "Sorun yok. Testler geçti mi, baksana."
+            i.intent = .tell
+        }
+        if memory.isLong {
+            // Whoever talks for minutes is only catching their breath, unless they say that this was all.
+            if memory.goesOnTalking { i.isDone = false }
+            if i.intent == .unclear || i.intent == .later { return keepAll(text) }
+            // A decision would end the matter, and perhaps the call, in the middle of what they are saying. It is asked for again when they have finished.
+            let isWish = i.intent == .instruct && !takesWords && !isQuestionnaire
+            if memory.goesOnTalking, i.intent == .deny && !isReport || isWish && i.look == nil { return keepAll(text) }
+            // Every word stays, whatever becomes of the decision. The model's one sentence about them is not needed.
+            if i.intent == .approve && !isReport || i.intent == .choose || i.intent == .deny && !isReport {
+                notes.append(Note(said: [text]))
+                if !isQuestionnaire { i.instruction = nil }
+                i.look = nil
+            } else if !isQuestionnaire { i.instruction = nil }
+        } else if let question = i.look, [.approve, .choose, .deny].contains(i.intent) {
+            // The decision goes first, and with it the question: afterwards the call may be over.
+            i.reply = nil
+            i.instruction = [i.instruction, "Sorum: \(question)"].compactMap { $0 }.map(Text.asSentence).joined(separator: " ")
+        }
+        if i.look != nil, looker != nil, i.instruction == nil {
+            // "Giriş hâlâ hata veriyor. Buton hangi dosyada, baksana." is more than its question.
+            if i.intent == .instruct || i.intent == .tell && Text.sentences(text).count > 1 { i.instruction = text }
+        }
+        // "Şu dosyaya bak, ne yazıyor?" is a question, whatever the model calls it.
+        if i.look != nil, looker != nil, i.intent == .tell || i.intent == .instruct || i.intent == .unclear { i.intent = .ask }
         switch i.intent {
         case .tell, .deny: if Lexicon.promises(text) { memory.putsOff = .promise }
         case .later: memory.putsOff = memory.putsOff == .promise || Lexicon.promises(text) || Lexicon.willLook(text) ? .promise : .notNow
@@ -478,6 +609,8 @@ public actor RequestConversation: Conversation {
             // "Tamam ama önce rengi mavi yap" and "sakın silme" are no approval, whatever the model says.
             let words = if case .confirming(let p) = stage { Lexicon.withoutOnlyThat(text, p.statement) } else { text }
             let asked = if case .confirming(let p) = stage { p.statement } else { "\(request.prompt) \(request.summary) \(request.detail ?? "")" }
+            // Between so many other words a yes is not found by rules. The session gets all of them and sees it there.
+            if memory.isLong, Lexicon.changesTheAction(words) || Lexicon.hasCondition(words) || !Lexicon.hasAffirmation(text) { return keepAll(text) }
             let isPlain = !Lexicon.changesTheAction(words) && !Lexicon.postpones(words, asked) && (i.instruction != nil || !Lexicon.hasCondition(words))
             let extra = i.instruction.map { Note(said: [text], wish: checked($0, text).wish) }
             if case .confirming(var pending) = stage {
@@ -485,11 +618,14 @@ public actor RequestConversation: Conversation {
                 // "Yayınlamayı da onaylıyorum" is no yes to a mere deletion.
                 if ReadBack.addsDanger(text, to: pending.isWords ? pending.fresh.last?.wish ?? "" : pending.statement), i.instruction == nil { return pending.isWords ? instruct(i, text) : again("Emin olamadım.") }
                 guard isPlain, Lexicon.confirms(words, pending.statement) else { return i.instruction != nil ? instruct(i, text) : again("Emin olamadım.") }
+                noteLong(text)
+                // A "tamam" somewhere in minutes of words starts nothing.
+                if memory.isLong, memory.goesOnTalking || needsAllHeard(pending) { return confirm(pending) }
                 if let extra {
                     guard pending.outcome.verdict == .allow else { return instruct(i, text) }
                     pending.fresh.append(extra)
                     if extra.isRisky {
-                        pending.statement += " Ayrıca şunu iletiyorum: \(extra.text)"
+                        pending.statement += " \(extra.isLong ? "Ayrıca söylediklerinin hepsini iletiyorum." : "Ayrıca şunu iletiyorum: \(extra.text)")"
                         return confirm(pending)
                     }
                     pending.done = "Tamam, onayını aldım, diğerini de not ettim."
@@ -498,11 +634,12 @@ public actor RequestConversation: Conversation {
             }
             // Praise for something that asked for no leave. Only what the model can name, and what is risky, counts as waiting for a yes.
             if isReport {
-                if isPlain, let action = trusted(i.action), WordRisk.actions(action) { return approve(text, action: action, extra: extra, isCertain: false) }
+                if isPlain, let action = trusted(i.action), WordRisk.actions(action) { noteLong(text); return approve(text, action: action, extra: extra, isCertain: false) }
                 // The model names nothing, but the chat does. Better read out than passed on as a yes that does not count.
                 if isPlain, request.kind == .talk, Text.matches(Text.folded(text), "\\bonay(l|im)\\w*|\\bizin ver"),
                    case let all = Text.sentences(Text.speakable(written, limit: .max)), let i = all.lastIndex(where: { WordRisk.actions($0) && WordRisk.asksForGoAhead($0) }) {
                     // "Yeni sürüm hazır. Canlıya almak için onayını bekliyorum.": the sentence before says what.
+                    noteLong(text)
                     return approve(text, action: "Şunun için onay veriyorsun: \(all[max(0, i - 1)...i].map(Text.asSentence).joined(separator: " "))", extra: extra, isCertain: false)
                 }
                 // "Sil o tabloyu" is an order of its own, whatever the model calls it.
@@ -512,6 +649,23 @@ public actor RequestConversation: Conversation {
             guard isPlain else { return i.instruction != nil ? instruct(i, text) : again("Onay mı verdin, emin olamadım.") }
             return approve(text, action: trusted(i.action), extra: extra, isCertain: Lexicon.hasAffirmation(text) && !hasAskedElse)
         }
+    }
+
+    /// The outcome of a long talk has room for a word or two. The rest goes along as a note.
+    private func noteLong(_ text: String) {
+        if memory.isLong, notes.last?.said != [text] { notes.append(Note(said: [text])) }
+    }
+
+    /// Long answers to questions, which stand nowhere else until all of them are confirmed.
+    private var longAnswers: [Note] { ownWords.filter { $0.count > InterpreterTurn.long }.map { Note(said: [$0]) } }
+
+    /// What was told is noted word for word, also when nobody could make sense of it.
+    private func keepAll(_ text: String) -> Step {
+        keepUnconfirmed()
+        failures = 0
+        turnsBack += 1
+        if notes.last?.said != [text] { notes.append(Note(said: [text])) }
+        return say("\(text.contains("[…]") ? "Söylediklerini not aldım ama bir kısmını anlayamadım." : "Söylediklerinin hepsini not aldım.") \(takesWords ? "Başka bir şey var mı?" : shortQuestion)", .reply)
     }
 
     private var isConfirming: Bool { if case .confirming = stage { true } else { false } }
@@ -531,8 +685,9 @@ public actor RequestConversation: Conversation {
         if isQuestionnaire { return instruct(i, text) }
         if case .confirming(let p) = stage {
             // "Yanlış anladın, sorun yok" takes back what was read out.
+            if memory.isLong { keepUnconfirmed() }
             stage = .reply
-            if !isReport, p.outcome.verdict == .allow, !i.isDone { return say("\(sentence(i.reply, text) ?? "Anladım.") \(shortQuestion)", .reply) }
+            if !isReport, p.outcome.verdict == .allow, !i.isDone, !memory.isLong { return say("\(sentence(i.reply, text) ?? "Anladım.") \(shortQuestion)", .reply) }
         }
         // "Yok, bu kadar" to "Başka bir şey var mı?" is only a goodbye. "Tamam, sağ ol" to a question of the session is its answer.
         let asked = ownQuestion
@@ -546,7 +701,7 @@ public actor RequestConversation: Conversation {
         if !isGoodbye { notes.append(Note(asked: Text.words(text).count <= 4 ? asked : nil, said: [text])) }
         // A permission or a plan needs its own yes or no.
         guard takesWords else { return goOn(i.reply, text, orAsk: true) }
-        return i.isDone ? commit(told(sentence(i.reply, text) ?? "Tamam, ilettim.")) : goOn(i.reply, text, orAsk: !isReport)
+        return i.isDone ? commit(told(sentence(i.reply, text) ?? "Tamam, ilettim.")) : goOn(i.reply, text, orAsk: !isReport && !memory.isLong)
     }
 
     /// The question of our own that the last sentence ended with.
@@ -601,7 +756,7 @@ public actor RequestConversation: Conversation {
 
     /// Counts when the user hangs up now, or decides on the screen: as the answer, and as a message of its own.
     private var soFar: (Outcome?, String?) {
-        let all = notes + unconfirmed
+        let all = notes + unconfirmed + longAnswers
         guard !all.isEmpty else { return (nil, nil) }
         let words = marked(all)
         return (takesWords ? Outcome(verdict: .instruct, text: hasOnlyNotes || isReport ? words : "\(words) \(ApprovalNote.undecided)", spoken: true) : nil, words)
@@ -658,14 +813,15 @@ public actor RequestConversation: Conversation {
         // The model's sentence counts where ours says less. Before something risky it has to name the danger too.
         let better = action.flatMap { isReport || composer.namesNothing || names && !WordRisk.actions(own) ? $0 : nil }
         let statement = request.risk == .high && !names ? composer.riskyApproval() : better.map { isRisky ? composer.complete($0) : $0 } ?? own
-        var pending = Pending(outcome: Outcome(verdict: .allow, text: Text.asSentence(text), spoken: true), statement: statement,
+        // The words of a long talk are noted already.
+        var pending = Pending(outcome: Outcome(verdict: .allow, text: memory.isLong ? "Evet." : Text.asSentence(text), spoken: true), statement: statement,
                               done: isChat ? "Tamam, devam ediyorum." : "Tamam, onayını aldım.", isReadOut: isRisky)
         // They have named one of several things already: only that is read out, and the rest is not done.
         func withExtra(_ p: Pending) -> Pending {
             guard let extra else { return p }
             var p = p
             p.fresh = [extra]
-            p.statement += " Ayrıca şunu iletiyorum: \(extra.text)"
+            p.statement += " \(extra.isLong ? "Ayrıca söylediklerinin hepsini iletiyorum." : "Ayrıca şunu iletiyorum: \(extra.text)")"
             return p
         }
         if isRisky, takesWords, extra?.isRisky != true, let part = ReadBack.divide(composer.steps(statement), by: text) {
@@ -674,7 +830,8 @@ public actor RequestConversation: Conversation {
             pending.whole = [whole]
         }
         pending = withExtra(pending)
-        guard extra?.isRisky != true, isCertain, isUndisputed else { return confirm(pending) }
+        // Something that cannot be taken back is not started by one word among hundreds.
+        guard extra?.isRisky != true, isCertain, isUndisputed, !(memory.isLong && isRisky), !memory.goesOnTalking || Text.sentences(text).last.map(Lexicon.hasAffirmation) == true else { return confirm(pending) }
         // The question was heard to its end and says itself what goes. Whoever says yes to that has decided, also about a deletion.
         if memory.isMatterHeard, !isRisky || request.choices.isEmpty && pending.left.isEmpty && statement == own && !composer.namesNothing {
             var step = commit(pending, isConfirmed: isRisky)
@@ -747,7 +904,7 @@ public actor RequestConversation: Conversation {
         if let reason, WordRisk.isRiskyInstruction(reason) || WordRisk.invented(in: reason, notIn: text) {
             return instruct(Interpretation(.instruct, instruction: reason), text)
         }
-        return commit(Pending(outcome: Outcome(verdict: .deny, text: noted(compose(reason, text), text), spoken: true), statement: "",
+        return commit(Pending(outcome: Outcome(verdict: .deny, text: memory.isLong ? "Hayır." : noted(compose(reason, text), text), spoken: true), statement: "",
                               done: sentence(reply, text) ?? "Tamam, yapmıyorum."))
     }
 
@@ -776,7 +933,7 @@ public actor RequestConversation: Conversation {
 
         let note = Note(said: (earlier?.said ?? []) + [text], wish: wish)
         let goesOn = !i.isDone && takesWords
-        if note.isRisky || isDoubtful {
+        if note.isRisky || isDoubtful, !note.isLong {
             var p = told(note.isRisky ? "Tamam, iletiyorum." : "Tamam, ilettim.")
             p.statement = "Şunu iletiyorum: \(wish)"
             p.fresh = [note]
@@ -785,7 +942,7 @@ public actor RequestConversation: Conversation {
         }
         notes.append(note)
         stage = .reply
-        let reply = sentence(i.reply, text, mayAsk: !i.isDone) ?? "Tamam, iletiyorum: \(wish)"
+        let reply = sentence(i.reply, text, mayAsk: !i.isDone) ?? (note.isLong ? "Tamam, hepsini not aldım." : "Tamam, iletiyorum: \(wish)")
         return goesOn ? goOn(i.reply ?? reply, text, orAsk: false) : commit(told(reply))
     }
 
@@ -798,15 +955,15 @@ public actor RequestConversation: Conversation {
         let c = choices[picked[0]]
         let isRefusal = YesNo.match(c.label) == .no
         let extra = note.map { Note(said: [text], wish: checked($0, text).wish) }
-        var pending = Pending(outcome: Outcome(verdict: request.risk == .high && isRefusal ? .deny : .answer, choiceId: c.id, choiceLabel: c.label, text: Text.asSentence(text), spoken: true),
+        var pending = Pending(outcome: Outcome(verdict: request.risk == .high && isRefusal ? .deny : .answer, choiceId: c.id, choiceLabel: c.label, text: memory.isLong ? c.label : Text.asSentence(text), spoken: true),
                               statement: "“\(composer.label(c))” seçeneğini seçiyorsun.", done: "Tamam, “\(composer.label(c))” seçimini ilettim.")
         if let extra {
             pending.fresh = [extra]
-            pending.statement += " Ayrıca şunu iletiyorum: \(extra.text)"
+            pending.statement += " \(extra.isLong ? "Ayrıca söylediklerinin hepsini iletiyorum." : "Ayrıca şunu iletiyorum: \(extra.text)")"
         }
         // "Hayır, yedek almadan gönder" is heard once more, however it was picked.
         let isRisky = !isRefusal && (request.risk == .high || request.risk == .medium && (Lexicon.hasNegation(c.label) || WordRisk.actions(c.label))) || extra?.isRisky == true
-        return !isRisky && !isDoubtful && (request.risk == .low || isRefusal || memory.isMatterHeard) ? commit(pending) : confirm(pending)
+        return !isRisky && !isDoubtful && !memory.goesOnTalking && (request.risk == .low || isRefusal || memory.isMatterHeard) ? commit(pending) : confirm(pending)
     }
 
     /// Stores the answer to the current question and moves on.
@@ -818,24 +975,27 @@ public actor RequestConversation: Conversation {
         if let next = request.questions.indices.first(where: { answers[request.questions[$0].id] == nil }) {
             current = next
             stage = .reply
-            return say("\(isDoubtful ? "Şöyle anladım" : "Tamam"): \(given.map(Text.withoutFinalMark).joined(separator: ", ")). \(question)", .reply)
+            return say("\(isDoubtful ? "Şöyle anladım" : "Tamam"): \(given.map(Self.brief).joined(separator: ", ")). \(question)", .reply)
         }
         // One of them may have been dangerous some answers ago.
         let isRisky = request.risk == .high || request.questions.contains { q in answers[q.id]?.contains { !q.choices.map(\.label).contains($0) && WordRisk.isRiskyInstruction($0) } ?? false }
         let list = answersInWords().joined(separator: " ")
         var pending = Pending(outcome: Outcome(verdict: .answer, answers: answers, text: ownWords.joined(separator: " / "), spoken: true), statement: list, done: "Tamam, cevaplarını ilettim.")
         // Several answers are always read back: one of them may have been misheard long ago.
-        if request.risk == .low, request.questions.count == 1, !isDoubtful, !isRisky {
-            pending.done = "Tamam, ilettim: \(given.map(Text.withoutFinalMark).joined(separator: ", "))."
+        if request.risk == .low, request.questions.count == 1, !isDoubtful, !isRisky, !memory.goesOnTalking {
+            pending.done = "Tamam, ilettim: \(given.map(Self.brief).joined(separator: ", "))."
             return commit(pending)
         }
         return confirm(pending)
     }
 
+    /// An answer as it is read back.
+    private static func brief(_ answer: String) -> String { answer.count > InterpreterTurn.long ? "“\(answer.prefix(80).split(separator: " ").dropLast().joined(separator: " "))…” diye başlayan uzun cevabın" : Text.withoutFinalMark(answer) }
+
     private func answersInWords() -> [String] {
         request.questions.enumerated().compactMap { i, q in
             answers[q.id].map { a in
-                let words = a.map(Text.withoutFinalMark).joined(separator: ", ")
+                let words = a.map(Self.brief).joined(separator: ", ")
                 return request.questions.count > 1 ? "\(Composer.ordinal(i + 1)) soru için: \(words)." : "Cevabın: \(words)."
             }
         }
@@ -844,15 +1004,24 @@ public actor RequestConversation: Conversation {
     // MARK: Talking
 
     /// The user asked something back, or did not catch what was said. They may have asked for work in the same breath.
-    private func reply(to i: Interpretation, _ text: String) -> Step {
+    private func reply(to meant: Interpretation, _ text: String, isLookedUp: Bool = false) -> Step {
+        var i = meant
+        if !isLookedUp, let question = i.look {
+            if looker != nil { return promise(i, question, text) }
+            // Nobody can look: the session finds it out after the call.
+            i.instruction = [question, i.instruction].compactMap { $0 }.map(Text.asSentence).joined(separator: " ")
+            i.reply = nil
+        }
+        // Work may stand between the questions of a long talk, and the model does not write all of it down.
+        if memory.isLong, i.instruction == nil { i.instruction = text }
         failures = 0
         // Its own question changes nothing: a yes counts for what the request asks, and that is read back unless it was asked word for word.
         let answer = Text.sentences(Text.speakable(i.reply ?? "", limit: 700)).filter { !$0.contains("?") || !WordRisk.actions($0) }.joined(separator: " ")
         let unknown = "Bunu şu an bilmiyorum, not aldım. Kapatınca bakıp sana yazarım."
         if let wish = i.instruction, takesWords {
             // A question that is only passed on starts nothing, so nobody has to say yes to "Eski kayıtlar ne zaman silinecek?". Dangerous words in it are marked.
-            let isUnknown = Text.matches(Text.folded(answer), "\\bbilmiyorum\\b")
-            if !answer.isEmpty, !isUnknown, WordRisk.isRiskyInstruction(checked(wish, text).wish) {
+            let isUnknown = Text.matches(Text.folded(answer), "\\b(bilmiyorum|not aldim)\\b")
+            if !answer.isEmpty, !isUnknown, !memory.isLong, WordRisk.isRiskyInstruction(checked(wish, text).wish) {
                 // The work has to be read out first; the answer comes along.
                 var step = instruct(i, text)
                 step.text = "\(answer) \(step.text)"
@@ -864,6 +1033,12 @@ public actor RequestConversation: Conversation {
             // They have said goodbye in the same breath.
             if i.isDone, !isConfirming, !answer.hasSuffix("?"), Text.sentences(text).last.map(Lexicon.isGoodbye) == true { return commit(told(answer)) }
         } else if answer.isEmpty {
+            if memory.isLong {
+                // Nobody listens to their own minutes again.
+                notes.append(Note(said: [text]))
+                return confirm(Pending(outcome: Outcome(verdict: .instruct, text: "Karar vermeden önce kullanıcının sorusu var, cevapla ve tekrar sor.", spoken: true),
+                                       statement: "Bunun cevabı bende yok. Söylediklerinin hepsini sorunla birlikte iletebilirim.", ask: "İleteyim mi?", done: "Tamam, hepsini ilettim."))
+            }
             let asked = Text.asSentence(i.instruction ?? text)
             let outcome = Outcome(verdict: .instruct, text: "Karar vermeden önce kullanıcının sorusu var, cevapla ve tekrar sor: \(noted(compose(asked, text), text))", spoken: true)
             return confirm(Pending(outcome: outcome, statement: "Bunun cevabı bende yok. Soruyu iletebilirim: \(asked)", ask: "İleteyim mi?", done: "Tamam, sorunu ilettim."))
@@ -874,7 +1049,7 @@ public actor RequestConversation: Conversation {
         let said = answer.isEmpty ? unknown : answer
         if case .confirming(let p) = stage { return say("\(said) \(p.statement) \(p.ask)", .confirmation) }
         if said.hasSuffix("?") { return say(said, .reply) }
-        return say("\(said) \(hasOnlyNotes ? "Başka bir şey var mı?" : shortQuestion)", .reply)
+        return say("\(said) \(hasOnlyNotes || isLookedUp && request.kind == .talk ? "Başka bir şey var mı?" : shortQuestion)", .reply)
     }
 
     /// The user has told something, and no leave is waited for: asking the same once more would sound as if nobody had listened.
@@ -923,6 +1098,7 @@ public actor RequestConversation: Conversation {
     /// "Hayır" to a read-back.
     private func startOver() -> Step {
         stage = .reply
+        notes += longAnswers
         ownWords = []
         if isQuestionnaire {
             answers = [:]
@@ -934,6 +1110,8 @@ public actor RequestConversation: Conversation {
     }
 
     private func again(_ reason: String) -> Step {
+        // To say all of it once more is asked of nobody.
+        if let text = memory.longTalk { memory.longTalk = nil; return keepAll(text) }
         failures += 1
         if failures >= 3 { return giveUp(reason) }
         // What they have heard to its end need not be read again.

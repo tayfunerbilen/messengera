@@ -106,8 +106,11 @@ final class CallController {
             if h.isComplete != nil { audio.hint(h) }
             if let answer, answer.has(h), let isReceived = h.isReceived { settle(answer, isReceived) }
         case .callEnd(let e):
-            if answer?.turn.callId == e.callId { answer?.settle(.over) }
+            let old = answer
+            // What was said last goes out as a new matter: nobody listens along any more.
+            if old?.turn.callId == e.callId { answer = nil }
             run(.macEnded(e))
+            if old?.turn.callId == e.callId { old?.settle(.over) }
         case .receipt(let r) where r.result != .accepted: run(.tapRefused(r.message))
         default: break
         }
@@ -347,7 +350,8 @@ final class CallController {
             textTurn = 0
             // iOS may have ended the first one while the phone was ringing; without sound the app would now stop before the hang-up is out.
             holdBackground()
-            releaseBackground(after: 16)
+            // A long talk may still be on its way to the Mac. iOS gives about half a minute.
+            releaseBackground(after: 28)
             ended = EndedCall(summary)
             onEnded(summary)
         }
@@ -421,9 +425,14 @@ final class CallController {
         await upload(callId, turn, r, live)
     }
 
+    /// Milliseconds. Nobody says so much a second time.
+    private static let longTalk = 25_000
+
     private func upload(_ callId: String, _ turn: Int, _ r: LiveAnswer.Recording, _ live: LiveAnswer?) async {
-        for wait in [0.6, 1.5, nil] {
-            let blob = try? await link.upload(r.wav)
+        let sound = await Self.small(r.wav)
+        // In a lift the connection is away for longer than a moment.
+        for wait in r.durationMs >= Self.longTalk ? [0.6, 1.5, 3, 5, 5, 10, 10, 15, 15, 15, 20, 20, 20, 20, nil] : [0.6, 1.5, nil] {
+            let blob = try? await link.upload(sound)
             // The pieces arrived after all.
             if let live, live.state == .received { return live.isUploaded = false }
             if let blob {
@@ -441,6 +450,15 @@ final class CallController {
             link.send(.callAudio(end), ttl: 30)
         }
         run(.uploadFailed(turn: turn))
+    }
+
+    /// Minutes of sound are more than the relay takes at once.
+    private nonisolated static func small(_ wav: Data) async -> Data {
+        guard wav.count > Wav.rate * 2 * 90 else { return wav }
+        return await Task.detached {
+            let samples = wav.dropFirst(44).withUnsafeBytes { Array(UnsafeRawBufferPointer(rebasing: $0[..<($0.count / 2 * 2)]).bindMemory(to: Int16.self)) }
+            return VoiceCodec.packed(samples) ?? wav
+        }.value
     }
 
     /// Ringing in the background: keep running until the call is over and its last message is out.

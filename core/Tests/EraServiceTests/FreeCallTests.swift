@@ -10,7 +10,7 @@ import Testing
     private func bench(_ risk: Risk = .low) async throws -> (Bench, Shared<[EraRequest]>) {
         let about = Shared<[EraRequest]>([]), waiting = Shared<Shared<[FakeConversation]>?>(nil)
         let b = try await Bench(risk: risk) { d in
-            d.makeConversation = { r, _, _ in
+            d.makeConversation = { r, _, _, _ in
                 about.value.append(r)
                 guard let all = waiting.value, !all.value.isEmpty else { return FakeConversation() }
                 return all.value.removeFirst()
@@ -163,7 +163,7 @@ import Testing
         for hasRequest in [false, true] {
             let gate = AsyncStream.makeStream(of: Void.self), made = Shared<[FakeConversation]>([])
             let b = try await Bench { d in
-                d.makeConversation = { _, _, _ in
+                d.makeConversation = { _, _, _, _ in
                     for await _ in gate.stream { break }
                     let c = FakeConversation()
                     made.value.append(c)

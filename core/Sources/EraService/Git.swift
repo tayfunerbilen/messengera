@@ -29,6 +29,9 @@ enum Git {
         return out
     }
 
+    /// The latest commits, one per line.
+    static func latest(in folder: String) async -> String? { await git(["log", "-15", "--date=format:%d.%m. %H:%M", "--format=%h %ad %s"], in: folder) }
+
     /// What is new in one file. Empty: it has no change any more. Only files that git itself names are opened.
     static func change(_ path: String, in folder: String) async -> [StepDetail.Part] {
         await change(of: path, in: folder).map { var p = $0; p.text = Redactor.redact(p.text); return p }

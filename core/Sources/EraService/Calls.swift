@@ -48,9 +48,14 @@ struct Call {
     var discussed: Set<String> = []
 
     static let lostLimit: Millis = 30_000
+    /// In the middle of a long talk. The phone keeps all of it meanwhile.
+    static let longLost: Millis = 180_000
+    var lostPatience = Self.lostLimit
+    /// Goes up with every part of a long recording that is written down.
+    var workDone = 0
 
     func nextWake(_ p: RingPolicy) -> [Millis] {
-        phase == .ringing ? [ringEndsAt + p.answerSlack] : [deadline] + (lostSince.map { [$0 + Self.lostLimit] } ?? [])
+        phase == .ringing ? [ringEndsAt + p.answerSlack] : [deadline] + (lostSince.map { [$0 + lostPatience] } ?? [])
     }
 }
 
@@ -59,12 +64,20 @@ extension Service {
     static func speechTime(_ text: String) -> Millis { Millis(text.count) * 1000 / 7 }
     /// The other way round, and faster than any voice: what cannot have been heard yet after this time.
     static func spokenChars(in time: Millis) -> Int { Int(max(0, time) * 22 / 1000) }
-    /// The longest recording plus its upload.
+    /// Counted from the last thing that the user said.
     static let replyTime: Millis = 105_000
     static let approvalTime: Millis = 180_000
     static let workTime: Millis = 90_000
     static let goodbyeTime: Millis = 6_000
     static let maxAudio = 4 << 20
+    /// Samples of the longest talk that is listened to in one go: a little more than the phone records.
+    static let longestTalk = 16_000 * 60 * 31
+    /// The looker gives up earlier.
+    static let lookTime: Millis = 100_000
+    /// Somebody stopped in the middle of a long talk without having finished.
+    static let longPause: Millis = 600_000
+    /// Nobody waits longer than this without a word.
+    static let silentLook: [Double] = [15, 25]
 
     // MARK: Ringing
 
@@ -158,6 +171,7 @@ extension Service {
 
     func phoneSpoke(_ u: CallUtterance) {
         guard let c = call, c.id == u.callId else {
+            if takeLate(u) { return }
             discard(u.audioBlobId)
             return post(.callEnd(CallEnd(callId: u.callId, reason: .failed)), ttl: 600)
         }
@@ -168,6 +182,7 @@ extension Service {
         }
         // The pieces of the same answer, if there were any, did not all arrive. The first of them came sooner than this, and tells better what had been heard.
         let cutAt = u.heardChars.map { max(0, $0) } ?? recording.flatMap { $0.turn == u.turn ? $0.heardChars : nil }
+        let old = recording.flatMap { $0.turn == u.turn && $0.isUnfinished && $0.isLong ? $0 : nil }
         dropRecording()
         answerTimes = TurnTimes(way: .blob, endedAt: now)
         let generation = beginWork()
@@ -176,7 +191,7 @@ extension Service {
         let heard = cutAt ?? (u.interrupts == true ? heardChars(c, before: Millis(u.durationMs)) : nil)
         if let heard { call?.heardChars = heard }
         let spoken = heard.flatMap { n in c.lastSay.map { String($0.text.prefix(n)) } }
-        Task { await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken) }
+        Task { await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken, after: old) }
     }
 
     func phoneEnded(_ e: CallEnd) {
@@ -215,7 +230,12 @@ extension Service {
         call?.conversation = nil
         let generation = c.generation
         Task {
-            try? await Task.sleep(for: .milliseconds(Self.workTime))
+            // As long as it gets on, a long recording has its time.
+            var seen = -1
+            while let done = self.leaving[generation]?.workDone, done != seen {
+                seen = done
+                try? await Task.sleep(for: .milliseconds(Self.workTime))
+            }
             guard let c = self.leaving.removeValue(forKey: generation) else { return }
             if self.subject(c) == nil, let words = c.aside { self.passAside(words, session: c.sessionId) } else { self.settle(c, reason: .hungUp) }
             await c.conversation?.close()
@@ -358,10 +378,10 @@ extension Service {
         let generation = beginWork()
         changed()
         let history = Array(state.messages.map(\.message).filter { $0.sessionId == r.sessionId }.suffix(r.kind == .talk ? 40 : 20))
-        let voice = config.voice(home: home), make = deps.makeConversation
+        let voice = config.voice(home: home), make = deps.makeConversation, place = lookPlace(r.sessionId)
         Task {
             await old?.close()
-            let conversation = await make(r, history, voice)
+            let conversation = await make(r, history, voice, place)
             guard self.adopt(conversation, generation) else { return await conversation.close() }
             var step = await conversation.open(greets: before.isEmpty)
             let isShownOnly = step.heard == nil && heard != nil
@@ -376,28 +396,37 @@ extension Service {
         return true
     }
 
-    private func listen(to blob: String, _ l: (any PhoneLink)?, _ conversation: any Conversation, _ generation: Int, over spoken: String?) async {
-        var audio: Data?
+    /// `old`: a long talk that broke off and goes on with this recording.
+    private func listen(to blob: String, _ l: (any PhoneLink)?, _ conversation: any Conversation, _ generation: Int, over spoken: String?, after old: Recording?) async {
         let about = (leaving[generation] ?? call).flatMap { subject($0) }
-        for attempt in 0..<3 where audio == nil && isWanted(generation) {
+        let sound = await sound(of: blob, l) { await self.isWanted(generation) }
+        guard isWanted(generation) else { return }
+        guard let sound else {
+            // Most of it is here.
+            if let old, old.parts.end > 0 { return await understand(old.samples, old.parts, conversation, generation, over: spoken, isGuessed: false) }
+            return take(Self.deaf("Sesin bana ulaşmadı.", about), generation)
+        }
+        await understand(Array(old?.samples.prefix(old?.before ?? 0) ?? []) + sound, old?.parts.copy(upTo: old?.before ?? 0) ?? Parts(), conversation, generation, over: spoken, isGuessed: false)
+    }
+
+    /// A recording that the phone sent as a whole.
+    func sound(of blob: String, _ l: (any PhoneLink)?, while isWanted: @escaping @Sendable () async -> Bool) async -> [Int16]? {
+        var audio: Data?
+        for attempt in 0..<3 {
+            guard audio == nil, await isWanted() else { break }
             if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
             do { audio = try await l?.download(blob) }
             catch RelayError.http(404) { break }
             catch {}
         }
         try? await l?.deleteBlob(blob)
-        guard isWanted(generation) else { return }
-        guard let audio, audio.count <= Self.maxAudio, audio.prefix(4) == Data("RIFF".utf8) else {
+        guard let data = audio else { return nil }
+        if VoiceCodec.isPacked(data), let samples = await offPool({ VoiceCodec.unpacked(data, longest: Self.longestTalk) }) { return samples }
+        guard data.count <= Self.maxAudio, let samples = Wave.samples(of: data) else {
             log.write("recording could not be read")
-            return take(Self.deaf("Sesin bana ulaşmadı.", about), generation)
+            return nil
         }
-        let file = home.temp.appendingPathComponent("\(UUID().uuidString).wav")
-        defer { try? FileManager.default.removeItem(at: file) }
-        do { try SafeFile.write(audio, to: file) } catch {
-            log.write("recording could not be stored")
-            return take(Self.deaf("Şu an seni dinleyemiyorum.", about), generation)
-        }
-        take(await conversation.hear(wav: file, over: spoken, early: early(generation)), generation)
+        return samples
     }
 
     /// Without buttons on the screen the user gets another try.
@@ -433,7 +462,14 @@ extension Service {
         if let t = step.trace { log.write("call understood: \(t) (\(index(c.requestId).map { state.requests[$0].request }.map { "\($0.kind.rawValue), \($0.risk.rawValue)" } ?? "gone"))") }
         if !step.resumes, !step.keepsTold { call?.told = step.toldSoFar; call?.aside = step.asideSoFar }
         if step.resumes, let last = c.lastSay { return say(last.text, expects: last.expects, resumes: true) }
-        guard let r = subject(c) else { return moveOn(saying: before + " Bu soru kapandı.", reason: .finished) }
+        guard let r = subject(c) else {
+            // It was settled while they talked, and nobody interrupted them. A yes or no to it comes too late, everything else they said still counts.
+            if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: nil) }
+            let isDecision = step.commit?.verdict == .allow || step.commit?.verdict == .answer
+            let words = (isDecision ? nil : step.commit?.text) ?? step.aside ?? step.asideSoFar
+            if let words { passAside(words, session: c.sessionId) }
+            return moveOn(saying: before + (words == nil ? " Bu soru kapandı." : " Bu soru bu arada kapandı, söylediklerini yine de ilettim."), reason: .finished)
+        }
         if let h = step.heard, !h.isEmpty, !isHeardKnown { spokenMessage(h, session: r.sessionId, request: r.kind == .talk ? nil : r.id) }
 
         let putsOff = Self.putsOff(after: step, c.putsOff)
@@ -457,6 +493,7 @@ extension Service {
             return moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
         }
         let text = before.isEmpty ? step.text : before + " " + step.text
+        if step.looks { return lookUp(saying: text, heard: step.heard, generation) }
         if step.expects == .nothing {
             // No decision was made; the request stays open in the chat, and what was told beside it waits there too.
             if r.kind == .talk { if let words = step.asideSoFar { passAside(words, session: r.sessionId, isTalk: true) } } else { keep(step.asideSoFar, for: r.id) }
@@ -485,35 +522,63 @@ extension Service {
     /// The whole label has to be a "no": "Hayır, yedek almadan gönder" starts something.
     static func isRefusal(_ label: String?) -> Bool { YesNo.match(label ?? "") == .no }
 
-    private func say(_ text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil) {
+    private func say(_ text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, goesOn: Bool? = nil) {
+        // The text before is short, and the phone says all of it before this one.
+        let bridge = call?.lastSay?.goesOn == true ? speech : nil
+        saveUnfinished()
         guard var c = call else { return }
         c.turn += 1
         c.isBusy = false
         let s = CallSay(callId: c.id, requestId: c.requestId, turn: c.turn, text: text.trimmingCharacters(in: .whitespaces), expects: expects, heard: heard, showImage: showImage, resumes: resumes, voice: resumes == true ? nil : macVoice,
-                        listensLive: expects == .reply || expects == .confirmation ? true : nil)
+                        listensLive: goesOn != true && (expects == .reply || expects == .confirmation) ? true : nil, goesOn: goesOn)
         c.lastSay = s
         c.saidAt = now
         c.heldTime = 0
         if resumes != true { c.heardChars = 0 }
+        c.lostPatience = Call.lostLimit
         c.deadline = now + Self.speechTime(s.text) + (expects == .nothing ? Self.goodbyeTime : expects == .screenApproval ? Self.approvalTime : Self.replyTime)
         dropRecording()
         call = c
         post(.callSay(s), ttl: 120)
         noteAnswer(s)
-        if let voice = s.voice { speak(s, voice) }
+        if let voice = s.voice { speak(s, voice, after: bridge) }
         prepareReplies(s)
         changed()
+    }
+
+    /// The call goes on while somebody looks: nobody listens meanwhile, and the answer follows by itself.
+    private func lookUp(saying text: String, heard: String?, _ generation: Int) {
+        guard let conversation = call?.conversation else { return }
+        bridge(text, heard: heard)
+        Task { self.take(await conversation.look(), generation) }
+        Task {
+            for (i, wait) in Self.silentLook.enumerated() {
+                try? await Task.sleep(for: .seconds(wait))
+                guard self.call?.generation == generation, self.call?.isBusy == true else { return }
+                self.bridge(i == 0 ? "Hâlâ bakıyorum." : "Biraz uzun sürdü, bakmaya devam ediyorum.")
+            }
+        }
+    }
+
+    private func bridge(_ text: String, heard: String? = nil) {
+        say(text, expects: .reply, heard: heard, goesOn: true)
+        call?.isBusy = true
+        // What they asked is noted. When they hang up now, that goes to the session.
+        call?.isListening = false
+        call?.deadline = now + Self.lookTime
+        reschedule()
     }
 
     /// The voice of the Mac that the user chose, as long as it is here.
     var macVoice: String? { state.phone?.hello.voice.flatMap { v in speaker?.voices.contains { $0.id == v } == true ? v : nil } }
 
     /// Sends the sound while it is still being made.
-    private func speak(_ s: CallSay, _ voice: String) {
-        speech?.cancel()
+    private func speak(_ s: CallSay, _ voice: String, after bridge: Task<Void, Never>?) {
+        if bridge == nil { speech?.cancel() }
         guard let speaker else { return }
         let l = log
         speech = Task {
+            await bridge?.value
             do {
                 for try await piece in speaker.speak(s.text, voice: voice) {
                     guard !Task.isCancelled else { return }
@@ -532,6 +597,7 @@ extension Service {
 
     /// This request is done with: go to the session's next one, or say goodbye. Other sessions call by themselves.
     private func moveOn(saying text: String, heard: String? = nil, reason: CallEnd.Reason, isLast: Bool = false) {
+        saveUnfinished()
         guard let c = call else { return }
         generations += 1
         call?.generation = generations
@@ -563,6 +629,14 @@ extension Service {
             .min(by: RingPolicy.isBefore)?.id
     }
 
+    /// In the middle of a long talk.
+    func isTalkingOn(_ c: Call) -> Bool {
+        guard let r = recording else { return false }
+        return r.turn == c.turn && r.isLong && r.isUnfinished && r.phase != .dropped
+    }
+    /// Settled by a tap on the phone, which stops the recording.
+    static func isByHand(_ r: StoredRequest) -> Bool { r.request.status == .decided }
+
     /// A tap, an answer on the Mac, an expiry or a withdrawal hit the request the call is about.
     func requestClosedDuringCall(_ r: StoredRequest) {
         guard let c = call, c.requestId == r.request.id, c.ending == nil else { return }
@@ -580,6 +654,8 @@ extension Service {
         case (_, .instruct?): "Notunu aldım, ona göre devam ediyorum."
         default: "Cevabını aldım, devam ediyorum."
         }
+        // Nobody is interrupted. They hear of it when they have finished.
+        if isTalkingOn(c), !Self.isByHand(r) { return }
         _ = stayWithLastWords(c)
         moveOn(saying: text, reason: onMac ? .answeredOnMac : .finished)
     }
@@ -610,6 +686,7 @@ extension Service {
 
     func finishCall(_ id: String, reason: CallEnd.Reason, tell: Bool) {
         guard let c = call, c.id == id else { return }
+        saveUnfinished(mayFollow: true)
         call = nil
         speech?.cancel(); speech = nil
         recording = nil
@@ -634,7 +711,7 @@ extension Service {
             ringMissed(c, tells: true)
             return finishCall(c.id, reason: .unanswered, tell: true)
         }
-        if let since = c.lostSince, t - since >= Call.lostLimit {
+        if let since = c.lostSince, t - since >= c.lostPatience {
             if stayWithLastWords(c) { return finishCall(c.id, reason: .failed, tell: true) }
             if !settleTold(c), c.ending == nil { ringMissed(c) }
             return finishCall(c.id, reason: .failed, tell: true)

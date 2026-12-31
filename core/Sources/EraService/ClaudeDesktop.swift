@@ -322,7 +322,4 @@ public struct ClaudeDesktop: SessionStarter {
     }
 
     /// Some of these calls wait for the user's click, which must not hold up a thread that others need.
-    private func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { done in Thread.detachNewThread { done.resume(returning: work()) } }
-    }
 }

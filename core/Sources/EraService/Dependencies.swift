@@ -31,7 +31,8 @@ public struct RiskInput: Sendable {
 /// Everything the service gets from outside, so tests can replace it.
 public struct Dependencies: Sendable {
     public var now: @Sendable () -> Millis = { .now }
-    public var makeConversation: @Sendable (EraRequest, [ChatMessage], VoiceConfig) async -> any Conversation
+    /// The last argument: where to look when the user asks something during the call.
+    public var makeConversation: @Sendable (EraRequest, [ChatMessage], VoiceConfig, LookPlace?) async -> any Conversation
     public var assessRisk: @Sendable (RiskInput) -> Risk
     public var needsAnswer: @Sendable (String) -> Bool
     public var sessionName: @Sendable (String, EraConfig) async -> String? = { id, c in
@@ -70,7 +71,7 @@ public struct Dependencies: Sendable {
     /// Tests switch this off and call `tick()`.
     public var runsTimer = true
 
-    public init(makeConversation: @escaping @Sendable (EraRequest, [ChatMessage], VoiceConfig) async -> any Conversation,
+    public init(makeConversation: @escaping @Sendable (EraRequest, [ChatMessage], VoiceConfig, LookPlace?) async -> any Conversation,
                 assessRisk: @escaping @Sendable (RiskInput) -> Risk, needsAnswer: @escaping @Sendable (String) -> Bool) {
         self.makeConversation = makeConversation; self.assessRisk = assessRisk; self.needsAnswer = needsAnswer
     }

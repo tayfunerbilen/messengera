@@ -187,7 +187,7 @@ import Testing
         let kinds = Shared<[String]>([])
         let b = try await bench { d in
             let make = d.makeConversation
-            d.makeConversation = { r, m, v in kinds.value.append(r.summary); return await make(r, m, v) }
+            d.makeConversation = { r, m, v, p in kinds.value.append(r.summary); return await make(r, m, v, p) }
         }
         try await act(b, "working")
         b.link.phone(.callRequest(CallRequest(callId: "c1", sessionId: "s1")))

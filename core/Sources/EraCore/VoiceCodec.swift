@@ -19,6 +19,38 @@ public enum VoiceCodec {
     /// Name of a fixed sentence whose sound comes with the app.
     public static func key(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
 
+    /// Stands before the packets of a recording that is stored as a whole.
+    static let mark = Data("ERAOPUS1".utf8)
+
+    /// A long recording made small enough for the relay. `samples`: 16-bit, `micRate`. Nil: this system cannot encode.
+    public static func packed(_ samples: [Int16]) -> Data? {
+        guard let encoder = VoiceEncoder(rate: micRate), !samples.isEmpty else { return nil }
+        var out = mark
+        let step = Int(micRate) * 2
+        for i in stride(from: 0, to: samples.count, by: step) {
+            let part = samples[i..<min(i + step, samples.count)]
+            out.append(encoder.encode(part.withUnsafeBytes { Data($0) }, isLast: i + step >= samples.count))
+        }
+        return out.count > mark.count ? out : nil
+    }
+
+    public static func isPacked(_ data: Data) -> Bool { data.starts(with: mark) }
+
+    /// Nil: not one of ours, or broken.
+    public static func unpacked(_ data: Data, longest: Int) -> [Int16]? {
+        guard isPacked(data), let decoder = VoiceDecoder(rate: micRate) else { return nil }
+        let packets = split(Data(data.dropFirst(mark.count)))
+        guard !packets.isEmpty, packets.count * Int(frames(micRate)) <= longest else { return nil }
+        var out: [Int16] = []
+        out.reserveCapacity(packets.count * Int(frames(micRate)))
+        for i in stride(from: 0, to: packets.count, by: 100) {
+            let some = packets[i..<min(i + 100, packets.count)].reduce(into: Data()) { $0.append(contentsOf: [UInt8($1.count & 0xff), UInt8($1.count >> 8)]); $0.append($1) }
+            guard let sound = decoder.decode(some), let floats = sound.floatChannelData?[0] else { return nil }
+            out += (0..<Int(sound.frameLength)).map { Int16(max(-1, min(1, floats[$0])) * 32_767) }
+        }
+        return out
+    }
+
     static func split(_ data: Data) -> [Data] {
         var out: [Data] = [], i = data.startIndex
         while i + 2 <= data.endIndex {

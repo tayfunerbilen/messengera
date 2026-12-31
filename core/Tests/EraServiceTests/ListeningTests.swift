@@ -1,8 +1,8 @@
 import EraCore
-import EraVoice
 import Foundation
 import Testing
 @testable import EraService
+@testable import EraVoice
 
 /// Understands every recording as prepared, and keeps guesses apart from what counts.
 private actor LiveConversation: Conversation {
@@ -11,7 +11,14 @@ private actor LiveConversation: Conversation {
     private var guessed: Step?
     let step: Step
     let isComplete: Bool?
-    init(_ step: Step, isComplete: Bool? = true) { self.step = step; self.isComplete = isComplete }
+    let writes: Bool
+    init(_ step: Step, isComplete: Bool? = true, writes: Bool = false) { self.step = step; self.isComplete = isComplete; self.writes = writes }
+    func write(part: URL) async -> String? { log.append("write"); return writes ? "parça" : nil }
+    func hear(wav: URL, after said: String, over spoken: String?, early: Early) async -> Step {
+        guard said.isEmpty else { log.append("hear after " + said); note(wav); return step }
+        return await hear(wav: wav, over: spoken, early: early)
+    }
+    func look() async -> Step { Step(text: "Buton lacivert.", expects: .reply) }
     func open(greets: Bool) async -> Step { Step(text: "Form hazır. Göndereyim mi?", expects: .reply) }
     func hear(wav: URL) async -> Step { log.append("hear"); note(wav); return step }
     func hear(wav: URL, over spoken: String) async -> Step { log.append("hear over " + spoken); note(wav); return step }
@@ -54,7 +61,7 @@ private extension Service {
 
     private func start(_ c: LiveConversation, speaker: AheadSpeaker? = nil) async throws -> (Bench, CallRing) {
         let b = try await Bench { d in
-            d.makeConversation = { _, _, _ in c }
+            d.makeConversation = { _, _, _, _ in c }
             if let speaker { d.makeSpeaker = { _, _ in speaker } }
         }
         if speaker != nil {
@@ -125,6 +132,110 @@ private extension Service {
         _ = try await eventually("no recording is left") { try temp(b).isEmpty ? true : nil }
     }
 
+    /// Whoever talks for minutes is written down meanwhile, and the call stays however long it takes.
+    @Test func aLongTalkIsWrittenDownInParts() async throws {
+        let c = LiveConversation(yes, isComplete: false, writes: true), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        for i in 0..<400 {
+            b.link.phone(v.piece())
+            b.clock.advance(1)
+            if i % 40 == 0 { await b.pass(0) }
+        }
+        _ = try await eventually("parts") { await c.log.filter { $0 == "write" }.count >= 2 ? true : nil }
+        b.link.phone(v.piece(isLast: true))
+        _ = try await b.say(2)
+        let log = await c.log
+        #expect(log.last == "hear after parça" + String(repeating: " parça", count: log.filter { $0 == "write" }.count - 1))
+        // The end alone is left to understand.
+        #expect(await c.sizes.last! < 32_000 * 32)
+        _ = try await eventually("no recording is left") { try temp(b).isEmpty ? true : nil }
+    }
+
+    /// `seconds` of talking, one piece per second of the clock's time.
+    private func talk(_ b: Bench, _ v: inout Voice, seconds: Int) async throws {
+        for i in 0..<seconds * 5 {
+            b.link.phone(v.piece())
+            if i % 50 == 0 { try await b.settle() }
+        }
+        try await b.settle()
+    }
+    private func inbox(_ b: Bench) async -> [String] { await b.service.state.inbox.compactMap(\.text) }
+
+    /// Another device takes the sound away in the middle. The next recording goes on with the talk.
+    @Test func aTalkThatBreaksOffGoesOn() async throws {
+        let c = LiveConversation(yes, isComplete: false, writes: true), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        try await talk(b, &v, seconds: 24)
+        b.link.phone(v.piece(isLast: true, isEmpty: true, isCancelled: true))
+        try await b.settle()
+        #expect(await b.link.says.count == 1)
+        // A cough between the two takes nothing away.
+        var cough = Voice(call: r.callId, take: 2)
+        b.link.phone(cough.piece()); b.link.phone(cough.piece(isLast: true, isEmpty: true, isCancelled: true))
+        var w = Voice(call: r.callId, take: 3)
+        b.link.phone(w.piece()); b.link.phone(w.piece(isLast: true))
+        _ = try await b.say(2)
+        // 24 s, a second of silence and the rest.
+        #expect(await c.sizes.last.map { ($0 - 44) / 32_000 } == 25)
+        #expect(await inbox(b).isEmpty)
+    }
+
+    /// The phone is gone for good: the words go to the session, and nothing in them is a decision.
+    @Test func aTalkReachesTheSessionWithoutThePhone() async throws {
+        let c = LiveConversation(yes, isComplete: false, writes: true), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        try await talk(b, &v, seconds: 32)
+        b.link.phone(.callEnd(CallEnd(callId: r.callId, reason: .failed)))
+        try await b.settle()
+        // The phone may still send the whole.
+        #expect(await b.service.awaited == r.callId)
+        let blob = try await b.link.upload(Wave.data([Int16](repeating: 900, count: 16_000 * 40)))
+        b.link.phone(.callUtterance(CallUtterance(callId: r.callId, turn: 1, audioBlobId: blob, durationMs: 40_000)))
+        let words = try await eventually("words") { await inbox(b).first }
+        #expect(words.contains("parça parça") && words.contains("yarıda kaldı") && words.contains("onay değildir"))
+        #expect(await b.service.state.requests.first?.request.status == .open)
+        #expect(await b.service.awaited == nil)
+    }
+
+    /// The question is answered on the Mac meanwhile. They finish, and hear of it then.
+    @Test func nobodyIsInterruptedByTheEndOfTheQuestion() async throws {
+        var told = Step(text: "Tamam.", expects: .reply, heard: "Uzun uzun anlattım.")
+        told.asideSoFar = "Uzun uzun anlattım."
+        let c = LiveConversation(told, isComplete: false, writes: true), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        try await talk(b, &v, seconds: 24)
+        let id = try #require(await b.service.state.requests.first?.request.id)
+        _ = await b.service.close(id, as: .resolvedLocally)
+        try await b.settle()
+        #expect(await b.link.says.count == 1)
+        b.link.phone(v.piece(isLast: true))
+        #expect(try await b.say(2).text.contains("söylediklerini yine de ilettim"))
+        #expect(await inbox(b).contains { $0.contains("Uzun uzun anlattım.") })
+    }
+
+    /// A street that sounds like a voice does not keep them waiting, but whoever goes on after a rest is heard.
+    @Test func onlyNoiseEndsATalk() async throws {
+        let c = LiveConversation(yes, isComplete: false, writes: false), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        for _ in 0..<320 { b.link.phone(v.piece()) }
+        // Nothing understood twice, and nothing since.
+        #expect(try await b.say(2).text.hasPrefix(yes.text))
+        #expect(await c.log.last == "hear")
+    }
+
+    /// The answer to a question comes by itself, and nobody listens before it.
+    @Test func theAnswerFollowsByItself() async throws {
+        var bridge = Step(text: "Hemen bakıyorum.", expects: .reply, heard: "Buton hangi renk?")
+        bridge.looks = true
+        let c = LiveConversation(bridge), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece()); b.link.phone(v.piece(isLast: true))
+        let first = try await b.say(2)
+        #expect(first.goesOn == true && first.listensLive == nil && first.expects == .reply)
+        let second = try await b.say(3)
+        #expect(second.text == "Buton lacivert." && second.goesOn == nil && second.listensLive == true)
+    }
+
     /// A cough: nothing counts, and the next take is a new answer to the same text.
     @Test func aCancelledTakeIsNoAnswer() async throws {
         let c = LiveConversation(yes), (b, r) = try await start(c)
@@ -185,7 +296,7 @@ private extension Service {
         b.link.phone(v.piece(isPause: true))
         _ = try await hint(b) { $0.isComplete != nil }
         await b.pass(11)
-        #expect(await b.service.heardSoFar == 0)
+        #expect(await b.service.isGivenUp)
         #expect(await b.service.call != nil)
         b.link.phone(v.piece())
         #expect(try await hint(b) { $0.isReceived != nil }.isReceived == false)
@@ -258,7 +369,7 @@ private extension Service {
     }
     /// A call in which something risky is being read out, as turn 2.
     private func readBack() async throws -> (Bench, CallRing, EraRequest) {
-        let b = try await Bench { d in d.makeConversation = { r, _, _ in RequestConversation(request: r, transcriber: SaysYes(), interpreter: Mute()) } }
+        let b = try await Bench { d in d.makeConversation = { r, _, _, _ in RequestConversation(request: r, transcriber: SaysYes(), interpreter: Mute()) } }
         let q = try await b.request(.call, risk: .high)
         await b.pass(30)
         let r = try await b.ring()
@@ -352,4 +463,9 @@ private extension Service {
         for part in ["live, understood ahead", "waited 900 ms", "silence 500 ms", "transcription 200 ms", "understanding 3 ms", "gaps 1 (40 ms)", "false 1"] { #expect(line.contains(part), "\(line)") }
         #expect(!line.contains("Evet") && !line.contains("gönder"))
     }
+}
+
+private extension Service {
+    var awaited: String? { unfinished?.callId }
+    var isGivenUp: Bool { recording?.phase == .abandoned }
 }

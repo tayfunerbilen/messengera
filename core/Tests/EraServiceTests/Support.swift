@@ -195,7 +195,7 @@ struct Phone: Sendable {
     }
 }
 
-let wav = Data("RIFF".utf8) + Data(count: 40)
+let wav = Wave.data([Int16](repeating: 0, count: 3200))
 
 /// As the `era` of the session does it: it reads the files and hands over copies.
 extension Attachments {
@@ -246,7 +246,7 @@ struct Bench {
         self.home = home
         phone = Phone(clock: clock)
         let clock = clock, link = link, pusher = pusher, conversations = conversations, awake = awake, isOnMains = isOnMains, processes = processes, asksPermission = asksPermission
-        var d = Dependencies(makeConversation: { _, _, _ in
+        var d = Dependencies(makeConversation: { _, _, _, _ in
             var all = conversations.value
             let next = all.isEmpty ? FakeConversation() : all.removeFirst()
             conversations.value = all

@@ -61,6 +61,8 @@ struct CallMachine: Equatable, Sendable {
         fileprivate var silences = 0
         /// The user has begun to answer, so a lost recording must be mentioned.
         fileprivate var hasSpoken = false
+        /// When this answer began, and when it was muted.
+        fileprivate var spokenSince: Millis = 0, mutedAt: Millis = 0
         /// A quiet sound tells that the answer is being understood.
         var isThinking = false
         fileprivate var endsAfterSpeech = false
@@ -72,7 +74,7 @@ struct CallMachine: Equatable, Sendable {
         var isSpeaking: Bool { speech != nil }
         var isOnHold: Bool { held != nil }
         /// Whoever has understood may answer at once. Where noise did so twice, the text is read to its end.
-        var mayBeCutShort: Bool { speech == .say && (say?.expects == .reply || say?.expects == .confirmation) && falseCuts < 2 }
+        var mayBeCutShort: Bool { speech == .say && say?.goesOn != true && (say?.expects == .reply || say?.expects == .confirmation) && falseCuts < 2 }
         /// Voice is not enough: the screen must approve, or something is wrong with sound or connection.
         var needsScreen: Bool { isAnswered && (phase == .screen || notice != nil || connectedAt != nil && isMacSilent || say?.expects == .screenApproval) }
     }
@@ -170,6 +172,8 @@ struct CallMachine: Equatable, Sendable {
     /// A quick answer needs no sound before it.
     static let thinkingWait = 0.7
     static let replyWait = 45.0
+    /// The Mac looks something up. It says so itself when it gives up.
+    static let lookWait = 110.0
     static let giveUpWait = 60.0
     static let farewellWait = 4.0
     /// The time to answer when the clocks differ. The Mac ends its ring in any case; this is for when it cannot.
@@ -258,7 +262,14 @@ struct CallMachine: Equatable, Sendable {
         case .failed where a.isAnswered: "Arama kesildi. Buradan yazabilirsin."
         default: nil
         }
-        return end(a, e.reason, tellMac: false, kit: kit, notice: notice, now)
+        // The Mac may have lost sight of the phone in the middle of a long talk. It still takes the words.
+        return lastWords(a, now) + end(a, e.reason, tellMac: false, kit: kit, notice: notice, now)
+    }
+
+    /// Who mutes and hangs up takes a short answer back. Minutes of talking before that were meant.
+    private func lastWords(_ a: Active, _ now: Millis) -> [Effect] {
+        guard a.phase == .listening, a.hasSpoken, !a.isMuted || a.mutedAt - a.spokenSince >= 30_000 else { return [] }
+        return [.uploadLastWords(callId: a.ring.callId, turn: a.lastTurn, interrupts: a.isOnHold)]
     }
 
     private mutating func remember(_ callId: String) {
@@ -315,8 +326,7 @@ struct CallMachine: Equatable, Sendable {
 
         case .userEnded:
             if a.isAnswered || a.isOutgoing {
-                let words: [Effect] = a.phase == .listening && a.hasSpoken && !a.isMuted ? [.uploadLastWords(callId: a.ring.callId, turn: a.lastTurn, interrupts: a.isOnHold)] : []
-                return words + end(a, .hungUp, tellMac: a.isAnswered, kit: nil, now)
+                return lastWords(a, now) + end(a, .hungUp, tellMac: a.isAnswered, kit: nil, now)
             }
             // "Declined" silences the session for a while, so only a person may cause it.
             let isPerson = a.reportedAt.map { now - $0 >= Self.fastestDecline } ?? false
@@ -357,6 +367,7 @@ struct CallMachine: Equatable, Sendable {
             return local(&a, "Mikrofon izni kapalı olduğu için seni duyamıyorum. Şimdilik kapatıyorum, sohbetten yazabilirsin.", then: .hangUp)
 
         case .muted(let m):
+            if m, !a.isMuted { a.mutedAt = now }
             a.isMuted = m
             return m && a.phase == .listening && a.held != nil ? [.stopListening] + resume(&a) : []
 
@@ -374,7 +385,8 @@ struct CallMachine: Equatable, Sendable {
             guard a.isAudioActive, !a.isInterrupted else { return quiet + (a.isInterrupted && isGoodbye(a) ? [.schedule(.farewell, seconds: Self.giveUpWait)] : []) }
             switch a.speech {
             case .local: return quiet
-            case .say where a.say?.expects == .nothing: return quiet
+            // "Hemen bakıyorum" is short, and the answer waits for its end.
+            case .say where a.say?.expects == .nothing || a.say?.goesOn == true: return quiet
             case .say: a.speech = nil; return quiet + [.stopSpeech] + beginSay(&a)
             case nil where s.resumes == true && a.held != nil:
                 a.pendingSay = nil
@@ -393,7 +405,7 @@ struct CallMachine: Equatable, Sendable {
             return [.stopSpeech] + afterSpeech(&a, now)
 
         case .speechStarted:
-            if a.phase == .listening { a.hasSpoken = true }
+            if a.phase == .listening { a.hasSpoken = true; a.spokenSince = now }
             return []
 
         case .cutIn(let id):
@@ -402,6 +414,7 @@ struct CallMachine: Equatable, Sendable {
             a.speech = nil
             a.phase = .listening
             a.hasSpoken = true
+            a.spokenSince = now
             return []
 
         case .utterance(let wav, let ms):
@@ -409,7 +422,7 @@ struct CallMachine: Equatable, Sendable {
             a.silences = 0
             a.phase = .waiting
             return [.cancel(.giveUp), .upload(callId: a.ring.callId, turn: a.lastTurn, wav, durationMs: ms),
-                    .schedule(.thinking, seconds: Self.thinkingWait), .schedule(.reply, seconds: Self.replyWait)]
+                    .schedule(.thinking, seconds: Self.thinkingWait), .schedule(.reply, seconds: Self.replyWait + Double(ms) / 12_000)]
 
         case .silence:
             guard a.phase == .listening else { return [] }
@@ -538,6 +551,10 @@ struct CallMachine: Equatable, Sendable {
         if a.pendingSay != nil { return beginSay(&a) }
         if a.endsAfterSpeech { return end(a, .finished, tellMac: false, kit: .remote, now) }
         switch done {
+        case .say where a.say?.goesOn == true:
+            a.phase = .waiting
+            a.isThinking = true
+            return [.think, .schedule(.reply, seconds: Self.lookWait)]
         case .say:
             switch a.say?.expects {
             case .reply, .confirmation: return listen(&a)

@@ -46,9 +46,11 @@ public struct CallSay: Codable, Sendable, Hashable {
     public var voice: String?
     /// The Mac understands `callAudio`: the phone sends the answer while it is being spoken. Otherwise it sends a `callUtterance`.
     public var listensLive: Bool?
-    public init(callId: String, requestId: String, turn: Int, text: String, expects: Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, voice: String? = nil, listensLive: Bool? = nil) {
+    /// The Mac looks something up and goes on by itself with the next turn: nobody listens after this text. `expects` is `reply`, for a phone that does not know this.
+    public var goesOn: Bool?
+    public init(callId: String, requestId: String, turn: Int, text: String, expects: Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, voice: String? = nil, listensLive: Bool? = nil, goesOn: Bool? = nil) {
         self.callId = callId; self.requestId = requestId; self.turn = turn; self.text = text; self.expects = expects
-        self.heard = heard; self.showImage = showImage; self.resumes = resumes; self.voice = voice; self.listensLive = listensLive
+        self.heard = heard; self.showImage = showImage; self.resumes = resumes; self.voice = voice; self.listensLive = listensLive; self.goesOn = goesOn
     }
 }
 

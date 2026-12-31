@@ -16,7 +16,8 @@ struct Endpointer: Sendable {
         var close = -90.0
         /// Voiced time needed to count as speech, so that a cough or a tap is not sent. "Evet" has about 0.25 s.
         var minimumSpeech = 0.16
-        var maximum = 60.0
+        /// Whoever has much to tell is not interrupted. Only a noise that never ends must not go on forever.
+        var maximum = 1800.0
         var noSpeech = 12.0
         /// Decibels above the room noise.
         var startMargin = 10.0
@@ -112,7 +113,7 @@ struct Endpointer: Sendable {
             if isPaused {
                 // A click or a breath is not going on.
                 again += duration
-                if again >= Self.goingOn { isPaused = false; lastVoice = time; patience = config.trailingSilence; result = .resumed }
+                if again >= Self.goingOn { isPaused = false; lastVoice = time; result = .resumed }
             } else {
                 lastVoice = time
             }
@@ -124,6 +125,7 @@ struct Endpointer: Sendable {
         } else if isInSpeech {
             again = 0
             if hasSpeech {
+                if !isPaused { patience = config.trailingSilence + unhurried.unknown }
                 if quiet >= patience - Self.epsilon { return finish() }
                 if let p = config.pause, hasStarted, !isPaused, quiet >= p - Self.epsilon { isPaused = true; result = .paused }
             } else if quiet >= 0.35 - Self.epsilon {
@@ -167,8 +169,15 @@ struct Endpointer: Sendable {
     mutating func hint(isComplete: Bool) -> Result? {
         guard isPaused, !isDone else { return nil }
         // The interpreter is hardly ever ready earlier, so this costs nobody time.
-        patience = isComplete ? 0.5 : 1.5
+        patience = isComplete ? 0.5 + unhurried.complete : 1.5 + unhurried.open
         return again == 0 && quiet >= patience - Self.epsilon ? finish() : nil
+    }
+
+    /// Seconds from the first voice to the last.
+    var spoken: Double { hasStarted ? lastVoice - speechStart : 0 }
+    /// "Evet" is answered at once. Whoever has been telling something for a while stops to think, and more silence than that is needed before it is their end.
+    private var unhurried: (complete: Double, open: Double, unknown: Double) {
+        spoken < 6 ? (0, 0, 0) : spoken < 15 ? (0.7, 1.2, 1) : spoken < 45 ? (1.2, 2, 1.8) : (2, 3.5, 3)
     }
 
     /// What was said until now is the answer.
@@ -230,7 +239,8 @@ enum Wav {
         d.append(contentsOf: "RIFF".utf8); put(UInt32(36 + bytes)); d.append(contentsOf: "WAVEfmt ".utf8)
         put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(rate)); put(UInt32(rate * 2)); put(UInt16(2)); put(UInt16(16))
         d.append(contentsOf: "data".utf8); put(UInt32(bytes))
-        for s in samples { put(s) }
+        // Minutes of sound, one number at a time, would keep the sound waiting.
+        Array(samples).withUnsafeBytes { d.append(contentsOf: $0) }
         return d
     }
 }
@@ -299,6 +309,7 @@ struct UtteranceRecorder {
     /// A voice was heard until `end`, a sample of this recording.
     mutating func detected(until end: Int) { endpointer.detected(until: Double(end) / Double(Wav.rate)) }
     mutating func goOnWithoutDetector() { endpointer.goOnWithoutDetector() }
+    var spoken: Double { endpointer.spoken }
     /// Seconds since the last voice.
     var quiet: Double { endpointer.quiet + Double(samples.count - used) / Double(Wav.rate) }
 

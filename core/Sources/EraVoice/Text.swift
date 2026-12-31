@@ -282,5 +282,16 @@ enum Lexicon {
         "baska", "bir", "sey", "hadi", "o", "zaman", "cok", "abi", "hocam", "bay", "bye", "ben", "simdi", "gerek",
     ]
     /// Nothing but thanks and a farewell.
+    /// The end of a long talk says that this was all: "Bu kadar.", "Şimdilik bunları yap.", "Kapatıyorum."
+    static func closes(_ s: String) -> Bool {
+        // "Şimdi…" is a breath.
+        guard let last = Text.sentences(s).last, !Text.matches(last, "(\\.\\.|…|,)$") else { return false }
+        let words = Text.words(last), end = words.joined(separator: " ")
+        // "O pencereyi de kapatalım" is an order. Behind the phrase nothing may follow but more of the kind: "bu kadar geniş olmasın" goes on.
+        let polite = "( (simdilik|benden|bu|kadar|iste|hadi|tamam|mi|sag|ol|sagol|tesekkurler|tesekkur|ederim|ederiz|kolay|gelsin|gorusuruz|gorusmek|uzere|iyi|gunler|calismalar|aksamlar|geceler|hosca|kal|hoscakal))*$"
+        return Text.matches(end, "\\b(bu kadar|bukadar|hepsi bu|bunlar bu kadar|baska bir sey yok|gorusuruz|gorusmek uzere|hosca kal|hoscakal|kolay gelsin|sag ol|sagol|tesekkurler|tesekkur ederim|soyleyeceklerim bunlar|diyeceklerim bunlar)" + polite)
+            || words.count <= 4 && Text.matches(end, "\\b(kapatiyorum|kapatabilirsin|kapatalim)" + polite)
+            || isGoodbye(last) && Text.matches(end, "\\b(kapat\\w*|tesekkur\\w*|sag ol|sagol\\w*|eyvallah|gorus\\w*|hosca|hoscakal|kolay|gunler|aksamlar|geceler|bay|bye)\\b")
+    }
     static func isGoodbye(_ s: String) -> Bool { let words = Text.words(s); return !words.isEmpty && words.allSatisfy(goodbye.contains) }
 }

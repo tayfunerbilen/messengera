@@ -58,6 +58,9 @@ final class CallSound: @unchecked Sendable {
     /// When the user's last voice was heard, and how long it took to see that it was the last. Until the answer to it is heard.
     private var answered: (at: Double, silence: Double)?
     private var levelAt = -1.0
+    /// Where the detector began to listen to a long answer, and the end of the last voice in it. In samples that it was given.
+    private var watchedFrom: Int?
+    private var voiceEnd = 0
     private let detector: (any SpeechDetecting)?
     /// Samples the detector was given: in all, when the recorder began, and those it has judged.
     private var given = 0, givenBefore = 0, judged = -1
@@ -242,7 +245,14 @@ final class CallSound: @unchecked Sendable {
     /// The text is not wanted any more.
     func stopSpeech() { drop(); report() }
     /// The system took the sound away. The same text may be said again afterwards.
-    func interrupt() { drop() }
+    /// Whoever has talked for long has the end of an answer here: it goes to the Mac as it is. A short one is said again, because
+    /// "Evet, ama önce…" cut after "Evet" would be an approval.
+    func interrupt() {
+        if let spoken = recorder?.spoken, spoken >= Self.kept, let words = lastWords() { heard(words) }
+        drop()
+    }
+    /// Seconds. From here on the Mac takes it for a long talk, in which nothing is decided in passing.
+    private static let kept = 31.0
     /// The call is over.
     func end() { drop(); report(); answered = nil }
 
@@ -295,8 +305,22 @@ final class CallSound: @unchecked Sendable {
         detector.add(samples)
     }
 
+    /// The noise of a street can be as loud as a voice, and would keep the recording going when they have long finished.
+    private func endNoise() {
+        guard !isOverSpeech || isOnHold, let r = recorder, r.spoken >= Self.watched else { return watchedFrom = nil }
+        if watchedFrom == nil { watchedFrom = given; voiceEnd = given }
+        guard isDetectorAwake, judged - voiceEnd >= Self.voiceless, let o = recorder?.stop() else { return }
+        watchedFrom = nil
+        heard(o)
+    }
+    /// Seconds of an answer after which the detector listens too.
+    private static let watched = 45.0
+    /// Samples. Longer than anybody stops to think while something else is as loud as they are.
+    private static let voiceless = Wav.rate * 20
+
     private func judged(_ isVoice: Bool, until end: Int) {
         judged = max(judged, end)
+        if isVoice { voiceEnd = max(voiceEnd, end) }
         if isOverSpeech, !isOnHold, let r = recorder, !r.needsDetector, !r.isUndecided, isDetectorAwake { return listenOverSpeech(listensLive) }
         // Half a second is judged at a time, and it may still be full of the user's last answer.
         guard isVoice, isOverSpeech, !isOnHold, end - givenBefore >= Wav.rate * 3 / 10 else { return }
@@ -360,7 +384,9 @@ final class CallSound: @unchecked Sendable {
                 if stats != nil { stats?.tellsVoices = false }
             }
         }
+        if watchedFrom != nil { give(samples) }
         recorder?.add(samples).forEach(heard)
+        endNoise()
     }
 
     private func heard(_ o: UtteranceRecorder.Output) {
