@@ -14,8 +14,8 @@ struct VoiceNoteView: View {
     /// Leaves room for this one.
     var footer: BubbleFooter?
     @State private var showsAll = false
-    /// Heights of the words as they stand there, and of all of them.
-    @State private var shown: CGFloat = 0
+    /// Heights of the words with at most six lines, and of all of them. Measured apart from what is shown, which depends on them.
+    @State private var short: CGFloat = 0
     @State private var whole: CGFloat = 0
 
     var body: some View {
@@ -26,18 +26,23 @@ struct VoiceNoteView: View {
         .frame(idealWidth: width, maxWidth: width, alignment: .leading)
     }
 
+    private static let lines = 6
+
     /// What could not be understood is not shown as if it had been said.
     private var words: String { note.isUnclear == true ? "" : transcript.trimmed }
 
     @ViewBuilder private var said: some View {
-        let text = AgentText.linked(words), isCut = !showsAll && whole > shown + 1
+        let text = AgentText.linked(words), isCut = !showsAll && whole > short + 1
         Text(isCut ? text : text + room)
-            .lineLimit(showsAll ? nil : 6)
+            // The time may need a line of its own below six full ones.
+            .lineLimit(showsAll || short > 0 && !isCut ? nil : Self.lines)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
             .background(alignment: .top) {
-                Text(text + room).fixedSize(horizontal: false, vertical: true).hidden()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { whole = $0 }
+                ZStack(alignment: .top) {
+                    Text(text).lineLimit(Self.lines).fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { short = $0 }
+                    Text(text).fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { whole = $0 }
+                }
+                .hidden()
             }
             .font(.transcript)
             .accessibilityLabel(Text(text))

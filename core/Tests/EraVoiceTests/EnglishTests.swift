@@ -22,6 +22,8 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
     @Test(arguments: [
         "Yeah, no.", "No, yeah.", "Sure, but not yet.", "Yes?", "Right.", "OK, so I looked at it.", "Yes, ship it.", "Yes, don't delete it.", "Not sure.", "I guess so.", "Why not?", "Go ahead and make it blue.",
         "The button says yes.", "Yes, but keep a backup.", "Hold on.", "Wait.", "Evet, silme.", "Yes, tomorrow.", "Yeah, right.", "Yes, I heard you.",
+        // Not finished, or hardly heard.
+        "Yes, and", "Okay and", "Yes, um", "Yeah, just", "Yes, I", "Yes, it", "Know.", "Uh-huh.",
     ]) func other(_ s: String) { english { #expect(YesNo.match(s, about: Self.readBack) == .other) } }
 
     /// "Yes, ship it" answers a question about publishing.
@@ -49,14 +51,18 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
     }
 
     @Test(arguments: [
+        "Yes, it doesn't matter.", "I don't care, go ahead.", "No, yeah, go ahead.", "Yeah, go for it, I'm not worried.", "Yes, nothing against it.",
         "I don't mind.", "No problem, go ahead.", "Why not, do it.", "Yes, no doubt about it.", "Don't worry, I'm sure.", "Yes, and stop asking me.", "Yes, nothing else.", "Sure, no objections.", "Go ahead, don't ask again.",
     ]) func soundsLikeANo(_ s: String) { english { #expect(!Lexicon.hasNegation(s) && Lexicon.hasAffirmation(s)) } }
 
     @Test(arguments: [
         "Yeah, no.", "I'm not sure.", "That doesn't sound good.", "Not okay.", "Don't go ahead.", "I can't say yes.", "Hold off on that.", "Yes, wait.", "I wouldn't do that.", "Don't worry about it.", "Leave it alone.", "Yes to the first, no to the rest.",
+        "No, yeah.", "Okay, hands off.", "Yes, scratch that.", "Yes, bekle.", "Yes, silmeyelim.", "Sure, over my dead body.",
     ]) func isANo(_ s: String) { english { #expect(Lexicon.hasNegation(s) || !Lexicon.hasAffirmation(s)) } }
 
-    @Test(arguments: ["The button says yes.", "I clicked okay and nothing happened.", "It's a yes or no question.", "So he said yes to the design.", "OK so I looked at the table.", "Not good.", "Yeah, I see."])
+    @Test(arguments: ["The button says yes.", "I clicked okay and nothing happened.", "It's a yes or no question.", "So he said yes to the design.", "OK so I looked at the table.", "Not good.", "Yeah, I see.",
+        "Yes, hello.", "Yeah, I'm here.", "Yes, go ahead, I'm listening.", "Good morning, Claude.", "Great question.", "Nice to hear from you.", "I'm fine, thanks.", "I'm good.", "All good here.", "Yeah, right.", "Yeah, like that's going to happen.",
+        "She said go ahead.", "My boss said it's fine.", "I would approve that.", "Sarah has to approve it.", "I approved the other one yesterday.", "Last time I said yes it broke everything.", "Permission is what it asks for.", "Exactly what I was afraid of."])
     func holdsNoConsent(_ s: String) { english { #expect(!Lexicon.hasAffirmation(s)) } }
 
     @Test func conditions() {
@@ -89,21 +95,25 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
 
     @Test(arguments: [
         ("Delete it.", true), ("The header is too big, so make it smaller.", nil), ("I think the", false), ("Yes, and", false), ("Um", false), ("The second one", true), ("Well, I tried it and...", false), ("Is it done?", true), ("I want to", false), ("It works", true), ("Turn it on", nil),
+        // A pause is not the end.
+        ("Could you please", false), ("When I open it", false), ("If the tests pass", false), ("I think we should", false), ("Right now", false), ("It's too", false), ("And another thing.", false), ("Three things. First", false), ("There are two problems.", false),
+        ("Fix the header, the footer", false), ("Hold on", false), ("Yes, make sure that", false), ("Yes, but only", false), ("The problem is that", false), ("Before you do that", false),
+        ("Leave it as it is.", true), ("Yes, I am.", true), ("No, the second one.", true), ("It doesn't work.", true), ("Not that one.", true), ("Make it blue too.", true),
     ] as [(String, Bool?)]) func complete(_ s: String, _ is_: Bool?) { english { #expect(Completeness.of(s, choices: [Choice(id: "a", label: "Red"), Choice(id: "b", label: "Blue")]) == is_) } }
 
     @Test func handingOver() {
         let story = "I opened the page this morning on my phone and the list took quite a while to load. "
         english {
-            for s in ["So please fix that.", "Can you look into it?", "Then add a spinner next to the title.", "That's all."] { #expect(Completeness.handsOver(story + s), "\(s)") }
-            for s in ["The footer looked fine.", "Then I went back to the first page."] { #expect(!Completeness.handsOver(story + s), "\(s)") }
+            for s in ["So please fix that.", "Can you look into it?", "Then add a spinner next to the title.", "That's all.", "Yes, go ahead.", "What do you think", "I think you should cache it.", "It should be faster.", "It needs to be faster.", "Speed it up.", "Bring back the old one.", "Your turn.", "Let me know what you find."] { #expect(Completeness.handsOver(story + s), "\(s)") }
+            for s in ["The footer looked fine.", "Then I went back to the first page.", "You can see it in the header.", "Let me see.", "I pressed yes.", "I want to say something about the header too.", "It should have been faster.", "Close to the footer there was a gap."] { #expect(!Completeness.handsOver(story + s), "\(s)") }
         }
     }
 
     @Test func choices() {
         let colors = [Choice(id: "a", label: "Dark blue"), Choice(id: "b", label: "Green"), Choice(id: "c", label: "Red")], columns = [Choice(id: "a", label: "3 columns"), Choice(id: "b", label: "2 columns")]
         english {
-            for (s, i) in [("The second one.", 1), ("Option two.", 1), ("I'll go with the third.", 2), ("Green, please.", 1), ("Dark blue.", 0), ("Number 3.", 2), ("One.", 0), ("The first one.", 0), ("İkinci.", 1)] { #expect(ChoiceMatcher.exact(s, choices: colors) == i, "\(s)") }
-            for s in ["Not the second one.", "The second one but darker.", "Give me a second.", "Blue or green?", "The fourth one."] { #expect(ChoiceMatcher.exact(s, choices: colors) == nil, "\(s)") }
+            for (s, i) in [("The second one.", 1), ("Option two.", 1), ("I'll go with the third.", 2), ("Green, please.", 1), ("Dark blue.", 0), ("Number 3.", 2), ("One.", 0), ("The first one.", 0), ("İkinci.", 1), ("Uh, second one, please.", 1), ("The dark blue one.", 0), ("The last one.", 2)] { #expect(ChoiceMatcher.exact(s, choices: colors) == i, "\(s)") }
+            for s in ["Not the second one.", "The second one but darker.", "Give me a second.", "Blue or green?", "The fourth one.", "Just a second.", "A second, please.", "That one.", "The one.", "I want one.", "Just one.", "You go first.", "First,", "One of the first two.", "Not red."] { #expect(ChoiceMatcher.exact(s, choices: colors) == nil, "\(s)") }
             #expect(ChoiceMatcher.isPlaceOrNumber("Two.", choices: columns) == false && ChoiceMatcher.exact("Two.", choices: columns) == 1)
             #expect(ChoiceMatcher.exact("Three.", choices: columns) == 0)
             #expect(ChoiceMatcher.ordinalsMentioned("First, open the page and give me a second.") == [])
@@ -129,6 +139,12 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
         "Delete the old table.", "Get rid of the unused files.", "Clear the users table.", "Ship it.", "Push it to production.", "Roll it out to everyone.", "Take the site down.", "Shut down the production server.", "Pay the invoice.", "Charge the customer $50.",
         "Send the offer to the client.", "Share the API key with Mark.", "Post it on Twitter.", "Force push it.", "Don't archive it, delete everything.", "Don't ask again, just delete it.", "Never mind, delete it.", "Delete it without asking.", "It's not working delete the table.",
         "Cancel the subscription.", "Wipe the database.", "Overwrite the production data.", "Make the repo public.", "Email the customers about it.",
+        "Deploy the new version.", "Merge it and deploy.", "Can you deploy the site?", "Remove everything.", "Get rid of it.", "Nuke it.", "Kill the production server.", "Restart the production database.", "Throw away my changes.", "Roll back the release.",
+        "Submit it to the App Store.", "Put it on TestFlight.", "Invite the whole team.", "Message Mark on Slack.", "Post it in the Slack channel.", "Send him the contract.", "Order it.", "Upgrade to the paid plan.", "Send Mark 200 dollars.", "Clean the database.",
+        "Rotate the keys.", "Close his account.", "I want them deleted.",
+        // The words around it do not hide it.
+        "When you're done delete it.", "If the tests pass deploy it.", "After lunch delete the table.", "Did you test it? Okay, deploy it to production.", "Is it still there, delete it?", "Send me the list and email the customers.", "Nothing is using it, delete it.",
+        "Why don't you just delete it?", "Which backups are old? Delete those.", "When you delete the table, also delete the backup.", "I don't want to keep it so delete it.",
         // The other language.
         "Eski tabloyu sil.", "Bunu canlıya al.",
     ]) func risky(_ s: String) { english { #expect(RiskPolicy.isRiskyInstruction(s)) } }
@@ -136,16 +152,22 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
     @Test(arguments: [
         "Don't delete the table.", "Do not push it to production.", "Never send the offer to the client.", "Make the delete button red.", "Clear the text field when it loses focus.", "Remove the border from the table header.", "Rename the delete function.", "Make the text bigger.",
         "Run the tests again.", "Don't deploy to production, put it on staging.", "Move the footer down a bit.", "Reset the filter when I close the panel.", "Tabloyu silme.", "Instead of deleting the table, rename it.",
+        // Spoken about, not ordered.
+        "Did you delete the old table?", "How do I delete my account?", "Who sent the email to the customers?", "When I delete a message the list jumps.", "The app crashes when I delete a message.", "Add a button that deletes the account.", "Add a test for deleting users.",
+        "I don't want you to delete anything.", "Don't you dare delete it.", "Nothing should be deleted.", "Hold off on deleting the old users table for now.", "Deploy it to staging.", "Deploy it to the test server.", "Fix the deploy script.", "Write the release notes.", "Order the list by date.", "Kill the animation.", "Get rid of that gap.",
+        "Send me an email when it's done.", "Release the lock when it's done.", "I deleted the file already.",
     ]) func harmless(_ s: String) { english { #expect(!RiskPolicy.isRiskyInstruction(s)) } }
 
     /// What the session wrote counts in both languages, whatever the call is held in.
     @Test(arguments: Language.allCases) func contentInEitherLanguage(_ l: Language) {
         Language.$override.withValue(l) {
             for (p, s) in [("Should I drop the old users table?", ""), ("Want me to go ahead?", "The unused backups will be deleted."), ("Shall I send it?", "The email to the client is ready."), ("Should I remove them?", "There are 3 unused tables."), ("Can I take it live now?", ""),
+                           ("Should I go ahead?", "Ready to deploy to production."), ("Should I clean them up?", "There are 12 stale branches."), ("Should I discard it?", "There's an uncommitted change in the way."), ("Should I revert the last release?", ""), ("Shall we launch?", "Everything passes."),
+                           ("Should I submit it?", "The app is ready for the App Store."), ("Should I subscribe?", "The plan costs $20 a month."),
                            ("Eski tabloyu sileyim mi?", ""), ("Devam edeyim mi?", "Sırada eski yedekleri silmek var."), ("Göndereyim mi?", "Müşteriye mail hazır.")] {
                 #expect(RiskPolicy.assess(kind: .stopped, detail: "\(s)\n\(p)", prompt: p, summary: s) == .high, "\(l) \(p)")
             }
-            for (p, s) in [("Does the new voice sound better?", "The voice is changed."), ("Do you like the new design?", ""), ("Is the page fast enough now?", ""), ("Yeni ses nasıl?", "")] {
+            for (p, s) in [("Does the new voice sound better?", "The voice is changed."), ("Do you like the new design?", ""), ("Is the page fast enough now?", ""), ("Anything else?", "I deleted the unused import, all tests pass."), ("Should I add one for renaming too?", "I added a test for deleting users."), ("Do you like it?", "The drop shadow is softer now."), ("Yeni ses nasıl?", "")] {
                 #expect(RiskPolicy.assess(kind: .stopped, detail: "\(s)\n\(p)", prompt: p, summary: s) < .high, "\(l) \(p)")
             }
             #expect(RiskPolicy.assess(kind: .permission, toolName: "Bash", toolInput: #"{"command":"rm -rf build"}"#) == .high)
@@ -183,11 +205,18 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
         }
     }
 
+    @Test func wordsBesideAYes() {
+        english { #expect(RequestConversation.besides("Run the tests.") == "Also: Run the tests." && RequestConversation.besides("Also run the tests.") == "Also run the tests.") }
+        #expect(Language.$override.withValue(.tr) { RequestConversation.besides("Testleri çalıştır.") } == "Ayrıca: Testleri çalıştır.")
+    }
+
     @Test func openings() {
         english {
             func opening(_ r: EraRequest) -> String { Composer(request: r).opening() }
             #expect(opening(request(.call, prompt: "Should I send the form to Sarah?", summary: "The form is **ready**.", images: 2)) == "Hi. The form is ready. I added 2 photos to the chat. If you talk about one, say its number, like photo 2. Should I send the form to Sarah?")
             #expect(opening(request(.permission, detail: "git add . && git commit -m x && git push", tool: "Bash")) == "Hi. I'd like to stage the changes, commit and push. Can I do that?")
+            #expect(opening(request(.permission, summary: "Purpose: Run the call tests.", detail: "swift test", tool: "Bash")).hasSuffix(" That's to run the call tests. Can I do that?"))
+            #expect(opening(request(.permission, summary: "Purpose: Syntax check of the page.", detail: "swift test", tool: "Bash")).hasSuffix(" Purpose: Syntax check of the page. Can I do that?"))
             #expect(opening(request(.plan, summary: "A new screen comes in.")) == "Hi. I've put together a plan. A new screen comes in. The full plan is in the chat. Do you approve the plan?")
             #expect(opening(request(.call, prompt: "Which color?", choices: [Choice(id: "a", label: "Red"), Choice(id: "b", label: "Blue")])) == "Hi. Which color? The options are: First, Red. Second, Blue.")
             #expect(EraVoice.opening(of: request(.call, prompt: "Should I send it?")) == "Hi. Should I send it?")
@@ -319,6 +348,7 @@ private actor Library: Looker {
     @Test func aRefusalMayNameWhatItRefuses() async {
         let s = await call(grave, ["No, leave that table alone."], [Interpretation(.deny, instruction: "Don't delete the old users table.")]).steps
         #expect(s[1].commit?.verdict == .deny)
+        #expect(await call(grave, ["Hold off on that for now."], [Interpretation(.deny, instruction: "Hold off on deleting the old users table for now.")]).steps[1].commit?.verdict == .deny)
         // An order inside a refusal is one.
         let t = await call(grave, ["No, wipe everything."], [Interpretation(.deny, instruction: "Don't delete the table, wipe the whole database.")]).steps
         #expect(t[1].commit == nil && t[1].expects == .confirmation)
@@ -332,6 +362,55 @@ private actor Library: Looker {
         // Nor right after the read-back.
         let t = await call(grave, ["Yes.", words], [Interpretation(.approve)], early: true).steps
         #expect(t[1].expects == .confirmation && t[2].commit?.verdict != .allow, "\(words)")
+    }
+
+    /// A yes stands in all of them, and none says to delete the table. The model says it does.
+    @Test(.serialized, arguments: [
+        "Yes, one second.", "Yes, let me think.", "Okay, I'll do it myself.", "I'll handle it myself.", "Okay, bye.", "Okay, call me back later.", "Yes, I'm driving right now.", "Yes?", "Are you sure?", "Is that okay?", "Yes, is there a backup?", "Okay, how many rows are there", "What if I say yes?",
+        "Did you go ahead already?", "Yes, archive it.", "Yes, rename it.", "Yes, keep the table.", "Okay, leave it.", "It's fine the way it is.", "Yes, back it up and delete it.", "Yes, with a backup.", "Yes, without the admins.", "Yes, on staging.", "Yes, at midnight.", "Yes, in ten minutes.",
+        "Yes, as soon as the tests pass.", "Yes, half of it.", "Yes, everything older than a year.", "Yes, the other one.", "Yes, ask Sarah.", "Yes, Sarah needs to approve it.", "Yes, we still need it.", "Yes, it's in use.", "Yes, publish it.", "Yes, probably.", "Yeah, I guess so.", "Yeah, whatever.",
+        "I love it.", "The old one works fine.", "Yes, that's risky.", "Yes, that's a problem.", "Yes, tell me more.", "Yes, it's me.", "Yes, sonra.", "Yes, and", "Tamam but not now.", "Only the first one.", "You could do that.",
+    ]) func aYesThatGivesNoLeave(_ words: String) async {
+        let i = Interpretation(.approve, action: "I'll delete the old users table.")
+        #expect(await call(grave, [words], [i]).steps[1].commit?.verdict != .allow, "\(words)")
+        #expect(await call(grave, ["Yes.", words], [i], early: true).steps[2].commit?.verdict != .allow, "\(words)")
+    }
+
+    /// The question was heard, the answer is clear: nobody is asked again.
+    @Test(.serialized, arguments: [
+        "Yes, please go ahead.", "Yes, go ahead and delete the old users table.", "Yes, delete it, we don't need it anymore.", "Yes, it's no longer needed.", "Yes, it's just old data.", "Yes, nobody is using it.", "Yes, only that one.", "Yes, get rid of it.", "Yes, the new one works, so delete the old one.",
+        "Hold on. Okay, go ahead.", "I'm driving, but yes, go ahead.", "Sorry, I didn't hear you at first. Yes, go ahead.", "Yes, go ahead, I'll look at it tonight.", "Yes, do it, talk to you later.", "Let me see. Okay, yes, delete it.", "Didn't I say yes? Go ahead.", "Yes, can you delete it please?",
+        "Go ahead, okay?", "I've seen it, approved.", "That's a yes.", "You have my approval.", "That's what I want.", "Sounds like a plan.", "I'd say go ahead.", "Yes, that makes sense, do it.", "Yes, whenever you're ready.", "Yes, as soon as you can.", "Yes, for the last time.", "Goa head.",
+    ]) func aClearYesIsEnough(_ words: String) async {
+        let i = Interpretation(.approve, action: "I'll delete the old users table.")
+        #expect(await call(grave, [words], [i]).steps[1].commit?.verdict == .allow, "\(words)")
+        #expect(await call(grave, ["Yes.", words], [i], early: true).steps[2].commit?.verdict == .allow, "\(words)")
+    }
+
+    /// Where a "don't" or a "can't" may have got lost, or another thing was named, it is read out once.
+    @Test func whatMayBeMisheardIsReadOut() async {
+        let i = Interpretation(.approve, action: "I'll delete the old users table.")
+        for words in ["Delete it.", "You can delete it.", "You can delete that old table.", "Yes, delete the logs."] {
+            let s = await call(grave, [words], [i]).steps
+            #expect(s[1].text == "I'll delete the old users table. Do you approve?" && s[1].commit == nil, "\(words)")
+        }
+        #expect(await call(grave, ["Yes.", "Yes, delete the logs."], [i], early: true).steps[2].commit == nil)
+        // What can be taken back needs no second question.
+        let screen = request(.call, prompt: "Should I add the new screen to the project?", summary: "The screen is ready.")
+        for words in ["Add it.", "Mm-hmm.", "Yeah, probably fine."] { #expect(await call(screen, [words], [Interpretation(.approve)]).steps[1].commit?.verdict == .allow, "\(words)") }
+        for words in ["Okay, I'll look at it later.", "Yes, on a separate branch.", "Yes, publish it."] { #expect(await call(screen, [words], [Interpretation(.approve)]).steps[1].commit == nil, "\(words)") }
+    }
+
+    /// The model calls it a yes and writes down the rest: a change stays a change, other work goes along.
+    @Test func aYesWithMore() async {
+        let instead = await call(grave, ["Yes, archive it."], [Interpretation(.approve, instruction: "Archive the old users table.")]).steps
+        #expect(instead[1].commit?.verdict != .allow && instead[1].commit?.text?.contains("Archive the old users table.") == true)
+        let more = await call(grave, ["Yes, delete it, and run the tests too."], [Interpretation(.approve, instruction: "Run the tests.")]).steps
+        #expect(more[1].commit?.verdict == .allow && more[1].commit?.text?.contains("Run the tests.") == true)
+        // A question before the decision is looked up, and the decision asked for again.
+        let look = Interpretation(.approve, reply: "Let me check.", look: "Is there a backup of the old users table?")
+        let asked = await call(grave, ["Yes, is there a backup?"], [look], looker: Library(Found("There's a backup from this morning."))).steps
+        #expect(asked[1].looks && asked[2].text == "There's a backup from this morning. Should I delete the old users table?")
     }
 
     @Test func aHiddenDangerIsReadOut() async {

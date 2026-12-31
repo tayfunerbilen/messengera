@@ -91,7 +91,7 @@ enum ChoiceMatcher {
     private static func core(_ words: [String]) -> [String] {
         guard Language.current == .en else { return words.filter { !turkishFillers.contains($0) } }
         let rest = words.filter { !englishFillers.contains($0) && !turkishFillers.contains($0) }
-        return rest.count == 2 && rest[1] == "one" ? [rest[0]] : rest
+        return rest.count > 1 && rest.last == "one" && !["one", "two", "three"].contains(rest[rest.count - 2]) ? rest.dropLast() : rest
     }
 
     /// Zero-based index, only when nothing else was said.
@@ -105,12 +105,27 @@ enum ChoiceMatcher {
         guard !core.isEmpty else { return nil }
         let trimmedLabel = choices.indices.filter { self.core(Text.words(choices[$0].label)) == core }
         if trimmedLabel.count == 1 { return trimmedLabel[0] }
+        if Language.current == .en, core == ["last"], choices.count > 1 { return choices.count - 1 }
         guard core.count == 1, let i = ordinals.firstIndex(where: { $0.contains(core[0]) }) else { return nil }
         if cardinals.contains(core[0]), hasNumbers(choices) {
             let named = choices.indices.filter { Text.words(choices[$0].label).contains { w in cardinals.contains(w) && ordinals[i].contains(w) } }
             return named.count == 1 ? named[0] : nil
         }
+        if Language.current == .en, !answersWithAPlace(text, core[0]) { return nil }
         return choices.indices.contains(i) ? i : nil
+    }
+
+    /// Not "just a second", "that one", "I want one", "you go first" and a "First," that only begins.
+    private static func answersWithAPlace(_ text: String, _ word: String) -> Bool {
+        let words = Text.words(text)
+        guard let i = words.firstIndex(of: word) else { return false }
+        let before = i > 0 ? words[i - 1] : ""
+        return switch word {
+        case "one": ["", "number", "option", "choice", "um", "uh", "it's", "is", "please", "claude"].contains(before)
+        case "first": !["go", "going", "do", "say"].contains(before) && !Text.trimmed(text).hasSuffix(",")
+        case "second": !["a", "just"].contains(before)
+        default: true
+        }
     }
 
     private static func hasNumbers(_ choices: [Choice]) -> Bool { choices.contains { Text.words($0.label).contains { $0.first?.isNumber == true || cardinals.contains($0) } } }

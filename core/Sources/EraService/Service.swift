@@ -176,6 +176,7 @@ public actor Service {
             try? FileManager.default.removeItem(at: f)
         }
         removeUnusedFiles()
+        followLanguage()
         loadPusher()
         attachLink()
         if let id = state.currentCallId {
@@ -194,7 +195,6 @@ public actor Service {
         // Sessions get time to come back after a restart of the service.
         for i in state.sessions.indices where state.sessions[i].offlineSince != nil { state.sessions[i].offlineSince = now }
         for i in state.requests.indices where state.requests[i].needsWaiter { state.requests[i].waiterGoneSince = now }
-        followLanguage()
         if state.phone != nil { sendSnapshot() }
         resumeBackground()
         log.write("service started, \(state.requests.filter { $0.request.status.isOpen }.count) open requests")
@@ -394,12 +394,13 @@ public actor Service {
     }
 
     /// The phone has the say. Without one it is the language of this Mac.
-    private func followLanguage() {
+    /// A call ends in the language in which it was answered: what was asked, what is heard and what counts as a yes have to fit each other.
+    func followLanguage() {
         // Tests give their own.
-        guard Language.override == nil else { return }
-        let chosen = state.phone.map { $0.hello.language ?? .tr }
+        guard Language.override == nil, call?.phase != .active else { return }
+        let chosen = state.phone?.language
         Language.process = chosen ?? .system
-        if chosen != home.language { if let chosen { try? SafeFile.write(Data(chosen.rawValue.utf8), to: home.languageFile) } else { try? FileManager.default.removeItem(at: home.languageFile) } }
+        if chosen != home.writtenLanguage { if let chosen { try? SafeFile.write(Data(chosen.rawValue.utf8), to: home.languageFile) } else { try? FileManager.default.removeItem(at: home.languageFile) } }
     }
 
     /// The relay takes 256 KB per envelope and base64 adds a third.

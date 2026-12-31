@@ -68,7 +68,7 @@ struct StepsView: View {
         #if DEBUG
         .onAppear {
             if Demo.screen == "state-steps-detail" { thread.shownStep = steps.first { $0.kind == .edit } }
-            if Demo.screen == "state-steps-picture" { thread.shownStep = steps.first { $0.object == "ekran.png" } }
+            if Demo.screen == "state-steps-picture" { thread.shownStep = steps.first { $0.toolUse == Demo.stepPicture.toolUse } }
         }
         #endif
     }

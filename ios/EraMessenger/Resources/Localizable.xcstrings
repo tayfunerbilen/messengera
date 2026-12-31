@@ -930,7 +930,7 @@
         }
       }
     },
-    "Claude didn't open the chat. Make sure it's open on your Mac." : {
+    "Claude didn't open the chat. Make sure Claude is open on your Mac." : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
@@ -4529,6 +4529,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "gönderilemedi: %@"
+          }
+        }
+      }
+    },
+    "notification.read" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mark as read"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Okundu"
           }
         }
       }

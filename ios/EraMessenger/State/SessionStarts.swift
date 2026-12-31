@@ -209,7 +209,7 @@ final class SessionStarts {
         case .newFolder: String(localized: "Your Mac couldn't create a folder for the new project")
         case .noClaude: String(localized: "Claude Code wasn't found on your Mac")
         case .noPlugin: String(localized: "Claude on your Mac doesn't have the callme plugin")
-        case .notOpened: String(localized: "Claude didn't open the chat. Make sure it's open on your Mac.")
+        case .notOpened: String(localized: "Claude didn't open the chat. Make sure Claude is open on your Mac.")
         case .other, nil: String(localized: "Couldn't start the chat")
         }
     }
@@ -230,6 +230,7 @@ final class SessionStarts {
         options = StartOptions(projects: names.map { StartProject(id: $0, name: $0, place: tx("~/Projects", tr: "~/Projeler")) }, apps: screen == "new-chat-one" ? [work] : [personal, work], newPlace: "~/Documents", models: Demo.models)
         app = "b"
         if screen == "new-chat-project" { (project, app, permissions, tuning) = (tx("weather-app", tr: "kargo-bot"), "a", .bypass, Tuning(effort: "high", ultracode: true)) }
+        if screen == "new-chat-typed" { (project, app, tuning) = (tx("weather-app", tr: "kargo-bot"), "a", Tuning(effort: "high")) }
         guard ["new-chat-opening", "new-chat-mac", "new-chat-failed"].contains(screen) else { return }
         message = ChatMessage(sessionId: "demo", author: .user, text: tx("Build a simple site where customers can book appointments. The sketch is in the photo.", tr: "Müşterilerin randevu alabildiği basit bir site yap. Taslağı fotoğrafta."),
                               attachments: [Attachment(id: "00000000-0000-4000-8000-000000000001", number: 1, name: tx("sketch.png", tr: "taslak.png"), mime: "image/png", size: 240_000, width: 1200, height: 900)], delivery: .sending)

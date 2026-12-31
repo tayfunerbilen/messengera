@@ -6,7 +6,7 @@ import UIKit
 ///
 /// Screens: chats, chats-all, mac-offline, search-all, search-none, loading, empty, thread, long, high, question, form, stopped, answered, viewer, calls, call, call-connecting, call-images, call-high,
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
-/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-projects, new-chat-model, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
+/// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-typed, new-chat-projects, new-chat-model, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
 /// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
@@ -37,7 +37,13 @@ enum Demo {
     /// What stands in the search field of the list.
     static var search: String? { ["search": tx("november", tr: "kasım"), "search-all": tx("report", tr: "rapor"), "search-none": tx("budget", tr: "bütçe")][screen ?? ""] }
     static var macVoices: [MacVoice]? {
-        isOff ? nil : ["voice-phone", "better-voice"].contains(screen) ? [] : (1...8).map { MacVoice(id: "\($0 % 2 == 1 ? "female" : "male")-0\(($0 + 1) / 2)", name: tx(["Emma", "James", "Olivia", "Noah", "Grace", "Henry", "Chloe", "Lucas"][$0 - 1], tr: "Yazgı \($0)"), isFemale: $0 % 2 == 1) }
+        guard !isOff else { return nil }
+        guard !["voice-phone", "better-voice"].contains(screen) else { return [] }
+        // As in `VoiceModel` of the service, so that a tap plays the recording.
+        return Language.current == .tr ? (1...8).map { MacVoice(id: "\($0 % 2 == 1 ? "female" : "male")-0\(($0 + 1) / 2)", name: "Yazgı \($0)", isFemale: $0 % 2 == 1) }
+            : ["Harper", "Easton", "Hadley", "Miles", "Everly", "Preston", "Tilly (British)", "Toby (British)"].enumerated().map { i, name in
+                MacVoice(id: "en-phonon-\(name.prefix { $0 != " " }.lowercased())", name: name, isFemale: i % 2 == 0, language: .en)
+            }
     }
     static var voices: [VoiceOption]? {
         isOff ? nil : [VoiceOption(id: "cem", name: tx("Ava", tr: "Cem"), quality: .enhanced), VoiceOption(id: "yelda", name: tx("Samantha", tr: "Yelda"), quality: .standard)]
@@ -88,10 +94,13 @@ enum Demo {
             m.chat = site
             m.store.update { $0.decided(design.decision(.choice(design.choices[1]), now: .now - 90_000)) }
             if screen == "offline" { m.chat = nil }
-        case "settings": m.starts.demo(screen)
+        case "settings":
+            m.starts.demo(screen)
+            m.showDemoUsage(usage(isHigh: false))
         case _ where screen.hasPrefix("new-chat"):
             m.starts.demo(screen)
             m.chat = AppModel.newChat
+            if screen == "new-chat-typed" { m.store.update { $0.setDraft(tx("Add a seven-day forecast to the home screen. Call me if anything is unclear.", tr: "Teslimat gecikince müşteriye haber versin. Bir şey belirsizse beni ara."), in: AppModel.newChat) } }
         case "chats-all": m.showEveryRow()
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls

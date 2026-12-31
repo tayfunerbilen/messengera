@@ -115,14 +115,14 @@ describe('a new conversation', () => {
 })
 
 describe('the language of the phone', () => {
-  /** A session with calls on. `reply`: what the service says of the language now. */
-  const running = async (...[$, on, { kept, mac = 'en-US' }]: [...Parameters<TestBody>, { kept?: string; mac?: string }]) => {
+  /** A session with calls on. `phone`: what the service has written down of its language. */
+  const running = async (...[$, on, { kept, mac = 'en-US', phone }]: [...Parameters<TestBody>, { kept?: string; mac?: string; phone?: string }]) => {
     const state: Record<string, unknown> = { isOn: true, language: kept }
     const service: { language?: string } = {}
     const seen: { command?: string; status?: string; titles: (string | undefined)[] } = { titles: [] }
     const ran = (argv: readonly string[]) => ({
-      exitCode: 0,
-      stdout: argv[1] === 'read' ? `(\n    "${mac}",\n    "de-DE"\n)\n` : JSON.stringify({ enabled: true, phonePaired: true, messages: [], ...service }),
+      exitCode: argv[0] === '/bin/cat' && phone === undefined ? 1 : 0,
+      stdout: argv[0] === '/bin/cat' ? `${argv[1] === `${HOME}/.era/language` ? phone : ''}\n` : argv[1] === 'read' ? `(\n    "${mac}",\n    "de-DE"\n)\n` : JSON.stringify({ enabled: true, phonePaired: true, messages: [], ...service }),
       stderr: '',
     })
     on('state.get', (_, e) => ({ value: { value: state[e.key], version: 1 } }))
@@ -170,6 +170,13 @@ describe('the language of the phone', () => {
     expect(await command('status')).toBe('Calls are on in this session.\nThe Messengera service is running.\nAn iPhone is paired.\nUsage: /callme on, /callme off, /callme status or /callme here')
     expect(await command('durum')).toBe(await command('status'))
     expect(await command('here')).toBe('No subagent is waiting for a permission on your phone.')
+  })
+
+  test('the phone counts more than macOS from the start', async ($, on) => {
+    const { seen, service, begin } = await running($, on, { phone: 'tr', kept: 'en' })
+    service.language = 'tr'
+    await begin()
+    expect(seen).toMatchObject({ command: '[on|off|durum|burada]', titles: ['Telefonla sor', 'Telefona gönder'], status: 'aramalar açık' })
   })
 
   test('an older service speaks Turkish', async ($, on) => {

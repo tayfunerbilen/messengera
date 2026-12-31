@@ -6,6 +6,9 @@ import Foundation
 public enum Language: String, Codable, Sendable, CaseIterable {
     case en, tr
 
+    /// One that only a newer version knows must not make the whole message unreadable.
+    public init(from d: Decoder) throws { self = Language(rawValue: try d.singleValueContainer().decode(String.self)) ?? .en }
+
     /// The language of what is written or understood right now.
     public static var current: Language { override ?? process }
 

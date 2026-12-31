@@ -64,7 +64,7 @@ struct PhoneVideo: Codable, Sendable, Equatable {
     var words: String {
         let isShort = seconds < 90, n = isShort ? max(1, Int(seconds.rounded())) : Int((seconds / 60).rounded()), all = sheets.joined(separator: ", ")
         let looks = sheets.isEmpty ? "" : tx(" Frames from the video, in order: \(all).", tr: " Videodan kareler, sırayla: \(all).")
-        return tx("[I sent a \(n)-\(isShort ? "second" : "minute") video from the phone.\(looks) The video itself: \(path)]",
+        return tx("[I sent \([8, 11, 18].contains(n) || 80...89 ~= n ? "an" : "a") \(n)-\(isShort ? "second" : "minute") video from the phone.\(looks) The video itself: \(path)]",
                   tr: "[Telefondan \(n) \(isShort ? "saniyelik" : "dakikalık") bir video gönderdim.\(looks) Videonun kendisi: \(path)]")
     }
 }

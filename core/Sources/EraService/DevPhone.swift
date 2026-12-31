@@ -27,7 +27,7 @@ actor DevPhone {
       {"cmd":"call","sessionId":"…","requestId":"…"}      the user calls; without requestId just to talk
       {"cmd":"settings","sessionId":"…","name":"…","pinned":true}
       {"cmd":"download","attachmentId":"…"}   decrypts into <home>/files; takes the "poster" of a video too
-      {"cmd":"hello"}  {"cmd":"sync"}  {"cmd":"disconnect"}  {"cmd":"connect"}  {"cmd":"sleep","seconds":1}  {"cmd":"quit"}
+      {"cmd":"hello","language":"en"}  {"cmd":"sync"}  {"cmd":"disconnect"}  {"cmd":"connect"}  {"cmd":"sleep","seconds":1}  {"cmd":"quit"}
 
     The end of stdin does not end the program; send quit or a signal.
     """
@@ -45,6 +45,7 @@ actor DevPhone {
         var pinned, over, live, ultracode: Bool?
         var answers: [String: [String]]?
         var biometric: Bool?
+        var language: Language?
         var turn: Int?
         var seconds: Double?
     }
@@ -298,7 +299,9 @@ actor DevPhone {
             let data = try await client.download(id)
             try data.write(to: file)
             return ["file": .string(file.path), "size": .int(Int64(data.count))]
-        case "hello": try await send(.hello(saved.hello))
+        case "hello":
+            if let l = c.language { saved.hello.language = l }
+            try await send(.hello(saved.hello))
         case "sync": try await send(.syncRequest)
         case "urgent":
             guard let s = c.sessionId, let m = c.messageId else { throw EraFailure("sessionId and messageId are required") }

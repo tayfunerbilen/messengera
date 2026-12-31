@@ -324,6 +324,11 @@ enum Lexicon {
         }
     }
 
+    /// English only: its yes stands apart from the verb, so more can hide behind it. See `English`.
+    static func givesNoLeave(_ s: String, _ asked: String, isGrave: Bool) -> Bool { isEnglish(s) && English.givesNoLeave(s, asked, isGrave: isGrave) }
+    static func withoutReasons(_ s: String, _ asked: String) -> String { isEnglish(s) ? English.withoutReasons(s, asked) : s }
+    static func fromTheYesOn(_ s: String) -> String { isEnglish(s) ? English.fromTheYesOn(s) : s }
+
     /// "Evet, sadece onu sil" takes nothing away when only one thing was read out.
     static func withoutOnlyThat(_ s: String, _ readBack: String) -> String {
         if isEnglish(s) { return English.withoutOnlyThat(s, readBack) }

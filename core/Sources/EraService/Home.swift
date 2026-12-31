@@ -45,7 +45,14 @@ public struct EraHome: Sendable, Hashable {
     /// Nil without a phone, or when `ERA_LANGUAGE` says something else: then it is the one of this Mac.
     public var language: Language? {
         guard ProcessInfo.processInfo.environment["ERA_LANGUAGE"].flatMap(Language.init(rawValue:)) == nil else { return nil }
-        return (try? String(contentsOf: languageFile, encoding: .utf8)).flatMap { Language(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        // Right after an update nobody has written it down yet.
+        return writtenLanguage ?? phoneLanguage
+    }
+    var writtenLanguage: Language? { (try? String(contentsOf: languageFile, encoding: .utf8)).flatMap { Language(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+    /// Nil without a phone.
+    var phoneLanguage: Language? {
+        guard let d = try? Data(contentsOf: state), let s = try? EraJSON.decode(ServiceState.self, from: d) else { return nil }
+        return s.phone?.language
     }
     public func relayState(room: String) -> URL { root.appendingPathComponent("relay-\(room).json") }
 

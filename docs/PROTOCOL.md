@@ -54,7 +54,7 @@ The client sends its outbox strictly in `seq` order, also after a reconnect, and
 Keys: `tapKey` is a Secure Enclave P-256 key usable after first unlock. `biometricKey` is a Secure Enclave key with `.biometryCurrentSet`; a phone without Face ID or Touch ID cannot be paired. Only the simulator may use software keys.
 
 The phone sends `hello` on every connect and whenever a push token changes; the Mac answers with `snapshot`. A `hello` with a `voipToken` but no `alertToken` comes from an app that has just started: the Mac keeps the alert token it knows. The phone also sends its `ChatSettings` again after a `snapshot` (section 5). `syncRequest`, phone to Mac, asks for a new `snapshot`.
-`hello.language` is `en` or `tr`. Everything that the Mac says and writes for this phone is in that language. Without the field, from an app that knew only Turkish, it is `tr`. While no phone is paired the Mac follows `ERA_LANGUAGE`, else the languages of macOS: the first one that Messengera knows, and English when it knows none of them.
+`hello.language` is `en` or `tr`. Everything that the Mac says and writes for this phone is in that language. Without the field, from an app that knew only Turkish, it is `tr`; a language that this version does not know counts as `en`. During an answered call the Mac keeps its language and follows afterwards. While no phone is paired the Mac follows `ERA_LANGUAGE`, else the languages of macOS: the first one that Messengera knows, and English when it knows none of them.
 A `hello` without both tokens means that the phone removed the pairing itself: the Mac forgets both and sends no pushes.
 
 ## 3. Push (sent by the service)

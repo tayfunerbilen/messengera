@@ -58,7 +58,7 @@ In modes that ask for permission, a permission dialog can follow something you'v
 What you write goes into the session as your own message.
 
 - Claude's answer arrives while it's being written, one bubble per paragraph. The output of tools stays on your Mac.
-- The three dots only show while an answer to you is being written. The rest of the time a short line says what's going on, such as "Now: Running the tests". Commands, file paths and addresses don't appear in that line.
+- The three dots only show while an answer to you is being written. The rest of the time a short line says what's going on, such as "Right now: Running the tests". Commands, file paths and addresses don't appear in that line.
 - The chat also lists the steps Claude has taken. A step can name a file, a website, what was searched for, or Claude's own description of a command.
 - Answers go to wherever you last wrote. They start coming to your phone when you write or answer a question there, and stop when you type something on your Mac. If work that began on your phone is still running when you type on your Mac, its answer still goes to the phone.
 - Work that began on your phone always ends with something in the chat: an answer, a question, or a line such as "Stopped on your Mac."

@@ -654,7 +654,7 @@ extension Service {
         case (_, .allow?): tx("Got your approval, I'm going ahead.", tr: "Onayını aldım, devam ediyorum.")
         case (_, .deny?): tx("Okay, I won't do that.", tr: "Tamam, bunu yapmıyorum.")
         case (_, .instruct?): tx("Got your note, I'll go on from there.", tr: "Notunu aldım, ona göre devam ediyorum.")
-        default: tx("Got your answer, I'm going on.", tr: "Cevabını aldım, devam ediyorum.")
+        default: tx("Got your answer, I'll keep going.", tr: "Cevabını aldım, devam ediyorum.")
         }
         // Nobody is interrupted. They hear of it when they have finished.
         if isTalkingOn(c), !Self.isByHand(r) { return }
@@ -692,6 +692,7 @@ extension Service {
         call = nil
         speech?.cancel(); speech = nil
         recording = nil
+        followLanguage()
         writeTimesSoon(c.id)
         // It was talked about; from here on it waits in the chat.
         if c.phase == .active, reason != .failed { stopRinging(c.requestId) }

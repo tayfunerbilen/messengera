@@ -55,17 +55,17 @@ describe('the grey line', () => {
 describe('the grey line in English', () => {
   const says = (description: string, command = 'npm run build', name = 'Bash') => activityText([{ name, input: { command, description } }]).text
   const shown: [description: string, line: string][] = [
-    ['Run the tests', 'Now: Running the tests'],
-    ['Install dependencies.', 'Now: Installing dependencies'],
-    ['Compare the results, then fix 3 files', 'Now: Comparing the results, then fix 3 files'],
-    ['Create a new page', 'Now: Creating a new page'],
-    ['See which tests fail', 'Now: Seeing which tests fail'],
-    ['Checking types', 'Now: Checking types'],
-    ['Review of the login page', 'Now: Review of the login page'],
+    ['Run the tests', 'Right now: Running the tests'],
+    ['Install dependencies.', 'Right now: Installing dependencies'],
+    ['Compare the results, then fix 3 files', 'Right now: Comparing the results, then fix 3 files'],
+    ['Create a new page', 'Right now: Creating a new page'],
+    ['See which tests fail', 'Right now: Seeing which tests fail'],
+    ['Checking types', 'Right now: Checking types'],
+    ['Review of the login page', 'Right now: Review of the login page'],
   ]
   for (const [description, line] of shown) test(description, inEnglish(() => expect(says(description)).toBe(line)))
-  test('a description that shares a word with its command', inEnglish(() => expect(says('Find large files', 'find . -size +10M')).toBe('Now: Finding large files')))
-  test('a long one ends at a word', inEnglish(() => expect(says('Open every screen of the app one by one, take a picture of each and compare them')).toBe('Now: Opening every screen of the app one by one, take a picture…')))
+  test('a description that shares a word with its command', inEnglish(() => expect(says('Find large files', 'find . -size +10M')).toBe('Right now: Finding large files')))
+  test('a long one ends at a word', inEnglish(() => expect(says('Open every screen of the app one by one, take a picture of each and compare them')).toBe('Right now: Opening every screen of the app one by one, take a picture…')))
 
   for (const description of [
     'git push origin main', 'rm -rf dist', 'npm test', 'kill 4312', 'psql prod', 'make clean', 'swift build', 'docker compose up', 'open Safari', 'Tests', 'Run npm install', 'Show git status',

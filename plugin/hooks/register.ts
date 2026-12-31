@@ -6,7 +6,7 @@ import { commandFailed, commandIn, commandOnlyAtMac, commandRan, commandRefused,
 import { CARD_TOOLS, cardNote, deviceId, offersToKeep, type Card } from './cards'
 import { failedNote, finished, limitEnd, notTaken, refused, stoppedOnMac } from './endings'
 import { cancelRequest, era, isOpen, newId, rest, runLong, sendFiles, sendMessage, service, waitUntilClosed, WAIT_MS, type Closed, type Commands, type Draft, type Failure, type InboxMessage, type Reply } from './era'
-import { language, languageIn, languageOfMac, speak, tx, type Language } from './language'
+import { language, languageIn, languageBefore, speak, tx, type Language } from './language'
 import { Live } from './live'
 import { Prompts } from './prompts'
 import { sessionOf, type Session } from './session'
@@ -1067,7 +1067,7 @@ export const register: Register = on => {
       takeUpTurn: () => void takeUpTurn($).catch(() => undefined),
     }
     live.bind(session.after)
-    speak((await $.state.get(TOLD_LANGUAGE)).value ?? (await languageOfMac($)))
+    speak(await languageBefore($, (await $.state.get(TOLD_LANGUAGE)).value))
     await $.command.register({
       name: 'callme',
       description: tx('Let Claude call your iPhone when it needs you', 'Claude sana ihtiyaç duyduğunda iPhone\'unu arasın'),

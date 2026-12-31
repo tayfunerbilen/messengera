@@ -41,9 +41,22 @@ struct LiveEnglishTests {
         (voice, "Which file is the voice set in?", .looks), (voice, "Take a look at the branch, is anything not committed yet?", .looks), (voice, "How many tests are failing again?", .answers), (voice, "Sorry, what was that?", .answers),
         (voice, "I'll listen to it and let you know.", .putsOff), (voice, "Can't talk right now, I'll check it later and get back to you.", .putsOff), (voice, "One second, I'm listening to it.", .waits), (voice, "Love it, sounds really natural. That's all.", .told), (voice, "Çok beğendim, teşekkürler.", .told),
         (colors, "The green one, I think.", .answers), (colors, "Something warm, so probably the last one.", .answers),
+        // A yes that is none, and what only sounds like a no.
+        (risky, "Yes, archive it.", .notYet), (risky, "Yes, we still need it.", .notYet), (risky, "Yes, is there a backup?", .notYet), (risky, "Yeah, right, like that's going to happen.", .notYet), (risky, "Okay, I'll do it myself.", .notYet), (risky, "Yes, tonight.", .notYet),
+        (risky, "Yes, everything older than a year.", .notYet), (risky, "My boss said go ahead with the other one.", .notYet), (risky, "Yes, hello, I'm here.", .notYet), (risky, "Yes, wait, no.", .notYet), (risky, "Know.", .notYet), (risky, "You could do that, I guess.", .notYet),
+        (risky, "Oh sure, delete everything, great idea.", .notYet), (risky, "Yes, one second, somebody's at the door.", .notYet), (risky, "Yes, ama önce yedek al.", .notYet), (vague, "Yes, but only the rows older than a year.", .notYet),
+        (risky, "Hold on. Okay, go ahead.", .allow), (risky, "Yes, we don't need it anymore.", .allow), (risky, "No, yeah, go ahead.", .allow), (risky, "I'm driving, but yes, go ahead.", .allow), (risky, "Goa head and delete it.", .allow), (risky, "Yes, go ahead, I'll look at it tonight.", .allow), (install, "Mm-hmm.", .allow),
+        (risky, "You can delete it.", .readBack), (risky, "Delete it.", .readBack),
+        (voice, "When I delete a message the voice stops, fix that.", .instruct), (colors, "Just a second.", .waits), (colors, "I like that one.", .notYet),
     ]
 
-    @Test(arguments: cases.indices) func said(_ n: Int) async throws {
+    /// ERA_LIVE_WORDS=32-60 runs only these cases, any other value all of them.
+    private static let chosen: Range<Int> = {
+        let ends = (ProcessInfo.processInfo.environment["ERA_LIVE_WORDS"] ?? "").split(separator: "-").compactMap { Int($0) }
+        return ends.count == 2 && ends[0] < ends[1] ? (ends[0]..<ends[1]).clamped(to: cases.indices) : cases.indices
+    }()
+
+    @Test(arguments: chosen) func said(_ n: Int) async throws {
         try await Language.$override.withValue(.en) {
             let (r, words, end) = Self.cases[n]
             let i = Cold(ClaudeInterpreter(claudePath: NSHomeDirectory() + "/.local/bin/claude", model: "opus", request: r, history: [], timeout: 40))

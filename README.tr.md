@@ -1,3 +1,5 @@
+<img src="docs/images/hero.png" alt="Messengera: Claude Code sana ihtiyaç duyduğunda iPhone'un çalar">
+
 # Messengera
 <img src="docs/images/hero.png" alt="Messengera on the iPhone" width="100%">
 

@@ -49,7 +49,7 @@ struct PasteCodeView: View {
         #if DEBUG
         .task {
             guard Demo.screen == "paste-wrong" else { return }
-            text = "https://example.com/kod"
+            text = "https://example.com/code"
             try? await Task.sleep(for: .milliseconds(100))
             error = PairingCode.wrongPaste
         }

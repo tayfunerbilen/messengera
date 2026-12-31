@@ -473,7 +473,8 @@ public actor RequestConversation: Conversation {
             switch match(about: composer.approval()) {
             // "Should I go on?" and "Should I carry out these steps?" hide what is dangerous: the model can say best what the yes would start.
             case .yes where request.risk == .high && isChat && !WordRisk.actions(composer.approval()): isYes = true
-            case .yes: return .step(approve(text, isCertain: true))
+            // "You can do that" may have been "you can't".
+            case .yes: return .step(approve(text, isCertain: request.risk != .high || !Lexicon.isEnglish(text) || !English.restsOnCan(text)))
             case .no: return .step(deny(text, reason: nil))
             case .other: break
             }
@@ -538,7 +539,7 @@ public actor RequestConversation: Conversation {
     private func isPlainPart(_ text: String, _ also: String?, of statement: String, _ divide: (String) -> (yes: [String], rest: [String])?) -> Bool {
         let words = ReadBack.withoutOnly(text)
         guard Text.words(text).count <= 8, !text.contains("?"), Lexicon.confirms(words, statement), !Lexicon.changesTheAction(words), !Lexicon.hasCondition(words),
-              !Lexicon.postpones(words, statement), let part = divide(text) else { return false }
+              !Lexicon.postpones(words, statement), !Lexicon.givesNoLeave(text, statement, isGrave: true), let part = divide(text) else { return false }
         return also.map { !Lexicon.hasNegation($0) && divide($0)?.yes == part.yes } ?? true
     }
 
@@ -614,17 +615,25 @@ public actor RequestConversation: Conversation {
             return instruct(i, text)
         case .approve:
             // "Okay, but make it blue first" and "don't you delete it" are no approval, whatever the model says.
-            let words = if case .confirming(let p) = stage { Lexicon.withoutOnlyThat(text, p.statement) } else { text }
+            var words = if case .confirming(let p) = stage { Lexicon.withoutOnlyThat(text, p.statement) } else { text }
             let asked = if case .confirming(let p) = stage { p.statement } else { "\(request.prompt) \(request.summary) \(request.detail ?? "")" }
+            if Lexicon.isEnglish(text), !memory.isLong {
+                words = Lexicon.fromTheYesOn(words)
+                if !isConfirming, !isReport, !composer.namesNothing { words = Lexicon.withoutOnlyThat(words, composer.approval()) }
+                words = Lexicon.withoutReasons(words, asked)
+            }
+            let isGrave = if case .confirming(let p) = stage { needsAllHeard(p) } else { request.risk == .high }
+            if let look = meant.look, text.contains("?"), !memory.isLong, Lexicon.givesNoLeave(text, asked, isGrave: isGrave) { return reply(to: Interpretation(.ask, instruction: meant.instruction, reply: meant.reply, look: look), text) }
             // Between so many other words a yes is not found by rules. The session gets all of them and sees it there.
             if memory.isLong, Lexicon.changesTheAction(words) || Lexicon.hasCondition(words) || !Lexicon.hasAffirmation(text) { return keepAll(text) }
             let isPlain = !Lexicon.changesTheAction(words) && !Lexicon.postpones(words, asked) && (i.instruction != nil || !Lexicon.hasCondition(words))
+                && (memory.isLong || !Lexicon.givesNoLeave(text.contains("?") ? text : Lexicon.fromTheYesOn(text), isConfirming ? asked : "\(asked) \(composer.approval())", isGrave: isGrave))
             let extra = i.instruction.map { Note(said: [text], wish: checked($0, text).wish) }
             if case .confirming(var pending) = stage {
                 // Two have to agree that it was a yes: the model and the words.
                 // "I approve the release too" is no yes to a mere deletion.
                 if ReadBack.addsDanger(text, to: pending.isWords ? pending.fresh.last?.wish ?? "" : pending.statement), i.instruction == nil { return pending.isWords ? instruct(i, text) : again(tx("I'm not sure I got that.", tr: "Emin olamadım.")) }
-                guard isPlain, Lexicon.confirms(words, pending.statement) else { return i.instruction != nil ? instruct(i, text) : again(tx("I'm not sure I got that.", tr: "Emin olamadım.")) }
+                guard isPlain, Lexicon.confirms(words, pending.statement) || Lexicon.isEnglish(text) && !isGrave && English.hums(text), !isGrave || !Lexicon.isEnglish(text) || !English.namesOther(text, than: pending.statement) else { return i.instruction != nil ? instruct(i, text) : again(tx("I'm not sure I got that.", tr: "Emin olamadım.")) }
                 noteLong(text)
                 // A "tamam" somewhere in minutes of words starts nothing.
                 if memory.isLong, memory.goesOnTalking || needsAllHeard(pending) { return confirm(pending) }
@@ -654,8 +663,14 @@ public actor RequestConversation: Conversation {
             }
             guard choices.isEmpty, !isQuestionnaire else { return again(tx("I'm not sure which option you want.", tr: "Hangi seçeneği istediğini anlayamadım.")) }
             guard isPlain else { return i.instruction != nil ? instruct(i, text) : again(tx("I'm not sure if you meant to approve.", tr: "Onay mı verdin, emin olamadım.")) }
-            return approve(text, action: trusted(i.action), extra: extra, isCertain: Lexicon.hasAffirmation(text) && !hasAskedElse)
+            return approve(text, action: trusted(i.action), extra: extra, isCertain: isClearYes(text) && !hasAskedElse)
         }
+    }
+
+    /// Clear enough to count without a read-back.
+    private func isClearYes(_ text: String) -> Bool {
+        guard Lexicon.isEnglish(text) else { return Lexicon.hasAffirmation(text) }
+        return request.risk == .high ? Lexicon.hasAffirmation(text) && !English.restsOnCan(text) && !English.namesOther(text, than: composer.approval()) : Lexicon.hasAffirmation(text) || English.repeatsOrder(text, composer.approval()) || English.hums(text)
     }
 
     /// The outcome of a long talk has room for a word or two. The rest goes along as a note.
@@ -1105,12 +1120,18 @@ public actor RequestConversation: Conversation {
         if p.isWords { outcome.text = marked(all) } else if !all.isEmpty {
             let words = marked(all, isApproved: isYes)
             // A permission, a plan and a questionnaire have no room for them.
-            if isYes, !takesWords { step.aside = words } else { outcome.text = "\(outcome.text ?? "") \(tx("Also:", tr: "Ayrıca:")) \(words)" }
+            if isYes, !takesWords { step.aside = words } else { outcome.text = "\(outcome.text ?? "") \(Self.besides(words))" }
         }
         if p.isWords, !p.left.isEmpty { outcome.text = "\(outcome.text ?? "") \(ApprovalNote.refused(p.left))" }
         step.commit = outcome
         step.goesOn = !p.left.isEmpty
         return step
+    }
+
+    /// "Also update the docs" says so itself.
+    static func besides(_ words: String) -> String {
+        let also = tx("Also", tr: "Ayrıca")
+        return words.hasPrefix(also + " ") ? words : "\(also): \(words)"
     }
 
     /// "No" to a read-back.

@@ -560,9 +560,35 @@ private final class World {
         #expect(try await w.run(["status"]).lines.first == words[other])
         w.stopDaemon()
         #expect(try await w.run(["status"]).lines == [Language.$override.withValue(other) { tx("The Messengera service isn't running. Start it: era install", tr: "Messengera servisi çalışmıyor. Başlatmak için: era install") }])
+        // As after an update: the service that is to write it down has not run yet.
+        try FileManager.default.removeItem(at: w.home.languageFile)
+        #expect(try await w.run(["status"]).lines == [Language.$override.withValue(other) { tx("The Messengera service isn't running. Start it: era install", tr: "Messengera servisi çalışmıyor. Başlatmak için: era install") }])
         try await w.restartDaemon()
+        #expect(try String(contentsOf: w.home.languageFile, encoding: .utf8) == other.rawValue)
         _ = try await w.run(["unpair", "--force"])
         #expect(try await w.run(["status"]).lines.first == words[other == .en ? .tr : .en])
+        #expect(!FileManager.default.fileExists(atPath: w.home.languageFile.path))
+    }
+
+    /// Question, answer and what counts as a yes stay in one language.
+    @Test(.timeLimit(.minutes(1))) func aCallEndsInItsLanguage() async throws {
+        let w = try await World(language: .tr)
+        try await w.pair()
+        let phone = w.phone, session: [String: JSONValue] = ["sessionId": .string("s"), "cwd": .string("/tmp"), "enabled": .bool(true), "online": .bool(true)]
+        func language() async throws -> String? { try await w.plugin("session", session)["language"]?.string }
+        #expect(try await language() == "tr")
+        _ = try await w.plugin("request", ["sessionId": .string("s"), "cwd": .string("/tmp"), "kind": .string("call"), "summary": .string("Tasarım bitti."), "prompt": .string("Beğendin mi?")])
+        _ = try await soon("ring") { phone.messages("callRing").last }
+        phone.write(#"{"cmd":"answer"}"#)
+        _ = try await soon("first sentence") { phone.messages("callSay").first }
+        let known = phone.messages("snapshot").count
+        phone.write(#"{"cmd":"hello","language":"en"}"#)
+        _ = try await soon("snapshot") { phone.messages("snapshot").count > known ? true : nil }
+        #expect(try await language() == "tr")
+        phone.write(#"{"cmd":"hangup"}"#)
+        let end = Date().addingTimeInterval(10)
+        while try await language() != "en", Date() < end { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(try await language() == "en")
     }
 
     @Test(.timeLimit(.minutes(1))) func aPairingThatNobodyUsedCanBeWithdrawn() async throws {

@@ -46,7 +46,7 @@ extension Demo {
             say(.agent, tx("The release is out. Want to talk it through?", tr: "Dağıtım bitti, sonucu konuşalım mı?"), ago: 60)
             call(.missed, isOutgoing: false, ago: 58)
             call(.answered, isOutgoing: true, seconds: 154, ago: 40)
-            say(.system, "Arama karar verilmeden bitti.", ago: 39)
+            say(.system, tx("The call ended without a decision.", tr: "Arama karar verilmeden bitti."), ago: 39)
             call(.unreachable, isOutgoing: true, ago: 20)
             call(.answered, isOutgoing: false, seconds: 41, ago: 5)
         case "plan":

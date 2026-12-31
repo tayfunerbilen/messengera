@@ -99,6 +99,7 @@ struct GitChangesView: View {
 }
 
 private struct GitChangeRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let change: GitChange
 
     var body: some View {
@@ -108,7 +109,7 @@ private struct GitChangeRow: View {
                 Text(verbatim: path.lastPathComponent)
                 Text(verbatim: [word, path.deletingLastPathComponent].filter { !$0.isEmpty }.joined(separator: " · ")).font(.footnote).foregroundStyle(Color.meta).truncationMode(.middle)
             }
-            .lineLimit(1)
+            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
             Spacer(minLength: 0)
             ChangeCount(added: change.added, removed: change.removed).font(.subheadline)
         }

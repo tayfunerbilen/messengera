@@ -169,6 +169,13 @@ import Testing
         #expect(m.failure == .tooLarge && m.stage == .file)
         let new = try chat(#","failure":"moonPhase","stage":"dancing""#)
         #expect(new.failure == nil && new.stage == nil && new.text == "t")
+
+        // Phones and Macs of different versions pair and talk.
+        func phone(_ s: String) throws -> PhoneHello {
+            try EraJSON.decode(PhoneHello.self, from: Data(#"{"deviceName":"n","appVersion":"1","bundleId":"b","pushEnvironment":"sandbox","tapKey":"a","biometricKey":"b"\#(s)}"#.utf8))
+        }
+        #expect(try phone("").language == nil && phone(#","language":"tr""#).language == .tr && phone(#","language":"de""#).language == .en)
+        #expect(String(decoding: try EraJSON.encode([Language.tr]), as: UTF8.self) == #"["tr"]"#)
     }
 
     @Test func activityAndUrgencyTravel() throws {

@@ -17,7 +17,7 @@ struct Composer: Sendable {
         case .permission:
             let actions = ActionDescriber.actions(tool: request.toolName, detail: request.detail)
             if !actions.isEmpty { parts.append(Text.asSentence(ActionDescriber.wish(actions))) }
-            if !isRepeated(summary, in: request.detail ?? "") { parts.append(summary) }
+            if !isRepeated(summary, in: request.detail ?? "") { parts.append(Language.current == .en ? English.purpose(summary) : summary) }
         case .plan:
             parts.append(contentsOf: [tx("I've put together a plan.", tr: "Bir plan hazırladım."), summary, tx("The full plan is in the chat.", tr: "Planın tamamı sohbette.")])
         case .question:

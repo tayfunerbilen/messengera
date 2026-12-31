@@ -166,7 +166,7 @@ export function activityText(tools: readonly { name: string; input?: unknown }[]
   for (const { name, input } of tools) {
     const { description: given, command } = (input ?? {}) as { description?: unknown; command?: unknown }
     const description = isDescribed(name) ? shown(given, command) : undefined
-    if (description) return { text: `${tx('Now', 'Şu an')}: ${description}`, tool: name }
+    if (description) return { text: `${tx('Right now', 'Şu an')}: ${description}`, tool: name }
   }
   const first = tools[0]?.name
   return first === undefined ? { text: thinking() } : { text: general(first), tool: first }

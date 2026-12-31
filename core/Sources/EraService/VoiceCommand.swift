@@ -18,7 +18,7 @@ extension CLI {
     }
 
     func voice(_ args: [String]) async throws {
-        let standard = VoiceModel.standard(phoneLanguage), installed = VoiceModel.installed(home)
+        let standard = VoiceModel.standard(home.phoneLanguage ?? .current), installed = VoiceModel.installed(home)
         switch args.first {
         case "install" where args.count < 3:
             let m = try args.count == 2 ? Self.model(args[1]) : standard
@@ -40,12 +40,6 @@ extension CLI {
             try await render(into: args[1], sentences: args[2], voice: args.count == 4 ? args[3] : nil)
         default: throw EraFailure(tx("Usage: era voice list | install [name] | remove [name] | status", tr: "Kullanım: era voice list | install [ad] | remove [ad] | status"))
         }
-    }
-
-    /// As the service follows it.
-    private var phoneLanguage: Language {
-        guard let d = try? Data(contentsOf: home.state), let s = try? EraJSON.decode(ServiceState.self, from: d), let p = s.phone else { return .current }
-        return p.hello.language ?? .tr
     }
 
     private static func model(_ id: String) throws -> VoiceModel {

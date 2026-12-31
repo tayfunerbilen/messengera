@@ -10,7 +10,7 @@ extension Demo {
         let levels = (0..<150).map { Float(0.1 + 0.8 * abs(sin(Double($0) * 0.4) * cos(Double($0) * 0.13))) }
         func voice(_ n: Int, _ author: ChatMessage.Author, _ text: String, _ seconds: Int, _ ago: Int64, unclear: Bool? = nil) {
             m.store.update {
-                $0.add(ChatMessage(id: "v\(n)", sessionId: chat, author: author, text: text, attachments: [Attachment(id: voiceId + "\(n)", number: 1, name: "sesli-mesaj.m4a", mime: VoiceNote.mime, size: 40_000)],
+                $0.add(ChatMessage(id: "v\(n)", sessionId: chat, author: author, text: text, attachments: [Attachment(id: voiceId + "\(n)", number: 1, name: tx("voice-message.m4a", tr: "sesli-mesaj.m4a"), mime: VoiceNote.mime, size: 40_000)],
                                    delivery: .delivered, createdAt: .now - ago * 60_000, voice: VoiceNote(durationMs: seconds * 1000, levels: VoiceRecorder.summary(levels), isUnclear: unclear)))
             }
         }

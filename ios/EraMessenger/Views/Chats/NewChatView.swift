@@ -248,7 +248,8 @@ private struct ChoiceMenuRow: View {
     var body: some View {
         HStack(spacing: Space.l) {
             Image(systemName: symbol).foregroundStyle(isFixed ? Color.meta : .accentColor).frame(width: ChoiceLine.icon)
-            Text(verbatim: title).foregroundStyle(isFixed ? Color.meta : Color(.label)).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: title).foregroundStyle(isFixed ? Color.meta : Color(.label)).lineLimit(isFixed ? nil : 1).truncationMode(.middle)
+                .padding(.vertical, isFixed ? Space.xs : 0)
             Spacer(minLength: 0)
             if let value { Text(verbatim: value).foregroundStyle(Color.meta) }
             if !isFixed { Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(Color.meta) }

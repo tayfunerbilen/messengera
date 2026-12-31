@@ -20,10 +20,15 @@ export const tx = (english: string, turkish: string) => (current === 'tr' ? turk
 /** What the service says in its reply. One that names no language is from the time when there was only Turkish. */
 export const languageIn = (said: string | undefined): Language => (said === undefined || said === 'tr' ? 'tr' : 'en')
 
-/** Until the service has said it: that of macOS, as in Language.swift. */
-export async function languageOfMac($: EngineInterface): Promise<Language> {
+/** Until the service has said it, and while it is down: that of the paired phone, which the service keeps in a file, or else that of macOS, as in Language.swift. */
+export async function languageBefore($: EngineInterface, told: Language | undefined): Promise<Language> {
   const wanted = await $.env.get('ERA_LANGUAGE')
   if (wanted === 'en' || wanted === 'tr') return wanted
+  const home = (await $.env.get('ERA_HOME')) || `${await $.env.get('HOME')}/.era`
+  const kept = await $.process.run(['/bin/cat', `${home}/language`], { timeoutMs: 1_000 }).catch(() => undefined)
+  const ofPhone = kept?.exitCode === 0 ? kept.stdout.trim() : undefined
+  if (ofPhone === 'en' || ofPhone === 'tr') return ofPhone
+  if (told) return told
   const set = await $.process.run(['/usr/bin/defaults', 'read', '-g', 'AppleLanguages'], { timeoutMs: 1_000 }).catch(() => undefined)
   return firstOf(set?.exitCode === 0 ? set.stdout : '')
 }

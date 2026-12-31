@@ -12,7 +12,7 @@ extension AlertCategory: CaseIterable {
 
     private var actions: [UNNotificationAction] {
         switch self {
-        case .message: [Self.words(String(localized: "Reply"), "arrowshape.turn.up.left"), Self.call(String(localized: "Voice call")), Self.button(AlertAction.read, String(localized: "Read"), "envelope.open", [])]
+        case .message: [Self.words(String(localized: "Reply"), "arrowshape.turn.up.left"), Self.call(String(localized: "Voice call")), Self.button(AlertAction.read, String(localized: "notification.read", defaultValue: "Mark as read"), "envelope.open", [])]
         case .question: [Self.words(String(localized: "Answer"), "arrowshape.turn.up.left"), Self.call(String(localized: "Voice call"))]
         case .yes: [Self.call(String(localized: "Voice call")), Self.button(AlertAction.yes, String(localized: "Yes"), "checkmark"), Self.button(AlertAction.no, String(localized: "No"), "xmark")]
         case .allow: [Self.call(String(localized: "Voice call")), Self.button(AlertAction.yes, String(localized: "Allow"), "checkmark"), Self.button(AlertAction.no, String(localized: "No"), "xmark")]

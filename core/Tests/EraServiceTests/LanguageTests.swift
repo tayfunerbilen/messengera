@@ -1,5 +1,5 @@
 import EraCore
-import EraVoice
+@testable import EraVoice
 import Foundation
 import Testing
 @testable import EraService
@@ -86,7 +86,48 @@ import Testing
             #expect(PhoneVideo(path: "/v.mp4", seconds: 4, sheets: ["/1.jpg", "/2.jpg"]).words
                 == "[I sent a 4-second video from the phone. Frames from the video, in order: /1.jpg, /2.jpg. The video itself: /v.mp4]")
             #expect(PhoneVideo(path: "/v.mp4", seconds: 300, sheets: []).words == "[I sent a 5-minute video from the phone. The video itself: /v.mp4]")
+            #expect(PhoneVideo(path: "/v.mp4", seconds: 8, sheets: []).words.hasPrefix("[I sent an 8-second video"))
         }
+    }
+
+    /// The tests of the plugin read these texts from its test/notes.ts. `ERA_UPDATE=1` writes that file anew.
+    @Test func thePluginIsTestedWithTheseNotes() async throws {
+        var all: [String: [String: String]] = [:]
+        for l in Language.allCases {
+            all[l.rawValue] = try await Language.$override.withValue(l) {
+                let b = try await Bench { $0.readVoice = { _, _, _, _ in "OK." } }
+                try await b.online()
+                func arrives(_ m: ChatMessage) async throws -> String {
+                    b.link.phone(.chat(m))
+                    return try await b.inbox().text.replacing(try Regex("\(b.home.inbox.path)/[-0-9a-f]+")) { _ in "/phone" }
+                }
+                func pictures(_ n: Int) async throws -> [EraCore.Attachment] {
+                    let code = try #require(QRCode.modules("test")), png = try #require(QRCode.png(code))
+                    var out: [EraCore.Attachment] = []
+                    for i in 1...n { out.append(EraCore.Attachment(id: await b.link.put(png), number: i, name: "a.png", mime: "image/png", size: 9)) }
+                    return out
+                }
+                func user(_ quoted: ChatMessage.Author? = nil, _ files: [EraCore.Attachment] = [], voice: VoiceNote? = nil) -> ChatMessage {
+                    ChatMessage(sessionId: "s1", author: .user, text: voice == nil ? "OK." : "", attachments: files, quote: quoted.map { Quote(messageId: "x", author: $0, text: "Hm.") }, voice: voice)
+                }
+                let sound = EraCore.Attachment(id: await b.link.put(Data("m4a".utf8)), number: 1, name: "a.m4a", mime: VoiceNote.mime, size: 3)
+                return [
+                    "said": Service.asideMark + "OK.", "voice": try await arrives(user(nil, [sound], voice: VoiceNote(durationMs: 2_000, levels: [5]))),
+                    "reply": try await arrives(user(.agent)), "addition": try await arrives(user(.user)),
+                    "picture": try await arrives(user(nil, pictures(1))), "pictures": try await arrives(user(nil, pictures(2))),
+                    "video": PhoneVideo(path: "/v.mp4", seconds: 11, sheets: ["/1.jpg", "/2.jpg"]).words, "longVideo": PhoneVideo(path: "/v.mp4", seconds: 300, sheets: []).words,
+                    "approved": "OK. " + ApprovalNote.confirmed(["Hm."]), "partly": "OK. " + ApprovalNote.partly, "refused": "OK. " + ApprovalNote.refused(["Hm."]),
+                    "guidance": "OK. " + ApprovalNote.text, "undecided": "OK. " + ApprovalNote.undecided, "unclear": "OK. " + ApprovalNote.unclear,
+                    "now": ActivityText.now,
+                ]
+            }
+        }
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let text = "/** The texts of the service, written by its test `thePluginIsTestedWithTheseNotes` (core/Tests/EraServiceTests/LanguageTests.swift). */\nexport const NOTES = \(String(decoding: try e.encode(all), as: UTF8.self))\n"
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../plugin/test/notes.ts").standardizedFileURL
+        if ProcessInfo.processInfo.environment["ERA_UPDATE"] != nil { try Data(text.utf8).write(to: file) }
+        #expect(try String(contentsOf: file, encoding: .utf8) == text, "Run it once with ERA_UPDATE=1, then the tests of the plugin")
     }
 
     /// The phone may change its language while words wait.
@@ -102,6 +143,14 @@ import Testing
             }
         }
         #expect(RequestTexts.withoutNotes("Test. [Onay yalnızca okunan işlem içindir; x.]") == "Test.")
+    }
+
+    /// The words of a note may change. Then nobody may see it as something that the user said.
+    @Test func everyNoteStaysHidden() {
+        for l in Language.allCases {
+            let notes = Language.$override.withValue(l) { [ApprovalNote.text, ApprovalNote.confirmed(["A."]), ApprovalNote.partly, ApprovalNote.refused(["B."]), ApprovalNote.undecided, ApprovalNote.unclear] }
+            for n in notes { #expect(RequestTexts.withoutNotes("Test. " + n) == "Test.", "\(n)") }
+        }
     }
 
     @Test func theLineThatSaysWhatClaudeDoes() async {

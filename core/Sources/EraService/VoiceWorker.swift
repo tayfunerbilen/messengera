@@ -68,7 +68,7 @@ final class VoiceWorker: SpeechMaker, @unchecked Sendable {
                                        "Bir konu daha var.", "Tamam, hepsini aldım.", "Tamam, söylediklerini ilettim.", "Seni duyamadım.", "Söylediğini duyamadım.",
                                        "Bunu tam anlayamadım.", "Ne yapmamı istersin?", "Tamam, ilettim.", "Hemen bakıyorum.", "Hâlâ bakıyorum.", "Cevabını sohbetten de yazabilirsin."]
     private static let usualEnglish = ["Anything else?", "Talk to you soon.", "Got your approval, I'm going ahead.", "Okay, I won't do that.", "Do you approve?",
-                                       "Got your answer, I'm going on.", "Got your note, I'll go on from there.", "Hi, I'm listening.", "There's one more thing.",
+                                       "Got your answer, I'll keep going.", "Got your note, I'll go on from there.", "Hi, I'm listening.", "There's one more thing.",
                                        "Okay, I got all of that.", "Okay, I passed on what you said.", "Okay, I passed it on.", "I didn't hear you.", "I couldn't make that out.",
                                        "I didn't quite get that.", "What would you like me to do?", "Let me check.", "Still looking.", "You can also answer in the chat."]
 

@@ -1,5 +1,6 @@
 import EraCore
 import Foundation
+import SwiftUI
 import Testing
 @testable import EraMessenger
 
@@ -10,6 +11,28 @@ import Testing
         let long = (0..<3750).map { Float($0 % 100) / 100 }
         let bars = VoiceRecorder.summary(long)
         #expect(bars.count == 48 && bars.allSatisfy { $0 >= 77 && $0 <= 99 })
+    }
+
+    /// Each text is a little longer than the one before. A line more is fine; a button under words that are all there would be more than that.
+    @Test func onlyALongTextIsCut() async throws {
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: ChatState())
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        defer { window.isHidden = true }
+        var heights: [Int: CGFloat] = [:]
+        let counts = 20..<180
+        window.rootViewController = UIHostingController(rootView: ScrollView {
+            VStack {
+                ForEach(counts, id: \.self) { n in
+                    VoiceNoteView(note: VoiceNote(durationMs: 4_000, levels: [40, 60]), isOwn: true, transcript: String(String(repeating: "send it to them now ", count: 12).prefix(n)), messageId: "\(n)", load: { Data() }, footer: BubbleFooter(at: .now, tick: .read))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[n] = $0 }
+                }
+            }
+        }.environment(m))
+        window.isHidden = false
+        try await Task.sleep(for: .seconds(1))
+        let all = counts.compactMap { heights[$0] }, line = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight
+        try #require(all.count == counts.count)
+        #expect(zip(all, all.dropFirst()).allSatisfy { abs($1 - $0) < line + 2 })
     }
 
     @Test func aRecorderThatRecordsNothingIsHarmless() {
