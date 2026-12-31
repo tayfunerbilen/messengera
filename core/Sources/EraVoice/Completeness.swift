@@ -5,6 +5,8 @@ import EraCore
 enum Completeness {
     /// Nil when nobody can say.
     static func of(_ text: String, choices: [Choice] = []) -> Bool? {
+        // "There are a couple of things I'd like you to change." is a whole sentence, and only the beginning.
+        if let last = Text.sentences(text).last, announcesList(last) || announcesOne(last) { return false }
         if Lexicon.isEnglish(text) { return English.isComplete(text, choices: choices) }
         let words = Text.words(text)
         guard let last = words.last else { return nil }
@@ -21,10 +23,35 @@ enum Completeness {
 
     /// Whoever tells something in several sentences pauses behind finished ones. Only a question, an order or a closing word asks for an answer.
     static func handsOver(_ text: String) -> Bool {
+        let sentences = Text.sentences(text)
+        if let first = sentences.firstIndex(where: announcesList) {
+            // Each item of the list may be a whole order. The end is a question or a word that says so.
+            return first < sentences.count - 1 && (Text.trimmed(text).hasSuffix("?") || Lexicon.closes(text) || Text.matches(Text.folded(sentences.last!), lastOne))
+        }
         if Lexicon.isEnglish(text) { return English.handsOver(text) }
         guard Text.words(text).count >= 14, let sentence = Text.sentences(text).last, let last = Text.words(sentence).last else { return true }
         return Text.trimmed(text).hasSuffix("?") || orders.contains(last) || Lexicon.closes(text) || Text.matches(last, "^(m[iu](sin|sun|yim|yum|yiz|yuz|siniz|sunuz|ydi|ydu)?|\\w{2,}(alim|elim|sana|sene)|istiyorum|isterim|lazim|lutfen|tamam|olur|evet|hayir)$")
     }
+
+    /// "I've got a few things", "birkaç şey söyleyeceğim". Not "fix the two bugs": that is all of it.
+    static func announcesList(_ sentence: String) -> Bool {
+        guard !Text.trimmed(sentence).hasSuffix("?"), Text.words(sentence).count <= 16 else { return false }
+        if Lexicon.isEnglish(sentence) { return Text.matches(Text.folded(sentence), englishList) && !English.beginsWithOrder(sentence) }
+        return Text.matches(Text.words(sentence).joined(separator: " "), turkishList)
+    }
+
+    /// "Let me explain.", "Sana bir şey anlatacağım."
+    static func announcesOne(_ sentence: String) -> Bool {
+        guard !Text.trimmed(sentence).hasSuffix("?"), Text.words(sentence).count <= 12 else { return false }
+        if Lexicon.isEnglish(sentence) { return Text.matches(Text.folded(Text.withoutFinalMark(sentence)).replacingOccurrences(of: ",", with: ""), englishOne) }
+        return Text.matches(Text.words(sentence).joined(separator: " "), turkishOne)
+    }
+
+    private static let englishList = "\\b(there are|there're|there's|i have|i've got|i got|we have|i noticed|i found|i saw|i want to (tell|say|mention|go over|talk about)|i'd like to (tell|say|mention|go over|talk about)|let me (tell|mention|go over)|here are|here's)\\b( \\w+){0,2} (a few|a couple( of)?|a bunch of|a number of|some|several|two|three|four|five|six|many|lots of|\\d+)( \\w+)? (things|points|changes|problems|issues|questions|ideas|notes|requests|bugs|comments)\\b"
+    private static let englishOne = "^((so|okay|well|yes|no|and|now|look|listen) )*(let me (explain|tell you|describe|walk you through|start)( \\w+){0,4}|(i want|i'd like|i need) to (tell you|explain|say|ask you) (something|one thing|a thing)|i('ll| will|'m going to) (explain|describe|tell you|walk you through)( \\w+){0,4}|(there's|i have|i've got) (something|one (more|other)? ?thing)( \\w+){0,5}|here's (the thing|what i (want|need|think|have in mind)( \\w+){0,3}))$"
+    private static let turkishList = "\\b(birkac|bir kac|bir iki|iki uc|iki|uc|dort|bes|bazi) (\\w+ )?(sey|konu|nokta|sorun|hata|istek|istegim|degisiklik|madde|soru|sorum|not|notum)\\w* (\\w+ ){0,2}(var|olacak|soyleyecegim|soyleyeyim|anlatacagim|anlatayim|istiyorum|isteyecegim|fark ettim|gordum|buldum|diyecegim|soracagim)$"
+    private static let turkishOne = "^(\\w+ ){0,5}(anlatayim|anlatacagim|aciklayayim|aciklayacagim|soyleyeyim|soyleyecegim|anlatmak istiyorum|soylemek istiyorum|aciklamak istiyorum|bir sey diyecegim|bir sey soracagim)$"
+    private static let lastOne = "\\b(finally|lastly|last (thing|one|point)|that's (it|all)|(when|once) you('re| are) done|let me know|tell me when|thanks|please|son olarak|en son|sonuncusu|haber ver|bitince|bittiginde|bu kadar|lutfen)\\b"
 
     /// Nothing ends with these, or they are said while thinking.
     private static let goesOn: Set<String> = [

@@ -177,7 +177,7 @@ struct Endpointer: Sendable {
     var spoken: Double { hasStarted ? lastVoice - speechStart : 0 }
     /// "Evet" is answered at once. Whoever has been telling something for a while stops to think, and more silence than that is needed before it is their end.
     private var unhurried: (complete: Double, open: Double, unknown: Double) {
-        spoken < 6 ? (0, 0, 0) : spoken < 15 ? (0.7, 1.2, 1) : spoken < 45 ? (1.2, 2, 1.8) : (2, 3.5, 3)
+        spoken < 6 ? (0, 0.7, 0) : spoken < 15 ? (0.7, 1.2, 1) : spoken < 45 ? (1.2, 2, 1.8) : (2, 3.5, 3)
     }
 
     /// What was said until now is the answer.

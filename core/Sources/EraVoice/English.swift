@@ -346,6 +346,8 @@ enum English {
         return has(t, "\\b(\(ends))$") ? true : nil
     }
 
+    static func beginsWithOrder(_ sentence: String) -> Bool { has(clauses(sentence), "(^|, )((and|so|then|also|please|just) (, )?)*(please|(?!let me\\b)(\(verbs)))\\b") }
+
     private static let moreOrders = "go (ahead|back|with)|go for it|do (it|that)|have a (look|go)|figure|speed|slow|bring|get|improve|clean|tidy|tell|translate|compare|investigate|debug|prepare|draft|think about"
 
     /// Only a question, an order or a closing word asks for an answer. An order stands at the beginning of its clause: "…, so add a short note next to it."

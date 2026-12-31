@@ -156,7 +156,7 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         let voice = try TestCall.sentence("Seni duyamadım, tekrar söyler misin?"), end = 0.5 + Double(voice.count) / 16_000
         func silence(_ hint: @escaping (CallVoice) -> (isComplete: Bool, after: Double)?) throws -> Double { try #require(call([voice], hint: hint).utterance).at - end }
         #expect(abs(try silence { _ in (true, 0.1) } - 0.5) < 0.08)
-        #expect(abs(try silence { _ in (false, 0.1) } - 1.5) < 0.08)
+        #expect(abs(try silence { _ in (false, 0.1) } - 2.2) < 0.08)
         #expect(abs(try silence { _ in (true, 0.5) } - 0.66) < 0.08, "over already, so at once")
         #expect(abs(try silence { _ in nil } - 1.2) < 0.08)
     }

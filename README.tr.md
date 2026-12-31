@@ -1,7 +1,6 @@
 <img src="docs/images/hero.png" alt="Messengera: Claude Code sana ihtiyaç duyduğunda iPhone'un çalar">
 
 # Messengera
-<img src="docs/images/hero.png" alt="Messengera on the iPhone" width="100%">
 
 [![Lisans: MIT](https://img.shields.io/badge/lisans-MIT-0866FF)](LICENSE) ![iOS 17 ya da üstü](https://img.shields.io/badge/iOS-17%2B-0866FF) ![Apple Silicon üzerinde macOS 14 ya da üstü](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-0866FF) ![Swift 6](https://img.shields.io/badge/Swift-6-0866FF) ![Türkçe ve İngilizce](https://img.shields.io/badge/diller-T%C3%BCrk%C3%A7e%20%7C%20English-0866FF)
 

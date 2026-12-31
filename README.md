@@ -1,7 +1,6 @@
 <img src="docs/images/hero.png" alt="Messengera: your iPhone rings when Claude Code needs you">
 
 # Messengera
-<img src="docs/images/hero.png" alt="Messengera on the iPhone" width="100%">
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-0866FF)](LICENSE) ![iOS 17 or newer](https://img.shields.io/badge/iOS-17%2B-0866FF) ![macOS 14 or newer on Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-0866FF) ![Swift 6](https://img.shields.io/badge/Swift-6-0866FF) ![English and Turkish](https://img.shields.io/badge/languages-English%20%7C%20T%C3%BCrk%C3%A7e-0866FF)
 

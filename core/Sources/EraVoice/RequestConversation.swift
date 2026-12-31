@@ -1111,7 +1111,10 @@ public actor RequestConversation: Conversation {
         var step = say(p.done, .nothing), outcome = p.outcome
         let isYes = outcome.verdict == .allow || outcome.verdict == .answer
         if p.left.isEmpty {
-            if p.isReadOut, isChat { outcome.text = "\(outcome.text ?? "") \(ApprovalNote.confirmed([p.statement]))" }
+            // What they added to their yes was not read out.
+            var read = p.statement
+            if !isConfirmed, let extra = fresh.last { read = read.replacingOccurrences(of: " " + Self.alongWith(extra), with: "") }
+            if p.isReadOut, isChat { outcome.text = "\(outcome.text ?? "") \(ApprovalNote.confirmed([read]))" }
         } else if !p.isWords {
             // No yes to what was asked, only to the part that the note quotes.
             outcome.verdict = .instruct

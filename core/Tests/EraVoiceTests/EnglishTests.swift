@@ -540,4 +540,19 @@ private actor Library: Looker {
         #expect(s[1].text == "I'll delete the old customer table. Do you approve?")
         #expect(s[2].commit?.verdict == .allow)
     }
+
+    @Test func whoeverAnnouncesMoreIsNotFinished() {
+        Language.$override.withValue(.en) {
+            for s in ["There are a couple of things I would like you to change.", "Okay. I have a few questions.", "Let me explain.", "I want to tell you something."] { #expect(Completeness.of(s) == false, "\(s)") }
+            for s in ["Fix the two bugs.", "Please make a few changes to the header.", "There are two bugs, fix them."] { #expect(Completeness.of(s) != false && Completeness.handsOver(s), "\(s)") }
+            for s in ["There are a couple of things I'd like you to change. First, make the header smaller.", "I have a few points. Fix the footer. Add a date."] { #expect(!Completeness.handsOver(s), "\(s)") }
+            for s in ["I have a few points. Fix the footer. Finally, add a date.", "There are two things. Fix the header. Add a date and tell me when you're done.", "I have a few questions. Is it ready?"] { #expect(Completeness.handsOver(s), "\(s)") }
+        }
+        Language.$override.withValue(.tr) {
+            for s in ["Birkaç şey söyleyeceğim.", "Tamam. İki sorun var.", "Sana bir şey anlatayım.", "Üç değişiklik istiyorum."] { #expect(Completeness.of(s) == false, "\(s)") }
+            for s in ["İki hatayı düzelt.", "Birkaç değişiklik yap."] { #expect(Completeness.of(s) != false && Completeness.handsOver(s), "\(s)") }
+            for s in ["Birkaç şey var. Önce başlığı küçült."] { #expect(!Completeness.handsOver(s), "\(s)") }
+            for s in ["Birkaç şey var. Başlığı küçült. Son olarak tarihi ekle.", "Birkaç şey var. Başlığı küçült, bitince haber ver."] { #expect(Completeness.handsOver(s), "\(s)") }
+        }
+    }
 }
