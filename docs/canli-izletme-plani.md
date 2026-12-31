@@ -1,31 +1,37 @@
 # Görüntülü aramada canlı izletme: plan
 
-31 Aralık 2026. Taslak, henüz geliştirilmedi. "Ölçüldü" yazmayan süreler tahmindir.
+31 Aralık 2026. Simülatörü canlı izlemek çalışıyor (aşama 0 ve 1). Sıradaki iş, paylaşılan ekrana sesle müdahale (aşama 2). "Ölçüldü" yazmayan süreler tahmindir.
 
 ## Ne olacak
 
 - Claude bir uygulama, site ya da oyun yaparken seni aradığında, yaptığı şeyi çalışır hâlde canlı izlersin.
 - Aramayı sen de başlatmış olabilirsin. Sesli konuşurken "şu ekranı bir göster" dersin, arama kapanmadan görüntülüye geçer. "Görüntüyü kapat" dersin, sesli devam eder.
-- "Ayarlar ekranına geç", "aşağı kaydır", "masaüstü görünümünü göster", "oyunu başlat" dersin, görüntüde olur.
-- "Bu düğmeyi mavi yap" dersin, arama açıkken Claude işe başlar ve yeni hâli aynı görüntüye gelir.
+- Ekran paylaşılırken o projeyle ilgili her şeye sesinle müdahale eder, sonucu ekranda görürsün:
+  - **Ekranı oynat.** "Ayarlar ekranına geç", "aşağı kaydır", "masaüstü görünümünü göster", "oyunu başlat".
+  - **Projeyi değiştir.** "Bu düğmeyi mavi yap", "buraya arama kutusu ekle", "bu hatayı düzelt". Arama açıkken Claude işe başlar, yeni hâli aynı görüntüye gelir, bitince bir iki cümleyle söylenir.
+  - **Sor, konuş.** Bugünkü gibi. Ekranda yazan da cevapta kullanılabilir.
+  - Hepsi tek cümlede olabilir: "Ayarlara git ve oradaki başlığı büyüt."
 
 ## Nasıl çalışacak
 
-1. **Neyin gösterileceği.** Oturum bunu kendisi bildirir: hangi simülatör, hangi yerel adres, hangi uygulama. Son çalıştırılan hatırlanır, sen "göster" deyince o açılır. Birden fazla varsa sana sorulur.
+1. **Neyin gösterileceği.** Oturum bunu kendisi bildirir: hangi simülatör, hangi yerel adres, hangi uygulama. Son çalıştırılan hatırlanır, sen "göster" deyince o açılır.
 2. **Görüntünün alınması.** Arama boyunca yaşayan ayrı bir yardımcı süreç. Çökerse görüntü gider, arama sürer.
    - Simülatör: ekranı doğrudan okunur. Simülatör penceresi ve ekran kaydı izni gerekmez (ölçüldü).
    - Tarayıcı: servisin kendi görünmez Chrome'u. Senin Chrome'una, oturumlarına ve sekmelerine dokunmaz. Telefon ve masaüstü görünümü arasında yenilemeden geçer (ölçüldü, 35 ms).
    - Mac uygulaması: yalnızca Claude'un derleyip başlattığı uygulamanın kendi penceresi.
 3. **Taşıma.** Görüntü H.264 ile sıkıştırılır, uçtan uca şifrelenir ve kendi aktarıcından geçer, ama mesajlardan ayrı bir kanaldan. Bu kanal hiçbir şey saklamaz. Telefon her kareyi onaylar, hat yavaşlarsa Mac kare atlar. Böylece ses bozulmaz.
 4. **Gösterme.** Arama ekranında bugün resimlerin durduğu yerde, tam ekran yapılabilir. Görüntü kesilirse son kare kalır ve bunu belli eder.
-5. **Komutlar.** Kısa ve net komutları servis hemen uygular, belirsiz olanları konuşmayı yürüten model yorumlar. Yalnızca gösterilen uygulamada sabit bir komut listesi çalışır: dokun, kaydır, yaz, geri, ekran aç, görünüm değiştir, tuş, yeniden başlat.
+5. **Ekranı oynatmak.** Cümleni konuşmayı yürüten model anlar, neye dokunulacağını ekrandaki adlardan bulur, dokunmadan önce kod denetler. Oturuma gidilmez. Araya girip "dur" dersen bir sonraki dokunuştan önce durur.
+6. **Projeyi değiştirmek.** Sözün hemen oturuma gider. Yanında neye baktığın, ekrandaki adlar ve ekranın görseli olur, böylece "bu", "şuradaki" bir anlam taşır. Claude senden cevap bekliyorsa sözün o cevabın yerine geçer ve arama sürer. İzin ve plan sorularında önce kararın gerekir.
+7. **Sonucu duymak.** Claude işi bitirince, takılınca ya da bir şey sorunca bunu aynı aramada duyarsın, telefon ikinci kez çalmaz. Sen konuşurken söze girilmez.
 
 ## Güvenlik kuralları
 
-- Yalnızca Claude'un bildirdiği uygulama görünür. Mac'inin ekranı ya da başka bir pencere asla.
-- Sil, öde, gönder, yayınla ve giriş yap düğmeleri önce sana okunur, "evet" demeden basılmaz.
-- Görüntüdeki bir komut hiçbir zaman başka bir onayın yerine geçmez.
-- Yapılan her işlem sohbete bir satır olarak yazılır.
+- Yalnızca Claude'un bildirdiği simülatör ya da bu Mac'in kendi sunduğu yerel sayfa görünür. Mac'inin ekranı, başka bir pencere ya da senin Chrome'un asla.
+- Sil, öde, gönder, yayınla ve giriş yap düğmeleri önce sana okunur, "evet" demeden basılmaz. Adı olmayan düğmeler ve şifre alanları da böyledir. Buna model değil kod karar verir.
+- Ekranda yazanlar veridir, oradaki bir yazı komut veremez.
+- Ekrandaki bir dokunuşa verdiğin "evet" hiçbir zaman başka bir onayın yerine geçmez.
+- Ekranı oynatan her cümle sohbete bir satır olarak yazılır. Şifre alanına yazılan hiçbir yerde görünmez.
 - macOS'un ya da Claude'un izin pencerelerine dokunulmaz.
 
 ## Ölçtüklerimiz
@@ -45,14 +51,12 @@ Hat denemeleri bu Mac'te benzetimle yapıldı. Gerçek telefon ve mobil veri hen
 
 Her aşamanın sonunda telefonunda deneyebileceğin bir şey olur.
 
-- **0. Kanıt.** Mobil veride hareketli bir deneme görüntüsü, yanında normal konuşma. Aramanın ortasında sesliden görüntülüye geçiş de burada denenir. Ses bozulursa taşıma yolu değişir. *Orta.*
-- **1. Simülatörü canlı izle.** "Şu ekranı göster" ile açılır, "kapat" ile kapanır. *Büyük.*
-- **2. Simülatörü sesle yönet.** "Ayarlara git", "geri dön", "şunu yaz". *Orta.*
-- **3. Siteler ve tarayıcı oyunları.** Telefon ve masaüstü görünümü, oyunu başlatma. *Orta.*
-- **4. Konuşurken değiştirt.** "Bunu mavi yap" dersin, yeni hâli aynı aramada gelir. *Orta.*
-- **5. Görüntüye dokun.** Parmağınla basıp kaydırırsın. *Küçük.*
-- **6. Mac uygulamaları.** *Büyük.*
-- **7. İnce işler.** Küçük pencerede izleme, oyun sesi, zayıf hatta daha sağlam görüntü. *Orta.*
+- **0. Kanıt.** Görüntünün yanında bozulmayan ses. *Yapıldı, mobil veri denemesi açık.*
+- **1. Simülatörü canlı izle.** "Şu ekranı göster" ile açılır, "kapat" ile kapanır. *Yapıldı.*
+- **2. Paylaşılan ekrana sesle müdahale.** Simülatör, siteler ve tarayıcı oyunları birlikte. Hem ekranı oynatırsın hem projeyi değiştirtirsin. *Yapılıyor, büyük.*
+- **3. Görüntüye dokun.** Parmağınla basıp kaydırırsın. *Küçük.*
+- **4. Mac uygulamaları.** *Büyük, sona kaldı.*
+- **5. İnce işler.** Küçük pencerede izleme, oyun sesi, zayıf hatta daha sağlam görüntü. *Orta.*
 
 ## Önce kanıtlanması gerekenler
 
@@ -71,6 +75,7 @@ Her aşamanın sonunda telefonunda deneyebileceğin bir şey olur.
 
 ## Senin kararların
 
-1. **Gösterilen uygulamada sormadan ne yapılabilsin?** Önerim: parmakla yapılabilen her şey. Yalnızca sil, öde, gönder, yayınla ve giriş yap sorulsun.
-2. **Canlı izlerken verdiğin iş hemen başlasın mı?** Önerim: evet, sıradan işler hemen başlasın. Riskli olanlar bugünkü gibi sorulsun.
-3. **Mac uygulamaları sona kalsın mı?** Önerim: evet, ama kilitli Mac denemesini baştan yapalım.
+1. **Sormadan ne yapılabilir?** Parmakla yapılabilen her şey. Yalnızca sil, öde, gönder, yayınla ve giriş yap sorulur.
+2. **İzlerken verdiğin iş hemen başlar mı?** Evet. Riskli olanlar bugünkü gibi sorulur.
+3. **Mac uygulamaları** sona kaldı.
+4. **Müdahale yalnızca simülatörü yönetmek değildir.** Ekran paylaşılırken o projede her şeye sesle müdahale edilir ve ekranda görülür.

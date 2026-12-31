@@ -179,7 +179,8 @@ def main():
     if command == "live":
         if script().get("old"):
             fail("Bilinmeyen komut: plugin.live")
-        return {"state": "ready", "name": data["simulators"][-1], "isPossible": True}
+        name = data.get("url") or (data["simulators"] or [None])[-1]
+        return {"state": "ready", "name": name, "isPossible": True} if name else {"state": "unknown", "isPossible": True}
     if command == "ack":
         if (data["delivered"] or data.get("reason")) and os.path.exists(path("inbox", data["messageId"] + ".json")):
             os.remove(path("inbox", data["messageId"] + ".json"))

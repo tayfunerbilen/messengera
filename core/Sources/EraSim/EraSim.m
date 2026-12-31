@@ -1,60 +1,28 @@
-#import "EraSim.h"
-#import <TargetConditionals.h>
+#import "EraSimPrivate.h"
 #if TARGET_OS_OSX
-#import <dlfcn.h>
-#import <objc/message.h>
 
 NSErrorDomain const EraSimErrorDomain = @"EraSim";
 
-// These methods are in no header. A missing one becomes an exception here, and those are caught below.
-#define NEED(o, s) ({ if (![(o) respondsToSelector:NSSelectorFromString(s)]) [NSException raise:@"EraSim" format:@"%@ has no %@", [(o) class], s]; NSSelectorFromString(s); })
-#define GET(type, o, s) ((type (*)(id, SEL))objc_msgSend)((o), NEED((o), (s)))
-
 static const unsigned long long booted = 3;
 
-/// One built-in display. Folding devices have two.
-@interface EraSimDisplay : NSObject
-@property (nonatomic, strong) id port;
-@property (nonatomic, strong) NSUUID *callbacks;
-@property (nonatomic, strong, nullable) IOSurface *surface;
-@property (nonatomic) BOOL isLit;
-@property (nonatomic) unsigned int orientation;
-@end
 @implementation EraSimDisplay
 - (void)read:(id)properties {
     self.isLit = GET(int, properties, @"powerState") == 1;
     self.orientation = GET(unsigned int, properties, @"uiOrientation");
 }
+
+- (NSInteger)turns {
+    // The simulator's own numbers: 3 is what UIKit calls landscape left. The picture itself always stands as the device is built.
+    switch (self.orientation) {
+        case 2: return 2;
+        case 3: return 1;
+        case 4: return 3;
+        default: return 0;
+    }
+}
 @end
 
-@implementation EraSimScreen {
-    id _device;
-    NSArray<EraSimDisplay *> *_displays;
-}
-
-- (nullable instancetype)initWithDevice:(NSString *)udid developerFolder:(NSString *)folder queue:(dispatch_queue_t)queue
-                                changed:(void (^)(void))changed error:(NSError **)error {
-    if (!(self = [super init])) return nil;
-    EraSimError code = EraSimErrorNoPicture;
-    NSString *reason;
-    @try {
-        _device = [self find:udid folder:folder];
-        if (!_device || !self.isRunning) {
-            code = EraSimErrorNotRunning;
-            reason = _device ? @"the simulator is switched off" : @"there is no such simulator";
-        } else {
-            _displays = [self displays];
-            if (_displays.count == 0) reason = @"the simulator has no display";
-            for (EraSimDisplay *d in _displays) [self watch:d queue:queue changed:changed];
-        }
-    } @catch (NSException *e) { reason = e.reason ?: e.name; }
-    if (!reason) return self;
-    [self stop];
-    if (error) *error = [NSError errorWithDomain:EraSimErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: reason}];
-    return nil;
-}
-
-- (nullable id)find:(NSString *)udid folder:(NSString *)folder {
+id EraSimFind(NSString *udid, NSString *folder) {
     if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW)) [NSException raise:@"EraSim" format:@"CoreSimulator cannot be loaded"];
     Class context = NSClassFromString(@"SimServiceContext");
     if (!context) [NSException raise:@"EraSim" format:@"there is no SimServiceContext"];
@@ -68,9 +36,11 @@ static const unsigned long long booted = 3;
     return nil;
 }
 
-- (NSArray<EraSimDisplay *> *)displays {
+BOOL EraSimIsBooted(id device) { return GET(unsigned long long, device, @"state") == booted; }
+
+NSArray<EraSimDisplay *> *EraSimDisplays(id device) {
     NSMutableArray *all = [NSMutableArray new];
-    for (id p in GET(NSArray *, GET(id, _device, @"io"), @"ioPorts")) {
+    for (id p in GET(NSArray *, GET(id, device, @"io"), @"ioPorts")) {
         if (![p respondsToSelector:NSSelectorFromString(@"descriptor")]) continue;
         id port = GET(id, p, @"descriptor");
         if (![port respondsToSelector:NSSelectorFromString(@"framebufferSurface")]) continue;
@@ -83,6 +53,33 @@ static const unsigned long long booted = 3;
         [all addObject:d];
     }
     return all;
+}
+
+@implementation EraSimScreen {
+    id _device;
+    NSArray<EraSimDisplay *> *_displays;
+}
+
+- (nullable instancetype)initWithDevice:(NSString *)udid developerFolder:(NSString *)folder queue:(dispatch_queue_t)queue
+                                changed:(void (^)(void))changed error:(NSError **)error {
+    if (!(self = [super init])) return nil;
+    EraSimError code = EraSimErrorNoPicture;
+    NSString *reason;
+    @try {
+        _device = EraSimFind(udid, folder);
+        if (!_device || !self.isRunning) {
+            code = EraSimErrorNotRunning;
+            reason = _device ? @"the simulator is switched off" : @"there is no such simulator";
+        } else {
+            _displays = EraSimDisplays(_device);
+            if (_displays.count == 0) reason = @"the simulator has no display";
+            for (EraSimDisplay *d in _displays) [self watch:d queue:queue changed:changed];
+        }
+    } @catch (NSException *e) { reason = e.reason ?: e.name; }
+    if (!reason) return self;
+    [self stop];
+    if (error) *error = [NSError errorWithDomain:EraSimErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: reason}];
+    return nil;
 }
 
 - (void)watch:(EraSimDisplay *)d queue:(dispatch_queue_t)queue changed:(void (^)(void))changed {
@@ -109,18 +106,10 @@ static const unsigned long long booted = 3;
 
 - (nullable IOSurface *)surface { return self.display.surface; }
 
-- (NSInteger)turns {
-    // UIInterfaceOrientation. The picture itself always stands as the device is built.
-    switch (self.display.orientation) {
-        case 2: return 2;
-        case 3: return 1;
-        case 4: return 3;
-        default: return 0;
-    }
-}
+- (NSInteger)turns { return self.display.turns; }
 
 - (BOOL)isRunning {
-    @try { return GET(unsigned long long, _device, @"state") == booted; } @catch (NSException *e) { return NO; }
+    @try { return EraSimIsBooted(_device); } @catch (NSException *e) { return NO; }
 }
 
 - (void)stop {

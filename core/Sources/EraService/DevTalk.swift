@@ -157,7 +157,7 @@ extension DevPhone {
         guard let answer = lastSay, let sound = playout?.startedAt else { throw EraFailure("no answer") }
         func ms(_ t: Date) -> JSONValue { .int(Int64(t.timeIntervalSince(voiceEnd) * 1000)) }
         answered = (Int(sound.timeIntervalSince(voiceEnd) * 1000), Int(endedAt.timeIntervalSince(voiceEnd) * 1000))
-        return ["waitMs": ms(sound), "silenceMs": ms(endedAt), "sayMs": ms(saidAt), "hint": .string(hintsUsed), "cutOff": .bool(isCutOff), "live": .bool(isLive && !isWhole), "pauses": .int(Int64(breaks)),
+        return ["voiceEndAt": .int(Int64(voiceEnd.timeIntervalSince1970 * 1000)), "waitMs": ms(sound), "silenceMs": ms(endedAt), "sayMs": ms(saidAt), "hint": .string(hintsUsed), "cutOff": .bool(isCutOff), "live": .bool(isLive && !isWhole), "pauses": .int(Int64(breaks)),
                 "heard": .string(answer.heard ?? ""), "text": .string(answer.text), "expects": .string(answer.expects.rawValue)]
     }
 

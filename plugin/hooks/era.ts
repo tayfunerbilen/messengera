@@ -83,12 +83,13 @@ export type Commands = {
   /** Loads the plugins of a session anew that the service itself runs. An older service does not know it. */
   reload: [{ sessionId: string }, { isTaken: boolean }]
   /**
-   * What the session builds and the user can see live in a call. `simulators`: ids or names, the newest last. An older service does not know it.
-   * `off`: it is noted, but switched off. `ambiguous`: several have this name. `isPossible`: the phone and this Mac can show it.
+   * What the session builds and the user can see live in a call. `simulators`: ids or names, the newest last. `url`: a page that this Mac serves itself,
+   * instead of them. An older service does not know it. One that does not know pages finds nothing in the empty list and says `unknown`, which is never said of a page otherwise.
+   * `off`: it is noted, but switched off, or nothing answers there. `ambiguous`: several have this name. `refused`: no page that may be shown. `isPossible`: the phone and this Mac can show it.
    */
   live: [
-    { sessionId: string; cwd: string; simulators: string[]; app?: string; isSure: boolean },
-    { state: 'ready' | 'off' | 'unknown' | 'ambiguous' | 'noTools'; name?: string; isPossible: boolean },
+    { sessionId: string; cwd: string; simulators: string[]; url?: string; app?: string; isSure: boolean },
+    { state: 'ready' | 'off' | 'unknown' | 'ambiguous' | 'noTools' | 'refused'; name?: string; isPossible: boolean },
   ]
   /** `delivered: true`: Claude has read it. */
   ack: [{ messageId: string; delivered: boolean; reason?: 'refused' }, object]

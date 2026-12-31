@@ -1609,16 +1609,16 @@ def case_send_files_without_the_service(s):
 
 
 def show_live(name):
-    return {"tool": "mcp__callme__show_live", "input": {"simulator": name, "app": "com.example.kasa"}}
+    return {"tool": "mcp__callme__show_live", "input": {"url": name} if name.startswith("http") else {"simulator": name, "app": "com.example.kasa"}}
 
 
 def case_what_can_be_seen_live(s, args=BYPASS, script={"answers": [{"match": {"kind": "call"}, "status": "decided", "outcome": {"verdict": "allow", "spoken": True}}]}):
     on(s)
     # Nothing is started here: a command that only names a simulator is enough for the note.
-    s.type(mock([bash("true || xcrun simctl boot 'iPhone Deneme'"), show_live("iPhone 17"), {**CALL, "input": {**CALL["input"], "live": True}}, {"text": "tamam"}]))
+    s.type(mock([bash("true || xcrun simctl boot 'iPhone Deneme'"), show_live("iPhone 17"), show_live("http://localhost:5173/"), {**CALL, "input": {**CALL["input"], "live": True}}, {"text": "tamam"}]))
     assert "“iPhone 17” can be shown live" in result(s, "can be shown live"), s.tool_results()
-    assert [(r["in"]["simulators"], r["in"]["isSure"]) for r in s.log("live")] == [(["iPhone Deneme"], True), (["iPhone 17"], True)], s.log("live")
     assert request(s, kind="call")[0][1]["input"]["live"] is True
+    assert [(r["in"]["simulators"], r["in"].get("url"), r["in"]["isSure"]) for r in s.log("live")] == [(["iPhone Deneme"], None, True), (["iPhone 17"], None, True), ([], "http://localhost:5173/", True)], s.log("live")
 
 
 def case_show_live_with_an_older_service(s, args=BYPASS, script={"old": True}):

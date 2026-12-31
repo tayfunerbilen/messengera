@@ -16,6 +16,13 @@ Type `/callme on` in a session, at any point. `/callme off` switches calls off. 
 
 **See it live.** While Claude builds an app in an iOS Simulator, say "show me the screen" in a call, and the picture comes to your phone while you go on talking. The button on the call screen does the same. "Turn off the picture" ends it, and so does the end of the call. When Claude calls because you should look at something, the picture comes by itself as soon as you answer. While you look, nobody asks whether there is anything else; the call ends by itself only after 10 minutes of silence. Looking approves nothing: a question that was open stays open. If it cannot be shown, you hear why.
 
+**Step in by voice.** While you look, say what you want to happen on the shared screen.
+- *Move it:* "Go to the settings", "scroll down", "go back", "type Ada as the name". It happens at once, without asking. Speak in the middle of it ("stop") and it stops. Buttons that delete, pay, send, publish or sign in are read out to you first and pressed only after your yes.
+- *Change it:* "Make this button blue", "add a search field here", "fix this error". Claude gets your words at once, with a picture of the screen, and starts while you go on talking. The new version comes to the same picture, and you hear in a sentence or two when it is done, when it failed, or when Claude has a question.
+- *Both:* "Go to the settings and make the title there bigger."
+
+If Claude is waiting for your answer, the change you ask for becomes that answer. A permission or a plan needs your decision first. What was done on the screen stands in the chat, one line each time.
+
 **One question interrupts you once.** If the phone is going to ring, the notification arrives silently. If you do not answer, the same notification becomes a missed call, with a sound. A muted chat makes no sound at all.
 
 **When Claude stops because of an error or a usage limit,** the phone does not ring. The chat gets one line that says so, and what you write waits until Claude can go on.

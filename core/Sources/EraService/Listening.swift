@@ -128,6 +128,11 @@ extension Service {
             r.breakOff()
             r.phase = .dropped
             recording = r
+            if c.screen.isCut, c.screen.later == nil {
+                call?.screen.isCut = false
+                call?.screen.later = .init(text: Self.stoppedHalfway)
+                reschedule()
+            }
             return
         }
         switch r.phase {
@@ -156,6 +161,8 @@ extension Service {
         recording = r
         if r.isLong { call?.lostPatience = Call.longLost }
         if v.seq == 0 { reschedule() }
+        // The first piece alone may be a noise that the phone takes back.
+        if v.seq > 0 || v.isLast { screenGivesWay() }
 
         let spoken = r.heardChars.flatMap { n in c.lastSay.map { String($0.text.prefix(n)) } }
         if v.isLast || v.isPause { stopOverhearing() }
@@ -257,7 +264,7 @@ extension Service {
     }
 
     /// One after the other, in the order of the pieces.
-    private func inTurn(_ work: @escaping @Sendable () async -> Void) {
+    func inTurn(_ work: @escaping @Sendable () async -> Void) {
         let before = ears
         ears = Task { await before?.value; await work() }
     }
@@ -477,6 +484,14 @@ extension Service {
 
     func phoneTells(_ s: CallStats) {
         guard call?.id == s.callId || timesOf == s.callId else { return }
+        // They have heard all of it, or spoke into it.
+        if let c = call, c.id == s.callId, c.turn == s.turn {
+            if c.screen.overTurn != s.turn {
+                call?.screen.overTurn = s.turn
+                call?.screen.overAt = now
+            }
+            if c.screen.later != nil || c.screen.prepared != nil || c.screen.hasOrdered { reschedule() }
+        }
         write(times.removeValue(forKey: s.turn), s.turn, s)
     }
 

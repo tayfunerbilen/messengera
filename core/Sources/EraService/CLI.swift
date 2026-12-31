@@ -213,8 +213,10 @@ public struct CLI: Sendable {
             case "logs": try logs(rest)
             case "live-helper": return await LiveWorker.run()
             case "dev-live": return try await DevLive.run(rest)
+            case "dev-hands": return try await DevHands.run(rest)
             case "dev-look": try devLook(rest)
             case "dev-phone": return try await DevPhone.run(rest)
+            case "dev-screen": return try await DevScreen.run(rest)
             default:
                 Terminal.error(tx("Unknown command: \(command). For the commands: era help", tr: "Bilinmeyen komut: \(command). Komutlar için: era help"))
                 return Code.error

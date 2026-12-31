@@ -6,7 +6,7 @@ import VideoToolbox
 /// `era dev-live`: the live picture without a phone and without the service, over a relay that it starts itself.
 actor DevLive {
     static let help = """
-    era dev-live <simulator name or udid | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--relay-folder <folder>]
+    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--relay-folder <folder>]
 
     Test tool. Runs `era live-helper` against a relay of its own (bun), receives and confirms the pictures as the phone does,
     and tells how fast they came. Every picture is decoded. The file can be played with: ffplay <file>
@@ -14,6 +14,7 @@ actor DevLive {
       --leave    the phone goes away at this second, and comes back 3 s later
       --broken   the phone says at this second that it cannot decode any more
       --silent   the phone confirms nothing for 12 s from this second on
+      --acts     moves the screen meanwhile, from the second second on, in the words of `era dev-hands`
     """
 
     private struct Picture { var arrived, taken: Millis; var bytes: Int; var isKey: Bool }
@@ -32,7 +33,7 @@ actor DevLive {
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
-        let o = try Options(args, values: ["leave", "broken", "silent", "relay-folder"])
+        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "relay-folder"])
         guard let name = o.words.first, o.words.count <= 3 else { throw EraFailure(help) }
         let target = try await target(name), seconds = o.words.count > 1 ? Double(o.words[1]) ?? 10 : 10
         var file: FileHandle?
@@ -60,11 +61,12 @@ actor DevLive {
         let stream = UUID().uuidString
         let mac = try LiveSocket.Address(RelayConfig(relay: url, room: room.room, token: room.macToken, rootKey: key), stream: stream)
         let phone = try await LiveSocket.Address(RelayClient.claim(PairingCode(relay: url, room: room.room, code: room.code, key: key, macName: "")), stream: stream)
-        return try await DevLive(file: file).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init))
+        return try await DevLive(file: file).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init), acts: o["acts"].map { $0.split(separator: ",").map(String.init) } ?? [])
     }
 
-    private static func target(_ name: String) async throws -> LiveTarget {
+    static func target(_ name: String) async throws -> LiveTarget {
         if name == "test" { return .test }
+        if let url = BrowserAddress.page(name), name.contains(":") { return .browser(url: url, name: BrowserAddress.name(url)) }
         if UUID(uuidString: name) != nil { return .simulator(udid: name, name: name, app: nil) }
         struct List: Decodable { struct Device: Decodable { var name, udid: String }; var devices: [String: [Device]] }
         let r = await Tools.run("/usr/bin/xcrun", ["simctl", "list", "devices", "booted", "-j"], timeout: 20)
@@ -74,9 +76,15 @@ actor DevLive {
 
     private func say(_ s: String) { Terminal.out(String(format: "%6.2f s  %@", (ContinuousClock.now - began) / .seconds(1), s)) }
 
-    private func measure(_ target: LiveTarget, _ seconds: Double, mac: LiveSocket.Address, phone: LiveSocket.Address, leave: Double?, broken: Double?, silent: Double?) async throws -> Int32 {
+    private func measure(_ target: LiveTarget, _ seconds: Double, mac: LiveSocket.Address, phone: LiveSocket.Address, leave: Double?, broken: Double?, silent: Double?, acts: [String]) async throws -> Int32 {
         let show = LiveHelper().show(target, to: mac)
         let news = Task { for await n in show.news { self.heard(n) } }
+        let moves = Task {
+            guard !acts.isEmpty, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            guard let hands = show.hands else { return say("it can only be looked at") }
+            for a in acts where !Task.isCancelled { _ = await DevHands.perform(a, hands, isQuiet: true) }
+        }
+        defer { moves.cancel() }
         var socket = try listen(phone)
         await socket.start()
         var isBrokenDue = broken != nil, isLeaveDue = leave != nil

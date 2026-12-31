@@ -53,7 +53,7 @@ const FILES =
   'Files that you hand over with SendUserFile also land in the chat on their phone, where they can see, play and keep them. Where that tool does not exist, use mcp__callme__send_files. A path on this computer is of no use there: hand the file over instead.'
 
 const LIVE =
-  'What you build in an iOS Simulator can be seen live on their phone during a call. As soon as it runs there, name that simulator with mcp__callme__show_live, and again when you change to another one. When you call because such a thing should be looked at, set live: true instead of sending screenshots.'
+  'What you build can be seen live on their phone during a call when it runs in an iOS Simulator or is a page or browser game that this Mac serves itself. As soon as it runs, name that simulator, or the local address as soon as its dev server answers, with mcp__callme__show_live, and again when you change to another one. When you call because such a thing should be looked at, set live: true instead of sending screenshots.'
 
 /** What the main conversation reads when `/callme on` runs, and again after a compaction. */
 export const rule = () => `The user has just turned on calls for this session by typing /callme on. They are often away from the computer and want you to reach them on their iPhone instead of waiting at the prompt. The rule until they type /callme off:
@@ -151,7 +151,7 @@ The result starts with ${RELAY} when the user answered; what follows are the use
       },
       live: {
         type: 'boolean',
-        description: 'The call is about something to look at in the simulator that you named with show_live: once the user answers, they see it live on their phone. It has to be running then.',
+        description: 'The call is about something to look at in the simulator or on the page that you named with show_live: once the user answers, they see it live on their phone. It has to be running then.',
       },
       yes: {
         type: 'string',
@@ -184,19 +184,21 @@ The result says which files are on their way and which were refused, and why.`,
 
 export const SHOW_LIVE = {
   name: 'show_live',
-  description: `Names the iOS Simulator in which what you build runs, so that the user can see it live on their iPhone during a call. Use it as soon as the app runs there, and again when you change to another simulator. Name only one that you use yourself.
+  description: `Names the iOS Simulator in which what you build runs, or the page of this Mac that it is, so that the user can see it live on their iPhone during a call. Give either simulator or url. Use it as soon as the app runs there or the dev server answers, and again when you change to another simulator or address. Name only what you use yourself.
+
+A page is opened in a browser of its own, without the sign-ins of yours or the user's. While the user looks at it, naming it again opens the address you give; the same address again loads it anew, which only a page needs that does not follow your changes by itself.
 
 It shows nothing yet and the phone does not ring: the picture comes when the user asks for it in a call, or when you call with call_user and live: true. The result says whether it can be shown.`,
   isDeferred: false,
   isConcurrencySafe: true,
-  searchHint: 'show simulator app live on phone screen call',
+  searchHint: 'show simulator app or local web page live on phone screen call',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
-    required: ['simulator'],
     properties: {
       simulator: { type: 'string', description: 'The UDID of the simulator, or its exact name.' },
-      app: { type: 'string', description: 'The bundle id of the app that you build.' },
+      app: { type: 'string', description: 'With simulator: the bundle id of the app that you build.' },
+      url: { type: 'string', description: 'Instead of simulator: the address of a page that this Mac serves itself, such as "http://localhost:5173/shop". No other address can be shown.' },
     },
   },
 } as const
@@ -337,20 +339,23 @@ export const noFilesSent = (reason?: string) =>
     : 'Nothing was sent: the Messengera service on this Mac is not reachable or no phone is paired.'
 
 /** The result of show_live. */
-export function liveResult(wanted: string, { state, name = wanted, isPossible }: Commands['live'][1]): string {
+export function liveResult(wanted: string, { state, name = wanted, isPossible }: Commands['live'][1], isPage = false): string {
   switch (state) {
     case 'ready':
       return isPossible
         ? `“${name}” can be shown live in a call from now on.`
         : `“${name}” is noted, but it cannot be shown live yet: the app on the phone or the service on this Mac is too old for that, or no phone is paired. Use screenshots.`
     case 'off':
-      return `“${name}” is noted, but it is switched off. It can be shown once it runs.`
+      return isPage ? `“${name}” is noted, but nothing answers there. It can be shown once its server runs.` : `“${name}” is noted, but it is switched off. It can be shown once it runs.`
     case 'unknown':
+      if (isPage) return 'It cannot be shown live: the Messengera service on this Mac is older than this plugin and only knows simulators. Do not try again before it has been updated, and use screenshots in calls.'
       return `It cannot be shown: this Mac has no simulator “${wanted}”. Give its UDID.`
     case 'ambiguous':
       return `It cannot be shown: several simulators are called “${wanted}”. Give the UDID.`
     case 'noTools':
-      return 'It cannot be shown: this Mac cannot list its simulators, probably because Xcode is missing or not selected.'
+      return isPage ? 'It cannot be shown: pages need Google Chrome, and it is not installed on this Mac. Use screenshots.' : 'It cannot be shown: this Mac cannot list its simulators, probably because Xcode is missing or not selected.'
+    case 'refused':
+      return `It cannot be shown: “${wanted}” is no page that this Mac serves itself, or one that belongs to Messengera. Only addresses such as http://localhost:5173 can be shown.`
   }
 }
 

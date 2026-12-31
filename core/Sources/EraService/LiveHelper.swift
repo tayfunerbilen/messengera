@@ -1,20 +1,41 @@
 import EraCore
+import EraVoice
 import Foundation
 
 /// The first line that the helper reads. It holds the key of the pictures, so it is never an argument.
 private struct LiveOrder: Codable { var target: LiveTarget; var address: LiveSocket.Address }
 
-/// Every line that it writes.
+/// Every line after it.
+struct HandsRequest: Codable, Sendable {
+    enum Wish: Codable, Sendable { case look, act(ScreenAct), photo, forget }
+    /// `forget` names the request that nobody waits for any more.
+    var id: Int
+    var wish: Wish
+}
+
+struct HandsAnswer: Codable, Sendable {
+    var id: Int
+    var state: ScreenState?
+    /// The path of a file that belongs to whoever asked.
+    var photo: String?
+    var problem: ScreenProblem?
+}
+
+/// Every line that the helper writes: news, or the answer to a request.
 private struct LiveLine: Codable {
     var isReady: Bool?
+    /// It has hands. Comes with `isReady`.
+    var canMove: Bool?
     var problem: LiveProblem?
+    var answer: HandsAnswer?
 
-    init(_ n: LiveNews) {
+    init(_ n: LiveNews, canMove: Bool = false) {
         switch n {
-        case .ready: isReady = true
+        case .ready: isReady = true; self.canMove = canMove
         case .failed(let p): problem = p
         }
     }
+    init(_ a: HandsAnswer) { answer = a }
     var news: LiveNews? { problem.map { .failed($0) } ?? (isReady == true ? .ready : nil) }
 }
 
@@ -41,6 +62,15 @@ private final class LiveProcess: LiveShow, @unchecked Sendable {
     private var buffer = Data()
     private var isReady = false, isOver = false, hasEnded = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Requests whose task ended before they were sent.
+    private var forgotten: Set<Int> = []
+    private var asked: [Int: CheckedContinuation<HandsAnswer?, Never>] = [:]
+    private var lastAsked = 0
+    private let lock = NSLock()
+    private var canMove = false
+
+    /// From `ready` on, until it is over.
+    var hands: (any Hands)? { lock.withLock { canMove } ? ProcessHands(process: self) : nil }
 
     init(_ program: URL?, _ order: LiveOrder) {
         (news, yield) = AsyncStream.makeStream(of: LiveNews.self)
@@ -79,11 +109,49 @@ private final class LiveProcess: LiveShow, @unchecked Sendable {
         while let end = buffer.firstIndex(of: 0x0a) {
             let line = Data(buffer[..<end])
             buffer = Data(buffer[(end + 1)...])
-            guard !isOver, let n = (try? EraJSON.decode(LiveLine.self, from: line))?.news else { continue }
+            guard let l = try? EraJSON.decode(LiveLine.self, from: line) else { continue }
+            if let a = l.answer { answered(a); continue }
+            guard !isOver, let n = l.news else { continue }
             if case .failed(let p) = n { return finish(p) }
             isReady = true
+            lock.withLock { canMove = l.canMove == true }
             yield.yield(n)
         }
+    }
+
+    // MARK: Hands
+
+    /// Nil: no answer came in time, nobody waits for it any more, or there is no helper.
+    func ask(_ wish: HandsRequest.Wish, patience: TimeInterval) async -> HandsAnswer? {
+        let id = q.sync { lastAsked += 1; return lastAsked }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                q.async {
+                    // The end of the task may have been told before this.
+                    guard !self.isOver, !self.forgotten.contains(id), self.tell(HandsRequest(id: id, wish: wish)) else { return c.resume(returning: nil) }
+                    self.asked[id] = c
+                    self.q.asyncAfter(deadline: .now() + patience) { self.forget(id) }
+                }
+            }
+        } onCancel: { q.async { self.forgotten.insert(id); self.forget(id) } }
+    }
+
+    private func forget(_ id: Int) {
+        guard let c = asked.removeValue(forKey: id) else { return }
+        c.resume(returning: nil)
+        if !isOver { _ = tell(HandsRequest(id: id, wish: .forget)) }
+    }
+
+    private func answered(_ a: HandsAnswer) {
+        if let c = asked.removeValue(forKey: a.id) { c.resume(returning: a) }
+        // Too late, so nobody else would throw it away.
+        else if let photo = a.photo { try? FileManager.default.removeItem(atPath: photo) }
+    }
+
+    private func tell(_ r: HandsRequest) -> Bool {
+        guard var line = try? EraJSON.encode(r) else { return false }
+        line.append(0x0a)
+        return (try? input.fileHandleForWriting.write(contentsOf: line)) != nil
     }
 
     private func ended(_ out: FileHandle) {
@@ -102,6 +170,9 @@ private final class LiveProcess: LiveShow, @unchecked Sendable {
     private func finish(_ problem: LiveProblem?) {
         guard !isOver else { return }
         isOver = true
+        lock.withLock { canMove = false }
+        asked.values.forEach { $0.resume(returning: nil) }
+        asked = [:]
         if let problem { yield.yield(.failed(problem)) }
         yield.finish()
         try? input.fileHandleForWriting.close()
@@ -121,7 +192,60 @@ private final class LiveProcess: LiveShow, @unchecked Sendable {
     }
 }
 
-/// `era live-helper`: the other side. One order on stdin, one line for every news on stdout. It ends when stdin does.
+/// The hands of the helper, for the service.
+private struct ProcessHands: Hands {
+    /// Reading an app that has just started takes a moment. Scrolling to the end takes the longest.
+    static let lookPatience: TimeInterval = 5, actPatience: TimeInterval = 14, photoPatience: TimeInterval = 3
+    let process: LiveProcess
+
+    func look() async -> ScreenState? { await process.ask(.look, patience: Self.lookPatience)?.state }
+
+    func act(_ act: ScreenAct) async throws(ScreenProblem) -> ScreenState {
+        guard let a = await process.ask(.act(act), patience: Self.actPatience) else { throw .broken }
+        guard let state = a.state else { throw a.problem ?? .broken }
+        return state
+    }
+
+    func photo() async -> URL? { await process.ask(.photo, patience: Self.photoPatience)?.photo.map { URL(fileURLWithPath: $0) } }
+}
+
+/// The other end: gives the requests to the hands. One look or act after another, a photo at any time.
+actor HandsDesk {
+    private let hands: @Sendable () async -> (any Hands)?
+    private let answer: @Sendable (HandsAnswer) -> Void
+    private var running: [Int: Task<Void, Never>] = [:]
+    private var last: Task<Void, Never>?
+
+    init(hands: @escaping @Sendable () async -> (any Hands)?, answer: @escaping @Sendable (HandsAnswer) -> Void) { self.hands = hands; self.answer = answer }
+
+    func take(_ r: HandsRequest) {
+        if case .forget = r.wish { running[r.id]?.cancel(); return }
+        var before: Task<Void, Never>?
+        if case .photo = r.wish {} else { before = last }
+        let t = Task {
+            await before?.value
+            let a = Task.isCancelled ? HandsAnswer(id: r.id, problem: .broken) : await self.does(r)
+            self.answer(a)
+            self.running[r.id] = nil
+        }
+        running[r.id] = t
+        if case .photo = r.wish { return }
+        last = t
+    }
+
+    private func does(_ r: HandsRequest) async -> HandsAnswer {
+        guard let hands = await hands() else { return HandsAnswer(id: r.id, problem: .broken) }
+        switch r.wish {
+        case .look: return HandsAnswer(id: r.id, state: await hands.look())
+        case .photo: return HandsAnswer(id: r.id, photo: await hands.photo()?.path)
+        case .act(let act):
+            do { return HandsAnswer(id: r.id, state: try await hands.act(act)) } catch { return HandsAnswer(id: r.id, problem: error) }
+        case .forget: return HandsAnswer(id: r.id)
+        }
+    }
+}
+
+/// `era live-helper`: the other side. One order on stdin and then one line for every request, one line for every news and every answer on stdout. It ends when stdin does.
 enum LiveWorker {
     static func run() async -> Int32 {
         let parent = CLI.exitWithParent()
@@ -140,15 +264,20 @@ enum LiveWorker {
             while let l = readLine() { line.yield(l) }
             line.finish(); end.yield()
         }
-        guard let first = await lines.first(where: { _ in true }), let order = try? EraJSON.decode(LiveOrder.self, from: Data(first.utf8)),
-              let streamer = try? LiveStreamer(address: order.address, tell: { n in
-                  if let d = try? EraJSON.encode(LiveLine(n)) { Terminal.out(String(decoding: d, as: UTF8.self)) }
-              }) else {
+        var incoming = lines.makeAsyncIterator()
+        // Long lines of two threads would get mixed up in the pipe.
+        let mouth = NSLock()
+        let tell: @Sendable (LiveLine) -> Void = { l in if let d = try? EraJSON.encode(l) { mouth.withLock { Terminal.out(String(decoding: d, as: UTF8.self)) } } }
+        guard let first = await incoming.next(), let order = try? EraJSON.decode(LiveOrder.self, from: Data(first.utf8)),
+              let streamer = try? LiveStreamer(address: order.address, tell: { n, canMove in tell(LiveLine(n, canMove: canMove)) }) else {
             Terminal.error("live: no order")
             return CLI.Code.error
         }
+        let desk = HandsDesk(hands: { await streamer.hands }, answer: { tell(LiveLine($0)) })
+        let requests = Task { while let l = await incoming.next() { if let r = try? EraJSON.decode(HandsRequest.self, from: Data(l.utf8)) { await desk.take(r) } } }
         let show = Task { await streamer.run(order.target); end.yield() }
         for await _ in ends { break }
+        requests.cancel()
         await streamer.stop()
         show.cancel()
         return CLI.Code.ok

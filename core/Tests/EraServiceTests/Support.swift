@@ -103,6 +103,19 @@ actor FakeConversation: Conversation {
     func hold() { isHeld = true }
     func release() { isHeld = false; gate.forEach { $0.resume() }; gate = [] }
     func close() async { isClosed = true }
+    /// What it does on the screen, one step per `act`. A held one ends when it is cancelled.
+    private(set) var acts: [Step] = []
+    private(set) var acted = 0, hadHands: [Bool] = []
+    private var isActHeld = false
+    func will(act steps: Step..., isHeld: Bool = false) { acts += steps; isActHeld = isHeld }
+    func letAct() { isActHeld = false }
+    func gets(_ hands: (any Hands)?) { hadHands.append(hands != nil) }
+    func act() async -> Step {
+        acted += 1
+        let step = acts.isEmpty ? Step(text: "", expects: .reply) : acts.removeFirst()
+        while isActHeld, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
+        return step
+    }
 }
 
 final class Shared<T>: @unchecked Sendable {

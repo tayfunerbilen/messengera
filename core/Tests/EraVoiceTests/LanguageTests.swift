@@ -69,6 +69,11 @@ import Testing
 @Suite struct TranscriptTests {
     private func judge(_ s: String) -> Heard { WhisperTranscriber.judge(s, prompt: WhisperTranscriber.vocabulary) }
 
+    @Test(arguments: ["Alt yazıyı aç.", "Abone ol'a bas.", "Beğen butonunu büyüt."])
+    func wordsAboutTheScreenAreNoSubtitles(_ said: String) {
+        #expect(WhisperTranscriber.judge(said, prompt: "") == .text(said))
+    }
+
     @Test(arguments: [
         "Altyazı M.K.", " Altyazı M.K.\n", "İzlediğiniz için teşekkürler.", "Abone olmayı unutmayın.", "[Müzik]", "Teşekkür ederim.", "Yazılımcı konuşuyor.", "Commit'i, commit'ler, push, build, branch'i",
         "Evet evet evet evet evet evet evet", "Bir sonraki videoda görüşmek üzere.",

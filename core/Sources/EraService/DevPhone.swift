@@ -18,6 +18,7 @@ actor DevPhone {
       {"cmd":"talk","wav":"/path.wav"}     the same in real time, piece by piece, as the app does; waits for the end of the last text ("over":true: speaks
                                            into it) and for the first sound of the answer. "live":false sends the recording as a whole
       {"cmd":"listen"}                     waits until the last text would have been heard and counts the gaps in its sound
+      {"cmd":"await","turn":3,"seconds":20}   waits for a text of the Mac: this turn, or the next one
       {"cmd":"tap","requestId":"…","verdict":"allow","choiceId":"…","answers":{"q":["a"]},"text":"…","biometric":true}
                                            without requestId: the newest open request; "actionHash" and "decisionId" override
       {"cmd":"chat","sessionId":"…","text":"…","requestId":"…","quote":"<message id>","quoteText":"…","image":"/path.png"}
@@ -252,6 +253,13 @@ actor DevPhone {
         case "listen": return try await listenToTheEnd()
         case "tap":
             return try await tap(c)
+        case "await":
+            let wanted = c.turn ?? turn + 1, limit = Date() + (c.seconds ?? 30)
+            while turn < wanted {
+                guard Date() < limit else { throw EraFailure("turn \(wanted) did not come") }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return ["turn": .int(Int64(turn)), "text": .string(lastSay?.text ?? "")]
         case "chat":
             guard let s = c.sessionId, let t = c.text else { throw EraFailure("sessionId and text are required") }
             var m = ChatMessage(sessionId: s, author: .user, text: t, requestId: c.requestId, delivery: .sending)

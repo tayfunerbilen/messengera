@@ -247,7 +247,7 @@ private enum TurkishTexts {
         "RequestTexts.swift": ["(Kullanıcının kendi sözleri"],
         "ClaudeDesktop.swift": ["ı"],
         "Terminal.swift": ["evet"], "HandedFile.swift": ["dosya-"], "Service.swift": ["yerel:"],
-        "CLI.swift": ["deneme"], "ProjectMap.swift": ["let|var|val"],
+        "SimulatorReading.swift": ["şifre"], "CLI.swift": ["deneme"], "ProjectMap.swift": ["let|var|val"],
     ]
     /// What the voices are called, and what they say.
     static func isVoice(_ file: String) -> Bool { ["VoiceModel.swift", "VoiceWorker.swift", "VoiceWorkerScript.swift", "Manner.swift"].contains(file) }

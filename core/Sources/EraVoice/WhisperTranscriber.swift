@@ -101,6 +101,8 @@ public struct WhisperTranscriber: Transcriber {
     private static func isHallucination(_ words: [String]) -> Bool {
         let joined = words.joined(separator: " ")
         if Language.current == .en, englishEmptyAlone.contains(joined) || words.count <= 12 && englishInventions.contains(where: { joined.contains($0) }) { return true }
+        // "Abone ol'a bas" and "Alt yazıyı aç" are about what they look at. The subtitles say "basmayı unutmayın".
+        if words.count > 1, words.count <= 8, let last = words.last, Text.matches(last, "^(bas|dokun|tikla|ac|kapat|goster|gizle|ekle|kaldir|buyut|kucult|degistir|duzelt|yap)$") { return false }
         return emptyAlone.contains(joined) || inventions.contains { joined.contains($0) } && words.count <= 12
     }
 

@@ -1,5 +1,6 @@
 import EraCore
 import EraSim
+import EraVoice
 import Foundation
 
 /// One show, inside its own process: takes the newest picture whenever the line has room, and sends it.
@@ -17,7 +18,10 @@ actor LiveStreamer {
     /// Whoever asks for a key frame again and again gets no more than two a second.
     private static let keyGap: UInt64 = 500
 
-    private let tell: @Sendable (LiveNews) -> Void
+    /// The second is whether it can be moved, for `ready`.
+    private let tell: @Sendable (LiveNews, Bool) -> Void
+    /// Its address, for a page of the relay is never shown.
+    private let relay: String
     private let socket: LiveSocket
     private let encoder = LiveEncoder()
     private let alarm: any DispatchSourceTimer
@@ -39,13 +43,17 @@ actor LiveStreamer {
     /// The phone has not confirmed anything for long. One key frame at a time asks whether it is back.
     private var isAsking = false
 
-    init(address: LiveSocket.Address, tell: @escaping @Sendable (LiveNews) -> Void) throws {
+    init(address: LiveSocket.Address, tell: @escaping @Sendable (LiveNews, Bool) -> Void) throws {
         self.tell = tell
+        relay = address.relay
         socket = try LiveSocket(address, role: .mac)
         alarm = DispatchSource.makeTimerSource(queue: queue)
     }
 
     private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+
+    /// Of what is shown. Nil before it is ready, after its end, and when it can only be looked at.
+    var hands: (any Hands)? { isOver ? nil : feed?.hands }
 
     /// Runs until the show is over.
     func run(_ target: LiveTarget) async {
@@ -55,7 +63,11 @@ actor LiveStreamer {
         do {
             switch target {
             case .test: feed = TestFeed(queue: queue, changed: changed)
-            case .simulator(let udid, _, _): feed = try SimulatorFeed(udid: udid, developerFolder: await SimulatorFeed.developerFolder(), queue: queue, changed: changed)
+            case .browser(let url, _): feed = try BrowserFeed(url: url, relay: relay, queue: queue, changed: changed)
+            case .simulator(let udid, _, let app):
+                let folder = await SimulatorFeed.developerFolder(), f = try SimulatorFeed(udid: udid, developerFolder: folder, queue: queue, changed: changed)
+                feed = f
+                f.hands = await SimulatorHands.connect(udid: udid, app: app, developerFolder: folder, eyes: f.eyes)
             }
         } catch {
             return fail((error as? EraSimError)?.code == .notRunning ? .notRunning : .noPicture, error.localizedDescription)
@@ -64,7 +76,7 @@ actor LiveStreamer {
         for _ in 0..<50 where feed?.picture() == nil && !isOver { try? await Task.sleep(for: .milliseconds(100)) }
         guard !isOver else { return }
         guard let first = feed?.picture() else { return fail(.noPicture, "the screen stays empty") }
-        tell(.ready)
+        tell(.ready, hands != nil)
         await socket.start()
         encoder.warmUp(first)
         let watch = Task { while !isOver { try await Task.sleep(for: .seconds(1)); check() } }
@@ -86,6 +98,7 @@ actor LiveStreamer {
         guard !isOver else { return }
         isOver = true
         alarm.cancel()
+        await (feed?.hands as? SimulatorHands)?.letGo()
         feed?.stop()
         encoder.close()
         await socket.stop()
@@ -94,7 +107,7 @@ actor LiveStreamer {
     private func fail(_ problem: LiveProblem, _ reason: String) {
         guard !isOver else { return }
         Terminal.error("live: \(reason)")
-        tell(.failed(problem))
+        tell(.failed(problem), false)
         Task { await stop() }
     }
 

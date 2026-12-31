@@ -1313,10 +1313,14 @@ export const register: Register = on => {
   }).catch(() => ({ deny: noFilesSent() }))
 
   on('tool.call', { tool: 'mcp__callme__show_live' }, async ($, e, next) => {
-    const { simulator, app } = e as unknown as { simulator?: string; app?: string }
-    if (!simulator?.trim()) return { deny: 'simulator is needed: its UDID or its name.' }
-    const { value, reason } = await era($, 'live', { sessionId: await $.session.id(), cwd: await $.session.cwd(), simulators: [simulator.trim()], ...(app && { app }), isSure: true })
-    return value ? { result: liveResult(simulator, value) } : { deny: isUnknownCommand(reason) ? LIVE_UNKNOWN : noLive(reason) }
+    const given = e as unknown as { simulator?: string; url?: string; app?: string }
+    const simulator = given.simulator?.trim()
+    const url = given.url?.trim()
+    const wanted = simulator || url
+    if (!wanted || (simulator && url)) return { deny: 'Give either simulator, its UDID or its name, or url, the address of a page of this Mac.' }
+    const what = simulator ? { simulators: [simulator], ...(given.app && { app: given.app }) } : { simulators: [], url }
+    const { value, reason } = await era($, 'live', { sessionId: await $.session.id(), cwd: await $.session.cwd(), ...what, isSure: true })
+    return value ? { result: liveResult(wanted, value, !simulator) } : { deny: isUnknownCommand(reason) ? LIVE_UNKNOWN : noLive(reason) }
   }).catch(() => ({ deny: noLive() }))
 
   on('classic.PermissionRequest', async ($, e, next) => {
@@ -1446,7 +1450,7 @@ export const register: Register = on => {
   })
 
   on('classic.PostToolUse', async ($, e, next) => {
-    // A simulator that the session uses can be shown without Claude naming it. Nobody waits for it, and nobody hears when it does not work.
+    // A simulator or page that the session uses can be shown without Claude naming it. Nobody waits for it, and nobody hears when it does not work.
     const seen = tools && seenIn(e.tool_name, (e.tool_input ?? {}) as Record<string, unknown>, e.tool_response)
     if (seen) void noteLive($, e.session_id, e.cwd, seen).catch(() => undefined)
     endDialogs(e.agent_id, dialog => dialog.tool === e.tool_name && JSON.stringify(dialog.input) === JSON.stringify(e.tool_input))

@@ -99,7 +99,7 @@ struct RequestTexts {
 
     /// The bracketed parts are written for the agent, in the language that was spoken then. The words of `ApprovalNote`, of the service and of the plugin.
     static func withoutNotes(_ text: String) -> String {
-        text.replacingOccurrences(of: #" \[(Kullanıcının kendi sözleri|Bu bir yönlendirme|Kullanıcı karar vermeden|Telefonda söylendi|Telefonda okundu|Onaylanmadı|Onay yalnızca|The user|This is an instruction|This is guidance|This is a direction|Said on the phone|Read out|Read aloud|Not approved|The approval|Approval|The yes)[^\]]*\]"#, with: "", options: .regularExpression)
+        text.replacingOccurrences(of: #" \[(Kullanıcının kendi sözleri|Kullanıcı şu an telefonda|Bu ekranın görselini|I sent a picture of this screen|Bu bir yönlendirme|Kullanıcı karar vermeden|Telefonda söylendi|Telefonda okundu|Onaylanmadı|Onay yalnızca|The user|This is an instruction|This is guidance|This is a direction|Said on the phone|Read out|Read aloud|Not approved|The approval|Approval|The yes)[^\]]*\]"#, with: "", options: .regularExpression)
     }
 
     /// For `EraRequest.outcome`: what was understood, in plain words.

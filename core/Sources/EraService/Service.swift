@@ -92,6 +92,11 @@ public actor Service {
     var generations = 0
     var showing: Showing?
     var showRuns = 0
+    var actingRuns = 0
+    /// The user spoke while these moved the screen.
+    var cutActing: Set<Int> = []
+    /// Reads the screen for the session, one order after the other.
+    var gathering: Task<Void, Never>?
     /// Shows that are over and still let go of their simulator.
     var stoppingShow: Task<Void, Never>?
     /// The conversation hears what can be shown.
@@ -615,6 +620,7 @@ public actor Service {
         // Nothing may wait from here on: asked twice at the same time, there is still one bubble.
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
         Task { await refreshName(sessionId, wait: false) }
+        if isLast { turnEnds(with: body, session: sessionId, isNote: false) }
         return add(body, files: [], session: sessionId, isQuiet: !sounds(sessionId, isLast: isLast), id: id)
     }
 
@@ -643,6 +649,7 @@ public actor Service {
         guard !body.isEmpty else { throw EraFailure(tx("The message can't be empty.", tr: "Mesaj boş olamaz.")) }
         touch(sessionId, cwd: cwd, plugin: true, name: nil)
         Task { await refreshName(sessionId, wait: false) }
+        turnEnds(with: body, session: sessionId, isNote: true)
         let id = systemMessage(body, session: sessionId, id: given)
         // The last words of the turn may have made a sound a moment ago.
         let isHeard = now - (replies[sessionId]?.soundAt ?? 0) < 10_000
@@ -1369,6 +1376,7 @@ public actor Service {
             return
         }
         let item = state.inbox.remove(at: i)
+        orderIsRead(messageId, delivered)
         seen(item.sessionId)
         if delivered, !hasEnded(item.sessionId) { life[item.sessionId, default: Life()].isForPhone = true }
         if !delivered, let text = item.text { couldNotPass(text, session: item.sessionId) }
@@ -1723,6 +1731,7 @@ public actor Service {
             times += c.nextWake(policy) + (recording?.nextWake ?? [])
             // Its time has come, but they are talking.
             if let at = liveNewsTime(c) { times.append(at > t ? at : t + 500) }
+            if let at = screenWake(c) { times.append(max(at, isAnswering(c) ? t + 500 : t)) }
         }
         else if let from = canRingFrom { times += candidates().map { max($0.ringAt, from) } }
         if isLinkUp { times += (state.heldDecisions ?? []).map(\.until) }

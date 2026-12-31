@@ -63,6 +63,8 @@ struct Call {
     var isRelayOld = false
     /// What the conversation knows of the live picture.
     var toldView: LiveView?
+    /// What they do with it.
+    var screen = ScreenTalk()
 
     func nextWake(_ p: RingPolicy) -> [Millis] {
         phase == .ringing ? [ringEndsAt + p.answerSlack] : [deadline] + (lostSince.map { [$0 + lostPatience] } ?? [])
@@ -153,6 +155,7 @@ extension Service {
         call?.requestId = ""
         let isAway = !s.info.isOnline
         let state = isAway ? "The agent's session on the Mac is closed right now. It gets everything as soon as it is open again."
+            : showing != nil ? "The user sees live what the agent builds. Work for the agent starts at once, also while this call goes on. The agent \(isBusy(s.info.id) ? "is working" : "is idle") right now."
             : isBusy(s.info.id) ? "The agent is working right now and gets the user's words as soon as this turn allows it." : "The agent is idle and starts as soon as the call is over."
         let hello = isAway ? tx("This chat is closed on your Mac right now, but I'll note down what you say and pass it on when it opens. I'm listening.",
                                  tr: "Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum.")
@@ -198,13 +201,16 @@ extension Service {
         let old = recording.flatMap { $0.turn == u.turn && $0.isUnfinished && $0.isLong ? $0 : nil }
         dropRecording()
         answerTimes = TurnTimes(way: .blob, endedAt: now)
+        screenGivesWay()
+        // The screen has to stand still before anybody thinks about their words.
+        let still = c.screen.hasHands ? ears : nil
         let generation = beginWork()
         call?.isListening = true
         let l = link
         let heard = cutAt ?? (u.interrupts == true ? heardChars(c, before: Millis(u.durationMs)) : nil)
         if let heard { call?.heardChars = heard }
         let spoken = heard.flatMap { n in c.lastSay.map { String($0.text.prefix(n)) } }
-        Task { await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken, after: old) }
+        Task { await still?.value; await self.listen(to: u.audioBlobId, l, conversation, generation, over: spoken, after: old) }
     }
 
     func phoneEnded(_ e: CallEnd) {
@@ -267,7 +273,16 @@ extension Service {
         if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: r?.id) }
         c.putsOff = Self.putsOff(after: step, c.putsOff)
         defer { if let kind = c.putsOff { putOff(c.sessionId, kind) } }
+        tellDone(step.done, session: c.sessionId)
         if let r, let outcome = step.commit, refusal(outcome, r, c, step) == nil { return carryOut(outcome, r, aside: step.aside, putsOff: c.putsOff) }
+        if let order = step.order {
+            // They hung up right after it. Nobody looks any more, so it is work like any other.
+            if let r, r.kind != .talk {
+                let isAnswer = r.kind != .permission && r.kind != .plan
+                if isAnswer { return carryOut(Outcome(verdict: .instruct, text: order + (r.risk > .low ? " " + ApprovalNote.text : ""), spoken: true), r, aside: c.aside, putsOff: c.putsOff) }
+                keep(order, for: r.id)
+            } else { passAside(order, session: c.sessionId, isTalk: true) }
+        }
         if r == nil {
             // Settled in the meantime. A yes or no to it comes too late, everything else they said still counts.
             if let words = (step.commit?.verdict == .instruct ? step.commit?.text : step.aside) ?? c.aside { passAside(words, session: c.sessionId) }
@@ -304,7 +319,7 @@ extension Service {
     /// What the call is about: an open request, or nothing but the user's own words.
     func subject(_ c: Call) -> EraRequest? { c.talk ?? openRequest(c.requestId)?.request }
 
-    private func carryOut(_ outcome: Outcome, _ r: EraRequest, aside: String?, putsOff: PutOff?) {
+    func carryOut(_ outcome: Outcome, _ r: EraRequest, aside: String?, putsOff: PutOff?) {
         var outcome = outcome
         outcome.spoken = true
         if putsOff == nil { isBack(r.sessionId) }
@@ -325,7 +340,7 @@ extension Service {
     }
 
     /// They have given Claude something to do, or decided.
-    private func isBack(_ session: String) {
+    func isBack(_ session: String) {
         if let s = state.sessions.firstIndex(where: { $0.info.id == session }) { state.sessions[s].putOffUntil = nil }
     }
 
@@ -363,6 +378,9 @@ extension Service {
         call?.isListening = false
         generations += 1
         call?.generation = generations
+        stopActing()
+        dropLater()
+        call?.isBusy = true
         call?.deadline = now + Self.workTime
         reschedule()
         return call?.generation ?? 0
@@ -371,35 +389,48 @@ extension Service {
     /// Opens the conversation about a request. `before` is spoken in front of it.
     private func discuss(_ requestId: String, before: String, heard: String? = nil) {
         guard let r = openRequest(requestId)?.request else { return moveOn(saying: before, heard: heard, reason: .finished) }
-        call?.requestId = requestId
-        call?.discussed.insert(requestId)
+        beginAbout(r)
+        converse(about: r, before: before, heard: heard)
+    }
+
+    func beginAbout(_ r: EraRequest) {
+        call?.requestId = r.id
+        call?.discussed.insert(r.id)
         // Stays planned until the call ends properly, so that a dropped call or a restart rings again.
-        if let i = index(requestId) {
+        if let i = index(r.id) {
             state.requests[i].attempts = max(state.requests[i].attempts, 1)
             state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: now)
         }
         if r.isLive == true { wantLive(true, isAboutIt: true) }
-        converse(about: r, before: before, heard: heard)
     }
+
+    /// The end of the chat, which the conversation should know.
+    func history(for r: EraRequest) -> [ChatMessage] { Array(state.messages.map(\.message).filter { $0.sessionId == r.sessionId }.suffix(r.kind == .talk ? 40 : 20)) }
 
     private func converse(about r: EraRequest, before: String, heard: String?) {
         call?.talk = r.kind == .talk ? r : nil
         call?.actionHash = r.actionHash
         call?.told = nil
         call?.aside = nil
-        let old = call?.conversation
+        let old = call?.conversation, isQuiet = call?.screen.opensQuietly == true && r.kind == .talk && !before.isEmpty
         call?.conversation = nil
+        call?.screen.opensQuietly = false
+        call?.screen.owesTalk = false
+        dropPrepared()
         let generation = beginWork()
         changed()
-        let history = Array(state.messages.map(\.message).filter { $0.sessionId == r.sessionId }.suffix(r.kind == .talk ? 40 : 20))
+        let history = history(for: r)
         let voice = config.voice(home: home), make = deps.makeConversation, place = lookPlace(r.sessionId)
         Task {
             await old?.close()
             let conversation = await make(r, history, voice, place)
             guard self.adopt(conversation, generation) else { return await conversation.close() }
             self.tellView()
+            self.tellHands()
             await self.telling?.value
             var step = await conversation.open(greets: before.isEmpty)
+            // They look at the screen and go on by themselves.
+            if isQuiet { step.text = "" }
             let isShownOnly = step.heard == nil && heard != nil
             if isShownOnly { step.heard = heard }
             self.take(step, generation, before: before, isHeardKnown: isShownOnly)
@@ -409,6 +440,7 @@ extension Service {
     private func adopt(_ c: any Conversation, _ generation: Int) -> Bool {
         guard call?.generation == generation else { return false }
         call?.conversation = c
+        call?.screen.hasHands = false
         return true
     }
 
@@ -477,13 +509,25 @@ extension Service {
         } else if step.heard != nil { voiceProblem = nil }
         if let t = step.trace { log.write("call understood: \(t) (\(index(c.requestId).map { state.requests[$0].request }.map { "\($0.kind.rawValue), \($0.risk.rawValue)" } ?? "gone"))") }
         if !step.resumes, !step.keepsTold { call?.told = step.toldSoFar; call?.aside = step.asideSoFar }
-        if step.resumes, let last = c.lastSay { return say(last.text, expects: last.expects, resumes: true) }
+        call?.screen.isCut = false
+        if step.resumes, let last = c.lastSay {
+            return c.screen.isCut ? say(Self.stoppedHalfway, expects: .reply) : say(last.text, expects: last.expects, resumes: true)
+        }
+        tellDone(step.done, session: c.sessionId)
         if let on = step.live { wantLive(on) }
         guard let r = subject(c) else {
             // It was settled while they talked, and nobody interrupted them. A yes or no to it comes too late, everything else they said still counts.
             if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: nil) }
+            // Its answer has just left, and they go on with the screen before the talk about anything has begun.
+            if c.screen.owesTalk {
+                if step.acts { return move(saying: step.text, heard: step.heard, order: step.order) }
+                if step.commit == nil, step.order == nil {
+                    if step.expects == .confirmation { return say(step.text, expects: .confirmation, heard: step.heard) }
+                    return moveOn(saying: step.text, heard: step.heard, reason: .finished)
+                }
+            }
             let isDecision = step.commit?.verdict == .allow || step.commit?.verdict == .answer
-            let words = (isDecision ? nil : step.commit?.text) ?? step.aside ?? step.asideSoFar
+            let words = (isDecision ? nil : step.commit?.text) ?? step.order ?? step.aside ?? step.asideSoFar
             if let words { passAside(words, session: c.sessionId) }
             return moveOn(saying: before + (words == nil ? tx(" That question is closed now.", tr: " Bu soru kapandı.") : tx(" That question closed in the meantime, but I passed on what you said.", tr: " Bu soru bu arada kapandı, söylediklerini yine de ilettim.")), reason: .finished)
         }
@@ -506,10 +550,17 @@ extension Service {
                 return carryOut(outcome, r, aside: nil, putsOff: putsOff)
             }
             carryOut(outcome, r, aside: step.aside, putsOff: putsOff)
+            // The answer to a question that came up while they look: they want to hear how it goes on.
+            if c.screen.hasOrdered, outcome.verdict != .deny { call?.screen.orders.append(.init(id: r.id, givenAt: now, isRead: true)) }
             call?.aside = nil
             return moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
         }
-        let text = before.isEmpty ? step.text : before + " " + step.text
+        var text = before.isEmpty ? step.text : before + " " + step.text
+        if step.acts { return move(saying: text, heard: step.heard, order: step.order) }
+        if let order = step.order {
+            if give(order, r, saying: text, heard: step.heard, isAwaited: true, isLast: step.endsCall) { return }
+            text = Self.promise(text, r)
+        }
         if step.looks { return lookUp(saying: text, heard: step.heard, generation) }
         if step.expects == .nothing {
             // No decision was made; the request stays open in the chat, and what was told beside it waits there too.
@@ -532,14 +583,16 @@ extension Service {
         guard o.verdict == .allow || o.verdict == .answer else { return nil }
         // Choosing "Cancel" starts nothing, so it needs no read-back. What cannot be taken back was read out, and this is the yes to it,
         // or the question itself said it and was heard to its end. Below that a clear yes to the question is enough.
-        let isRead = c.lastSay?.expects == .confirmation || r.risk < .high || step.answersHeard || Self.isRefusal(o.choiceLabel)
+        // A yes to a touch on the screen is no yes to the session.
+        let isAboutScreen = c.screen.touchQuestion == c.turn
+        let isRead = c.lastSay?.expects == .confirmation && !isAboutScreen || r.risk < .high && !isAboutScreen || step.answersHeard || Self.isRefusal(o.choiceLabel)
         return isRead ? nil : tx("I wasn't sure what you were saying yes to.", tr: "Neyi onayladığından emin olamadım.")
     }
 
     /// The whole label has to be a "no": "No, send it without a backup" starts something.
     static func isRefusal(_ label: String?) -> Bool { YesNo.match(label ?? "") == .no }
 
-    private func say(_ text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, goesOn: Bool? = nil) {
+    func say(_ text: String, expects: CallSay.Expects, heard: String? = nil, showImage: Int? = nil, resumes: Bool? = nil, goesOn: Bool? = nil) {
         // The text before is short, and the phone says all of it before this one.
         let bridge = call?.lastSay?.goesOn == true ? speech : nil
         saveUnfinished()
@@ -620,8 +673,10 @@ extension Service {
     }
 
     /// This request is done with: go to the session's next one, or say goodbye. Other sessions call by themselves.
-    private func moveOn(saying text: String, heard: String? = nil, reason: CallEnd.Reason, isLast: Bool = false) {
+    func moveOn(saying text: String, heard: String? = nil, reason: CallEnd.Reason, isLast: Bool = false) {
         saveUnfinished()
+        stopActing()
+        dropLater()
         guard let c = call else { return }
         generations += 1
         call?.generation = generations
@@ -639,7 +694,7 @@ extension Service {
         say(text + Manner.farewell, expects: .nothing, heard: heard)
     }
 
-    private func nextToDiscuss(_ c: Call) -> String? {
+    func nextToDiscuss(_ c: Call) -> String? {
         let sessionId = c.sessionId
         let waiting = state.requests.filter { s in
             let r = s.request
@@ -711,6 +766,8 @@ extension Service {
     func finishCall(_ id: String, reason: CallEnd.Reason, tell: Bool) {
         guard let c = call, c.id == id else { return }
         saveUnfinished(mayFollow: true)
+        stopActing()
+        dropPrepared()
         call = nil
         // The phone lets go of the picture with the call.
         stopShowing(tell: false)
@@ -725,7 +782,10 @@ extension Service {
         lastCallEndedAt = now
         log.write("call \(id) ended: \(reason.rawValue)")
         if tell { post(.callEnd(CallEnd(callId: id, reason: reason)), ttl: 3_600) }
-        Task { await c.conversation?.close() }
+        Task {
+            if c.screen.hasHands { await c.conversation?.gets(nil) }
+            await c.conversation?.close()
+        }
         // Words may have waited for the end of the call.
         feedInbox(c.sessionId)
         changed()
@@ -745,8 +805,8 @@ extension Service {
         }
         checkRecording(t)
         // Not into an answer that is still on its way, also when a piece of it is missing and the phone will send the whole.
-        let isAnswering = recording.map { $0.turn == c.turn && $0.isUnfinished && $0.phase != .dropped } ?? false
-        if let at = liveNewsTime(c), t >= at, !isAnswering, let news = c.liveNews, let last = c.lastSay {
+        if checkScreen(t) { return }
+        if let at = liveNewsTime(c), t >= at, !isAnswering(c), let news = c.liveNews, let last = c.lastSay {
             call?.liveNews = nil
             return say(news, expects: last.expects)
         }

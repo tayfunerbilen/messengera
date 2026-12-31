@@ -1,6 +1,7 @@
 import CoreText
 import CoreVideo
 import EraSim
+import EraVoice
 import Foundation
 
 /// Where the live pictures come from. Used only on the queue it was made with.
@@ -8,10 +9,14 @@ protocol LiveFeed: AnyObject {
     /// As it looks now. Nil: there is none at the moment.
     func picture() -> LivePicture?
     var isRunning: Bool { get }
+    /// Nil when it can only be looked at. They keep to their own queue.
+    var hands: (any Hands)? { get }
     func stop()
 }
+extension LiveFeed { var hands: (any Hands)? { nil } }
 
-struct LivePicture {
+/// The pixels are only read, by whoever has them.
+struct LivePicture: @unchecked Sendable {
     var pixels: CVPixelBuffer
     /// Quarter turns to the right that make it upright.
     var turns = 0
@@ -20,9 +25,15 @@ struct LivePicture {
 /// The screen of a simulator.
 final class SimulatorFeed: LiveFeed {
     private let screen: EraSimScreen
+    let eyes: SimulatorEyes
+    /// Put in when they are connected. Without them it can still be looked at.
+    var hands: (any Hands)?
 
     init(udid: String, developerFolder: String, queue: DispatchQueue, changed: @escaping @Sendable () -> Void) throws {
-        screen = try EraSimScreen(device: udid, developerFolder: developerFolder, queue: queue, changed: changed)
+        let eyes = SimulatorEyes(queue)
+        self.eyes = eyes
+        screen = try EraSimScreen(device: udid, developerFolder: developerFolder, queue: queue) { eyes.changed(); changed() }
+        eyes.feed = self
     }
 
     func picture() -> LivePicture? {
@@ -40,6 +51,22 @@ final class SimulatorFeed: LiveFeed {
         let r = await Tools.run("/usr/bin/xcode-select", ["-p"], timeout: 5), path = String(decoding: r.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return path.isEmpty ? "/Applications/Xcode.app/Contents/Developer" : path
     }
+}
+
+/// What the hands may know of the picture. They work elsewhere, so the pictures never wait for them.
+final class SimulatorEyes: @unchecked Sendable {
+    private let queue: DispatchQueue, lock = NSLock()
+    private var at: UInt64 = 0
+    /// Only on its queue.
+    fileprivate weak var feed: SimulatorFeed?
+
+    fileprivate init(_ queue: DispatchQueue) { self.queue = queue }
+
+    fileprivate func changed() { let now = Self.now; lock.withLock { at = now } }
+    static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+    /// Milliseconds, as `now`.
+    var changedAt: UInt64 { lock.withLock { at } }
+    func picture() async -> LivePicture? { await withCheckedContinuation { c in queue.async { c.resume(returning: self.feed?.picture()) } } }
 }
 
 /// A disc that goes round, and the time of the Mac, so that the delay can be read off.

@@ -32,6 +32,12 @@ public struct Step: Sendable, Hashable {
     public var putsOff: PutOff?
     /// The yes answers a question that was heard to its end and says itself what it starts, so there was nothing to read back.
     public var answersHeard = false
+    /// Something is about to be done on the screen that is shown live: `text` is said meanwhile, and `Conversation.act` does it.
+    public var acts = false
+    /// Work for the session that starts now, while the same conversation goes on and the user looks. In their words, without what the service adds.
+    public var order: String?
+    /// What was done on the screen, one line for the chat: "“Ayarlar”a dokundum."
+    public var done: [String] = []
     /// Decided, but something may still come: "Yes, and one more thing", or a yes that was for a part only.
     public var goesOn = false
     /// `text` only bridges the time: the answer has to be looked up. The service speaks it and then asks for `look()`.
@@ -104,6 +110,12 @@ public protocol Conversation: Sendable {
     func likelyReplies() async -> [String]
     /// What can be shown live now, and whether it is. Said again whenever it changes.
     func sees(_ live: LiveView) async
+    /// What moves the screen that is shown. Nil when nothing is shown, or it can only be looked at.
+    func gets(_ hands: (any Hands)?) async
+    /// Does what the last step announced with `acts`. Never called for a guess. Safe to cancel between two touches.
+    func act() async -> Step
+    /// The user spoke into the moving. What was to come after it is not done any more; the step of `act` tells which work that was.
+    func cutShort() async
     /// Ends helper processes. Safe to call twice.
     func close() async
 }
@@ -119,6 +131,9 @@ public struct Early: Sendable {
 }
 
 public extension Conversation {
+    func gets(_ hands: (any Hands)?) async {}
+    func act() async -> Step { Step(text: "", expects: .reply) }
+    func cutShort() async {}
     func overhear(wav: URL, after said: String) async { try? FileManager.default.removeItem(at: wav) }
     func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav) }
     func hear(wav: URL, over spoken: String?, early: Early) async -> Step { if let spoken { await hear(wav: wav, over: spoken) } else { await hear(wav: wav) } }

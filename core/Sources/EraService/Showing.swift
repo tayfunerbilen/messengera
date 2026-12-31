@@ -17,12 +17,39 @@ struct Showing {
 struct LiveNote: Codable, Sendable, Hashable {
     var target: LiveTarget
     var at: Millis
+
+    init(target: LiveTarget, at: Millis) { self.target = target; self.at = at }
+
+    // A service that knows only simulators would throw away its whole state over a page. It finds a simulator there that does not exist.
+    private struct Page: Codable { var url: URL, name: String }
+    private enum Keys: String, CodingKey { case target, at, page }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        at = try c.decode(Millis.self, forKey: .at)
+        if let page = try? c.decodeIfPresent(Page.self, forKey: .page) { target = .browser(url: page.url, name: page.name) }
+        // Written by a newer service.
+        else { target = (try? c.decode(LiveTarget.self, forKey: .target)) ?? .simulator(udid: "", name: "", app: nil) }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        try c.encode(at, forKey: .at)
+        if case .browser(let url, let name) = target {
+            try c.encode(Page(url: url, name: name), forKey: .page)
+            try c.encode(LiveTarget.simulator(udid: "", name: name, app: nil), forKey: .target)
+        } else { try c.encode(target, forKey: .target) }
+    }
 }
 
 extension LiveTarget {
     func isSame(as other: LiveTarget) -> Bool {
-        if case .simulator(let a, _, _) = self, case .simulator(let b, _, _) = other { return a == b }
-        return self == other
+        switch (self, other) {
+        case (.simulator(let a, _, _), .simulator(let b, _, _)): a == b
+        // Whatever of it is open.
+        case (.browser(let a, _), .browser(let b, _)): BrowserAddress.isSameSite(a, b)
+        default: self == other
+        }
     }
 }
 
@@ -36,8 +63,10 @@ struct LiveReply: Codable, Sendable, Equatable {
         case unknown
         /// Several simulators have this name.
         case ambiguous
-        /// This Mac cannot list its simulators.
+        /// This Mac cannot list its simulators, or has no browser for a page.
         case noTools
+        /// No page that this Mac serves itself, or one of Messengera's own.
+        case refused
     }
     var state: State
     var name: String?
@@ -54,9 +83,10 @@ extension Service {
 
     // MARK: What can be shown
 
-    /// `simulators`: ids or names, the newest last. `isSure`: Claude named it itself, or has started something on it; a mere build for it says less.
-    func nameLive(_ simulators: [String], app: String?, isSure: Bool, session id: String) async -> LiveReply {
+    /// `simulators`: ids or names, the newest last. `url`: a page instead. `isSure`: Claude named it itself, or has started something on it; a mere build for it says less.
+    func nameLive(_ simulators: [String], url: String? = nil, app: String?, isSure: Bool, session id: String) async -> LiveReply {
         let isPossible = deps.liveStage != nil && state.phone?.hello.showsLive == true
+        if let url { return await namePage(url, isPossible: isPossible, isSure: isSure, session: id) }
         func reply(_ s: LiveReply.State, _ name: String? = nil) -> LiveReply { LiveReply(state: s, name: name, isPossible: isPossible) }
         guard let known = await deps.simulators() else { return reply(.noTools) }
         var worst = LiveReply.State.unknown
@@ -72,33 +102,69 @@ extension Service {
             if !isSure, state.sessions[i].live != nil && state.sessions[i].live?.target.udid != s.udid || isElsewhere { return reply(s.isBooted ? .ready : .off, s.name) }
             // A simulator belongs to the session that used it last. Another one must not show it as its own work.
             for k in state.sessions.indices where k != i && state.sessions[k].live?.target.udid == s.udid { state.sessions[k].live = nil }
-            state.sessions[i].live = LiveNote(target: .simulator(udid: s.udid, name: s.name, app: app), at: now)
-            changed()
-            if let c = call, c.phase == .active, c.ending == nil {
-                if c.sessionId == id {
-                    // They look at the one that the session has left, or asked for it before there was anything to see.
-                    let isWanted = showing.map { $0.target.udid != s.udid } ?? c.waitsForLive
-                    if s.isBooted, isWanted { wantLive(true) } else { tellView(); offerLive() }
-                } else if showing?.target.udid == s.udid {
-                    stopShowing(tell: true)
-                    call?.liveNews = tx("Another chat uses this simulator now, so I turned the picture off.", tr: "Bu simülatörü şimdi başka bir sohbet kullanıyor, görüntüyü kapattım.")
-                    reschedule()
-                }
-            }
+            note(.simulator(udid: s.udid, name: s.name, app: app), of: i, isRunning: s.isBooted)
             return reply(s.isBooted ? .ready : .off, s.name)
         }
         return reply(worst)
+    }
+
+    /// A page is there for every session of its project. For another project it is a new one that has taken over the port.
+    private func namePage(_ given: String, isPossible: Bool, isSure: Bool, session id: String) async -> LiveReply {
+        func reply(_ s: LiveReply.State, _ name: String? = nil) -> LiveReply { LiveReply(state: s, name: name, isPossible: isPossible) }
+        guard let url = BrowserAddress.page(given), BrowserAddress.isAllowed(url, relay: secrets.pairing?.relay, service: getpid()) else { return reply(.refused) }
+        let target = LiveTarget.browser(url: url, name: BrowserAddress.name(url)), name = target.source.name
+        guard let answers = await deps.page(url) else { return reply(.noTools) }
+        // What the session has named before counts for more than a guess, unless it is gone.
+        if !isSure, let before = session(id)?.live?.target {
+            guard case .browser(let old, _) = before, !before.isSame(as: target), await deps.page(old) != true else { return reply(answers ? .ready : .off, name) }
+        }
+        guard let i = state.sessions.firstIndex(where: { $0.info.id == id }) else { return reply(.unknown) }
+        let cwd = state.sessions[i].cwd
+        let others = state.sessions.indices.filter { $0 != i && state.sessions[$0].cwd != cwd && state.sessions[$0].live?.target.isSame(as: target) == true }
+        if !isSure, !others.isEmpty { return reply(answers ? .ready : .off, name) }
+        for k in others { state.sessions[k].live = nil }
+        let before = state.sessions[i].live?.target
+        note(target, of: i, isRunning: true) { $0.cwd != cwd }
+        // They look at it already: then what the session has just named or changed comes to them.
+        if isSure, answers, call?.sessionId == id, let s = showing, s.isReady, s.target.isSame(as: target), let hands = s.show?.hands {
+            Task { _ = try? await hands.act(before == target ? .restart : .open(BrowserAddress.inside(url))) }
+        }
+        return reply(answers ? .ready : .off, name)
+    }
+
+    /// `isRunning`: there is something to see now. `takes`: another session that shows it loses it.
+    private func note(_ target: LiveTarget, of i: Int, isRunning: Bool, takes: (StoredSession) -> Bool = { _ in true }) {
+        let id = state.sessions[i].info.id
+        state.sessions[i].live = LiveNote(target: target, at: now)
+        changed()
+        guard let c = call, c.phase == .active, c.ending == nil else { return }
+        if c.sessionId == id {
+            // They look at the one that the session has left, or asked for it before there was anything to see.
+            let isWanted = showing.map { !$0.target.isSame(as: target) } ?? c.waitsForLive
+            if isRunning, isWanted { wantLive(true) } else { tellView(); offerLive() }
+        } else if showing?.target.isSame(as: target) == true, session(c.sessionId).map(takes) != false {
+            stopShowing(tell: true)
+            call?.liveNews = target.udid == nil ? tx("Another chat uses this address now, so I turned the picture off.", tr: "Bu adresi şimdi başka bir sohbet kullanıyor, görüntüyü kapattım.")
+                : tx("Another chat uses this simulator now, so I turned the picture off.", tr: "Bu simülatörü şimdi başka bir sohbet kullanıyor, görüntüyü kapattım.")
+            reschedule()
+        }
     }
 
     /// Refuses a call about something live that could not be shown, so that Claude can do something about it before the phone rings.
     func checkLive(_ sessionId: String) async throws {
         guard deps.liveStage != nil else { throw EraFailure(tx("Live pictures don't work on this Mac. Call again without live, with screenshots.", tr: "Bu Mac'te canlı görüntü çalışmıyor. live olmadan, ekran görüntüleriyle yeniden ara.")) }
         guard state.phone?.hello.showsLive == true else { throw EraFailure(tx("The app on the phone is too old for live pictures. Call again without live, with screenshots.", tr: "Telefondaki uygulama canlı görüntü için eski. live olmadan, ekran görüntüleriyle yeniden ara.")) }
-        guard case .simulator(let udid, let name, _)? = session(sessionId)?.live?.target else {
-            throw EraFailure(tx("Nothing to show live is known yet. Start the app in a simulator, name it with show_live, then call again.", tr: "Canlı gösterilecek bir şey henüz bilinmiyor. Uygulamayı bir simülatörde başlat, show_live ile bildir, sonra yeniden ara."))
-        }
-        if let known = await deps.simulators(), known.first(where: { $0.udid == udid })?.isBooted != true {
-            throw EraFailure(tx("The simulator “\(name)” is switched off. Start it with the app, then call again.", tr: "“\(name)” simülatörü kapalı. Onu uygulamayla birlikte başlat, sonra yeniden ara."))
+        switch session(sessionId)?.live?.target {
+        case .simulator(let udid, let name, _):
+            if let known = await deps.simulators(), known.first(where: { $0.udid == udid })?.isBooted != true {
+                throw EraFailure(tx("The simulator “\(name)” is switched off. Start it with the app, then call again.", tr: "“\(name)” simülatörü kapalı. Onu uygulamayla birlikte başlat, sonra yeniden ara."))
+            }
+        case .browser(let url, let name):
+            guard let answers = await deps.page(url) else { throw EraFailure(tx("Pages can be shown live only with Google Chrome, and it is not on this Mac. Call again without live, with screenshots.", tr: "Sayfalar yalnızca Google Chrome ile canlı gösterilebiliyor, bu Mac'te yok. live olmadan, ekran görüntüleriyle yeniden ara.")) }
+            guard answers else { throw EraFailure(tx("Nothing answers at \(name). Start the server of the page, then call again.", tr: "\(name) cevap vermiyor. Sayfanın sunucusunu başlat, sonra yeniden ara.")) }
+        case .test: break
+        case nil:
+            throw EraFailure(tx("Nothing to show live is known yet. Start what you build in a simulator or as a page of this Mac, name it with show_live, then call again.", tr: "Canlı gösterilecek bir şey henüz bilinmiyor. Yaptığın şeyi bir simülatörde ya da bu Mac'te bir sayfa olarak başlat, show_live ile bildir, sonra yeniden ara."))
         }
     }
 
@@ -150,10 +216,19 @@ extension Service {
         guard let pairing = secrets.pairing, let address = try? LiveSocket.Address(pairing, stream: s.stream) else { return liveNews(.failed(.broken), run) }
         let show = stage.show(s.target, to: address)
         showing?.show = show
+        if case .browser(let url, _) = s.target { Task { await tellWhatIsMissing(url, run) } }
         Task {
             for await n in show.news { self.liveNews(n, run) }
             self.liveNews(.failed(.broken), run)
         }
+    }
+
+    /// A page without its server is no failure: it comes as soon as that runs. But somebody has to start it.
+    private func tellWhatIsMissing(_ url: URL, _ run: Int) async {
+        guard await deps.page(url) == false, let s = showing, s.run == run else { return }
+        let isPassed = passLiveWish()
+        call?.liveNews = tx("The page does not answer right now. It appears by itself as soon as it does.", tr: "Sayfa şu an cevap vermiyor. Açılınca kendiliğinden görünecek.") + (isPassed ? Self.passesOn : "")
+        reschedule()
     }
 
     private func liveNews(_ n: LiveNews, _ run: Int) {
@@ -164,13 +239,15 @@ extension Service {
             showing?.isReady = true
             log.write("live picture is on")
             tellLive(.on, s)
+            tellHands()
         case .failed(let p):
             log.write("live picture failed: \(p.rawValue)")
             if p == .oldRelay { call?.isRelayOld = true }
             stopShowing(tell: false)
             tellLive(.failed)
-            let isPassed = p == .notRunning && passLiveWish()
-            call?.liveNews = Self.why(p, wasSeen: s.isReady) + (isPassed ? Self.passesOn : "")
+            // A browser that has ended is nothing that the session could start.
+            let isPassed = p == .notRunning && s.target.udid != nil && passLiveWish()
+            call?.liveNews = Self.why(p, of: s.target, wasSeen: s.isReady) + (isPassed ? Self.passesOn : "")
             reschedule()
         }
     }
@@ -178,6 +255,9 @@ extension Service {
     /// `tell`: the phone does not know yet that it is over.
     func stopShowing(tell: Bool) {
         guard let s = showing else { return }
+        stopActing()
+        // Nothing is left that a yes could touch.
+        if call?.screen.later?.expects == .confirmation { call?.screen.later = nil }
         showing = nil
         if let show = s.show {
             let before = stoppingShow
@@ -187,6 +267,7 @@ extension Service {
         guard let c = call else { return }
         if tell { tellLive(.off) }
         tellView()
+        tellHands()
         // From here on silence counts again.
         if !c.isBusy, c.ending == nil { call?.deadline = now + patience(c.lastSay?.expects) }
         reschedule()
@@ -222,15 +303,24 @@ extension Service {
         else if state.phone?.hello.showsLive != true { v.problem = tx("The app on your phone is too old for live pictures.", tr: "Telefonundaki uygulama canlı görüntü için eski, güncellemen gerekiyor.") }
         else if c.isRelayOld { v.problem = Self.why(.oldRelay) }
         else if target == nil {
-            v.problem = tx("I can't show it yet, because this chat hasn't told me which simulator it uses.", tr: "Şu an gösteremiyorum, bu sohbet hangi simülatörde çalıştığını henüz bildirmedi.") + (canPassLiveWish(c) ? Self.passesOn : "")
+            v.problem = tx("I can't show it yet, because this chat hasn't told me in which simulator or on which page it works.", tr: "Şu an gösteremiyorum, bu sohbet hangi simülatörde ya da sayfada çalıştığını henüz bildirmedi.") + (canPassLiveWish(c) ? Self.passesOn : "")
         }
         return v
     }
 
     private static var passesOn: String { tx(" I'll pass that on.", tr: " Sohbete iletiyorum.") }
 
-    private static func why(_ p: LiveProblem, wasSeen: Bool = false) -> String {
-        switch p {
+    private static func why(_ p: LiveProblem, of target: LiveTarget? = nil, wasSeen: Bool = false) -> String {
+        if case .browser? = target {
+            switch p {
+            case .notRunning where wasSeen: return tx("The picture is gone, the browser that showed the page has closed.", tr: "Görüntü kesildi, sayfayı gösteren tarayıcı kapandı.")
+            case .notRunning: return tx("I couldn't show the page, the browser for it doesn't start.", tr: "Sayfayı gösteremedim, bunun için gereken tarayıcı açılmıyor.")
+            case .noPicture where BrowserChrome.program == nil: return tx("Pages can be shown only with Google Chrome, and this Mac doesn't have it.", tr: "Sayfaları ancak Google Chrome ile gösterebiliyorum, bu Mac'te yok.")
+            case .noPicture: return tx("I can't get a picture of this page.", tr: "Bu sayfadan görüntü alamıyorum.")
+            default: break
+            }
+        }
+        return switch p {
         case .notRunning where wasSeen: tx("The picture is gone, the simulator was switched off.", tr: "Görüntü kesildi, simülatör kapandı.")
         case .notRunning: tx("I couldn't show it, the simulator is switched off.", tr: "Görüntüyü açamadım, simülatör kapalı.")
         case .noPicture: tx("The simulator is running, but I can't get a picture from it.", tr: "Simülatör açık ama ondan görüntü alamıyorum.")
@@ -268,7 +358,7 @@ extension Service {
         guard canPassLiveWish(c) else { return false }
         call?.waitsForLive = true
         call?.hasPassedLive = true
-        passAside(tx("I'd like to see live what you're building. Start it in a simulator and name that with show_live.", tr: "Yaptığın şeyi canlı görmek istiyorum. Simülatörde başlat ve show_live ile bildir."), session: c.sessionId, isTalk: true)
+        passAside(tx("I'd like to see live what you're building. Start it in a simulator or as a page of this Mac, and name that with show_live.", tr: "Yaptığın şeyi canlı görmek istiyorum. Simülatörde ya da bu Mac'te bir sayfa olarak başlat ve show_live ile bildir."), session: c.sessionId, isTalk: true)
         return true
     }
 

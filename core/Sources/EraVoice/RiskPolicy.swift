@@ -574,6 +574,35 @@ enum WordRisk {
         return actions(Text.replace(order, "\u{1}\\S*", "")) || order.contains("\u{1}") && actions(order.replacingOccurrences(of: "\u{1}", with: ""))
     }
 
+    /// "Bu düğmeyi sil", "menüyü kaldır": a part of the design, which comes back as easily as it goes. Not when data stands beside it.
+    /// The part has to be the very thing that goes: "kutudaki mailleri", "alan adını" and "resimleri" are something else.
+    static func onlyChangesTheScreen(_ text: String) -> Bool {
+        // "Kaydet düğmesi" and "hesap ikonu" are a button and an icon, whatever they are called.
+        let t = Text.replace(Text.folded(text), "\\b(kaydet|kayit|hesap|dosya|klasor|kullanici|musteri|yedek|belge|veri|tablo) (?=(dugme|buton|button|ikon|simge|rozet|badge))", "")
+        // "Gelen kutusu" is no box, and "profil resmi" what somebody has put there.
+        if Text.matches(t, "\\b(gelen|giden|gonderilen|mesaj|posta|mail|sohbet)\\w* kutu\\w*|\\b(blog|haber|profil|git|uye|urun|siparis)\\w* (yazi|metn|metin|resm|resim|gorsel|fotograf|etiket|kart|link)\\w*|\\b(message|mail) ?box|\\b(profile|user|blog|product|git|customer) (picture|image|photo|text|tag|label|card|link)\\b") { return false }
+        guard !Text.matches(t, "\\b(\(data)|canli|prod\\w*|deploy\\w*|push\\w*|uygulamayi|projeyi|repo\\w*|tables?|files?|folders?|records?|users?|accounts?|database|production|the app|the project|(kredi|banka|kayitli|odeme|credit|debit|saved|payment) (kart|card)\\w*)") else { return false }
+        // Several of these are still nothing but looks. Several texts, pictures or cards may be what the app holds.
+        let looks = "dugme|buton|button|ikon|simge|kenarli[kg]|cerceve|golge|cizgi|boslu[kg]|animasyon|rozet|badge|cubu[kg]|ren[kg]"
+        let one = "((\(looks))(l[ea]r)?|basli[kg]|yazi|meti?n|gorsel|resi?m|logo|menu|sekme|arka ?plan|kutu|alan|bolum|footer|header|banner|etiket|link|baglanti|kart|satir)'?(s?[iu]n)?([iu]|y[iu]|[iu]m[iu])"
+        let turkish = "\\b\(one)((,| ve| ile| veya) (\\w+ )?\(one))*( (tamamen|komple|hemen|artik|lutfen|da|de|oradan|buradan|ekrandan|sayfadan|menuden))* (sil|kaldir|temizle)(\(endings))?\\b"
+        let rest = Text.replace(t, turkish, "\u{1}")
+        // "Siparişleri ve düğmeyi sil": the verb is for both.
+        guard !Text.matches(rest, "[iu](,| ve| ile| veya) (\\w+ ){0,2}\u{1}") else { return false }
+        let part = "((buttons?|borders?|shadows?|lines?|gaps?|icons?|animations?)|title|heading|text|image|picture|logo|menu|tab|frame|background|box|field|section|footer|header|banner|label|link|badge|card|bar)"
+        let english = "\\b(delete|remove|clear|get rid of) (the |this |that )?((?!(in|on|from|of|under|at|with|and|all|every|my)\\b)[\\w-]+ ){0,3}\(part)\\b(?= *($|[.!?,;]|(and|then|from|on|in|at|under|next|completely|entirely|please|now|here|there|too|as well|again)\\b))(?! *(,|and) (the|my|all|our|these|those|every) (?!(\\w+ )?\(part)\\b))"
+        let left = Text.replace(rest.replacingOccurrences(of: "\u{1}", with: " "), english, " ")
+        return left != t && !isRiskyInstruction(left)
+    }
+
+    /// "Yeniden başlatayım mı?", "kapatmamı ister misin?": the text asks for leave to do this.
+    static func wants(_ stems: String, in text: String) -> Bool { Text.matches(text, want(stems)) }
+
+    /// Work that starts at once has nobody who reads the push again before it leaves. "Push notifications" are a feature.
+    static func pushes(_ text: String) -> Bool {
+        Text.matches(Text.folded(text), "\\bpush(la\\w*|'la\\w*| (et|yap|at)\\w*)\\b|\\bpush( (it|this|that|everything|(the |my |your |all )*(changes|commits?|code|branch|work)))?( now| please)?(?=\\s*([.!,;]|$)|\\s+(to|and)\\b)|\\b(github|gitlab|remote|origin)\\w*('\\w+)? (gonder|yolla|at|yukle)\\w*")
+    }
+
     /// Different words for one and the same danger.
     private static let synonyms = [("\\bsil|kaldir|temizl|bosalt|\\bucur|\\b(yok|imha) e[dt]|\\bdelet|\\bremov|\\bdrop|\\berase|\\bwipe|\\btruncat", "sil"), ("yayi[nm]l|publish|deploy", "publish"),
                                    ("\\b(gonder|yoll|ilet|paylas)|\\bsend|\\bpush", "gonder")]
