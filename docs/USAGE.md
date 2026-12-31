@@ -14,7 +14,11 @@ Type `/callme on` in a session, at any point. `/callme off` switches calls off. 
 
 **You can call too.** Tap the phone button in the chat. If a question is waiting, it comes first. Then you say what you want.
 
-**See it live.** While Claude builds an app in an iOS Simulator, say "show me the screen" in a call, and the picture comes to your phone while you go on talking. The button on the call screen does the same. "Turn off the picture" ends it, and so does the end of the call. When Claude calls because you should look at something, the picture comes by itself as soon as you answer. While you look, nobody asks whether there is anything else; the call ends by itself only after 10 minutes of silence. Looking approves nothing: a question that was open stays open. If it cannot be shown, you hear why.
+<img src="images/live.png" width="240" align="right" alt="A call that shows the app Claude is building, live">
+
+**See it live.** While Claude builds an app in an iOS Simulator, or a page or browser game that your Mac serves itself (such as `http://localhost:5173`), say "show me the screen" in a call, and the picture comes to your phone while you go on talking. The button on the call screen does the same. "Turn off the picture" ends it, and so does the end of the call. When Claude calls because you should look at something, the picture comes by itself as soon as you answer. While you look, nobody asks whether there is anything else; the call ends by itself only after 10 minutes of silence. Looking approves nothing: a question that was open stays open. If it cannot be shown, you hear why.
+
+Pages need Google Chrome on the Mac. They open in a browser of their own, without your profile, tabs and sign-ins. Nothing else on your Mac is ever shown.
 
 **Step in by voice.** While you look, say what you want to happen on the shared screen.
 - *Move it:* "Go to the settings", "scroll down", "go back", "type Ada as the name". It happens at once, without asking. Speak in the middle of it ("stop") and it stops. Buttons that delete, pay, send, publish or sign in are read out to you first and pressed only after your yes.
@@ -36,6 +40,10 @@ If Claude is waiting for your answer, the change you ask for becomes that answer
 | High | deleting, paying, deploying, force push, a message to a customer | a clear "yes" after you have heard what will happen. If the question did not say it, it is read out to you once ("I'll delete the old table. Do you approve?") | a button and Face ID |
 
 "No" counts at once at every level. If two dangerous steps are read out and you approve only one ("I approve the deletion"), only that one is done.
+
+**iOS Simulators.** When Claude wants to use a simulator, you are asked once. Your yes holds for this simulator until the chat ends or you type `/callme off`. If you say no or do not answer, Claude is told to leave that simulator alone and not to look at it in another way.
+
+**Cards of the Claude desktop app.** For a few things, such as access to a folder, the app opens a card of its own on the Mac, and no answer from the phone counts for it. Your phone rings and says what is waiting. "I'll look" leaves the card open for you. With "Go on without it" Claude gives up that step and does the rest.
 
 **Writing is not approving.** If a permission is waiting and you write instead of tapping, Claude takes your words as an instruction. If Claude has stopped with a question, your message is the answer to it.
 

@@ -10,11 +10,26 @@
 
 Claude Code'da uzun bir iş başlatıp bilgisayarın başından kalkarsın. Claude'un sana bir şey sorması gerektiğinde telefonun çalar; arayan, oturumun adıdır. Claude durumu anlatır, sen konuşarak ya da dokunarak cevap verirsin, oturum kaldığı yerden devam eder.
 
+Arama sırasında Claude'un yaptığı uygulamayı ya da sayfayı telefonunda canlı izleyebilir, konuşarak değiştirebilirsin: "Bu düğmeyi mavi yap."
+
 Aramalar dışında her oturum telefonunda bir sohbettir. Claude'un yazdıklarını okur, gönderdiği fotoğraflara bakar, cevap yazar, istersen yeni bir oturum başlatırsın.
 
-| <img src="docs/images/chats.png" width="200" alt="Sohbet listesi, her oturum için bir sohbet"> | <img src="docs/images/call.png" width="200" alt="Bir oturumdan gelen arama"> | <img src="docs/images/chat.png" width="200" alt="Claude üç taslak gösterip hangisini kullanacağını soruyor"> | <img src="docs/images/question.png" width="200" alt="Claude bir tabloyu silmeden önce soruyor"> |
-|---|---|---|---|
-| Her oturum bir sohbet | Konuşarak anlat | Bak ve seç | Face ID ile onayla |
+| <img src="docs/images/chats.png" width="220" alt="Sohbet listesi, her oturum için bir sohbet"> | <img src="docs/images/call.png" width="220" alt="Bir oturumdan gelen arama"> | <img src="docs/images/live.png" width="220" alt="Claude'un yaptığı uygulamayı canlı gösteren bir arama"> |
+|:---:|:---:|:---:|
+| Her oturum bir sohbet | Konuşarak anlat | Canlı izle |
+| <img src="docs/images/chat.png" width="220" alt="Claude üç taslak gösterip hangisini kullanacağını soruyor"> | <img src="docs/images/question.png" width="220" alt="Claude bir tabloyu silmeden önce soruyor"> | <img src="docs/images/new-chat.png" width="220" alt="Proje, model ve izin seçerek yeni sohbet başlatma"> |
+| Bak ve seç | Face ID ile onayla | Yeni oturum başlat |
+
+## Neler yapar
+
+- **Seni arar:** karar sana aitse, bir izin ya da plan bekliyorsa, Claude bir şeyi göndermeden, yayınlamadan ya da silmeden önce.
+- **Normal konuşmanı anlar.** Evet ya da hayır diyebilir, soru sorabilir, yeni bir iş verebilirsin. Sen de Claude'u arayabilirsin.
+- **Yapılanı canlı gösterir.** Aramada "ekranı göster" de; oturumun yaptığı iOS Simulator uygulaması, web sayfası ya da tarayıcı oyunu telefonuna gelir, konuşmaya devam edersin.
+- **Sesinle yönetirsin.** "Ayarlara git" dersen ekran oynar. "Buraya arama kutusu ekle" dersen Claude işe başlar, yeni hâli aynı görüntüye gelir. Silen, ödeyen, gönderen, yayınlayan ve giriş yapan düğmelere basmadan önce sana sorar.
+- **Simülatör iznini telefondan verirsin.** Bir evet, o sohbet bitene kadar o simülatör için geçerlidir. Claude uygulamasının diğer kartları yalnızca Mac'te cevaplanır; onlar için telefonun çalar, istersen "Onsuz devam et" dersin.
+- **Her oturumu sohbet olarak gösterir.** Yazılar, fotoğraflar, videolar, dosyalar, sesli mesajlar, Claude'un o an ne yaptığı, projenin git durumu ve Claude planının ne kadarının kullanıldığı.
+- **Telefondan yeni oturum başlatır.** Projeyi, modeli, eforu ve izinleri sen seçersin.
+- **Seninle istediğin gibi konuşur:** samimi, konuşkan, kısa ve net ya da resmî.
 
 Üç parçayı da kendin çalıştırırsın: Mac'inde bir servis, sunucunda küçük bir aktarıcı ve Xcode ile derlediğin iPhone uygulaması. Mesajlar uçtan uca şifrelidir, sesin Mac'inde yazıya dökülür. Uygulama Türkçe ve İngilizce konuşur, iPhone'unun dilini izler.
 
@@ -66,6 +81,7 @@ Aramalarda daha doğal Türkçe sesler için `era voice install` (yaklaşık 1,3
 - Claude'un seni araması bir kuraldır, kilit değildir. Onaysız asla olmaması gerekenler için Claude Code'un izin kurallarını (`ask` ya da `deny`) ayrıca kullan.
 - Telefondan açılan yeni sohbet "Hiç sorma" ayarıyla başlar: Claude komutları izin istemeden çalıştırır. Başlatmadan önce değiştirebilirsin.
 - Sesli onayda sesin sana ait olduğu denetlenmez.
+- Canlı görüntü yalnızca simülatörleri ve bu Mac'in kendi sunduğu sayfaları gösterir, Mac'inin ekranını değil. Sayfalar için Mac'te Google Chrome gerekir. Mac uygulamaları gösterilemez. Bir dakika 11 MB'a kadar mobil veri harcayabilir.
 - Cevapların yorumlanması Claude hesabının kullanımından harcar.
 
 Sınırların ve gizliliğin tamamı [README.md](README.md), komutlar ve kullanım [docs/USAGE.md](docs/USAGE.md) içinde (İngilizce). Bir sorun olursa önce `era doctor` yaz. Sorularını ve önerilerini Türkçe de açabilirsin.

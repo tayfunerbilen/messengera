@@ -28,9 +28,17 @@ final class DemoFilm: @unchecked Sendable {
     private var session: VTCompressionSession?
     private var count = 0
 
+    /// In the simulator the encoder is that of the Mac, and the one in its chip can bring down the whole system, see `SafeEncoder` in the service.
+    private static var encoder: CFDictionary? {
+        #if targetEnvironment(simulator)
+        if #available(iOS 17.4, *) { return [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: false] as CFDictionary }
+        #endif
+        return nil
+    }
+
     init(isWide: Bool) {
         size = isWide ? CGSize(width: 1280, height: 592) : CGSize(width: 592, height: 1280)
-        VTCompressionSessionCreate(allocator: nil, width: Int32(size.width), height: Int32(size.height), codecType: kCMVideoCodecType_H264, encoderSpecification: nil, imageBufferAttributes: nil,
+        VTCompressionSessionCreate(allocator: nil, width: Int32(size.width), height: Int32(size.height), codecType: kCMVideoCodecType_H264, encoderSpecification: Self.encoder, imageBufferAttributes: nil,
                                    compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
         guard let session else { return }
         for (key, value) in [(kVTCompressionPropertyKey_RealTime, true), (kVTCompressionPropertyKey_AllowFrameReordering, false), (kVTCompressionPropertyKey_AverageBitRate, 1_200_000),

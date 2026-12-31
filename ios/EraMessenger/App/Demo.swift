@@ -198,7 +198,12 @@ enum Demo {
                 question.attachments = []
                 question.actionHash = question.computeActionHash()
                 m.store.update { $0.apply(.request(question)) }
-            } else { question = form }
+            } else {
+                question = form
+                question.sessionName = tx("Delivery app", tr: "Teslimat uygulaması")
+                let name = question.sessionName
+                m.store.update { if var i = $0.sessions[form.sessionId] { i.name = name; $0.apply(.session(i)) } }
+            }
             func live(_ number: Int, _ state: CallLive.State) -> CallLive {
                 CallLive(callId: "demo", number: number, state: state, stream: "demo", source: LiveSource(kind: .simulator, name: tx("Deliveries", tr: "Teslimatlar")))
             }

@@ -24,6 +24,7 @@ take() {
 
 take chats chats
 take call call
+take live call-live
 take chat thread
 take new-chat new-chat-typed
 take settings settings -voice.id mac:en-phonon-harper

@@ -16,6 +16,7 @@ Optional tools:
 
 - `brew install ffmpeg`, so that Claude can send you webm, mkv, avi and ogg files.
 - `brew install uv`, for the natural voices.
+- Google Chrome, to see web pages and browser games live in a call. Simulators do not need it.
 
 ## 1. Get the code
 

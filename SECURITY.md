@@ -15,6 +15,7 @@ Only the newest version on the `main` branch gets fixes.
 - **Approvals by tap.** The Mac accepts a decision only if it is signed by the paired phone, for exactly this request. Approving something dangerous needs the key that Face ID or Touch ID opens.
 - **Approvals by voice.** Silence, hanging up, unclear words and lost connections are never an approval. For something dangerous, the user must have heard what will happen and then say a clear "yes".
 - **Files.** Keys, certificates, `.env` files and folders with logins are not sent to the phone. Secrets that Messengera recognises are blacked out in what it shows. This works by patterns, so it can miss some.
+- **Live pictures.** Only the simulator or the local page of the session you talk to is shown, never the whole screen, another app or your own browser. The pictures are encrypted like everything else, and the relay does not store them. Buttons that Messengera takes for deleting, paying, sending, publishing or signing in are pressed only after your yes. What you type into a password field by voice is kept out of the chat and the log.
 - **Data on the Mac.** `~/.era` can be read only by your user account. The socket of the service is in it.
 
 ## What it does not protect
@@ -24,7 +25,7 @@ Only the newest version on the `main` branch gets fixes.
 - **Recorded traffic after a stolen key.** There is one root key per pairing and no forward secrecy. Whoever has the key and the recorded envelopes can read them. `era pair` makes a new key.
 - **A stranger who answers your phone.** Nobody checks whose voice says "yes".
 - **Claude itself.** Calling you before a risky action is a rule that Claude follows, not a barrier. A page or a file that Claude reads could try to talk it out of the rule. For things that must not happen, use the permission rules of Claude Code.
-- **Actions that look harmless.** The risk level comes from words and commands. A script with an innocent name can do anything.
+- **Actions that look harmless.** The risk level comes from words and commands, and for a button on the shown screen from its name and its surroundings. A script with an innocent name can do anything.
 - **What others see around the content.** The relay sees when and how much is sent, the addresses of both devices and which one is online. Apple sees that a push was sent to your phone.
 - **A relay that is out of order.** It can delay or drop messages. It cannot approve anything.
 

@@ -1,6 +1,6 @@
 // Puts screenshots into the frame of an iPhone and draws the banner of the README. Run from ios/, with a folder that holds the screenshots of an iPhone 17 Pro:
 //   swift Tools/make-pictures.swift <folder> ../docs/images
-// The folder needs chats, call, chat, new-chat, settings and question as .png. How they are taken: Tools/screenshots.sh
+// The folder needs chats, call, live, chat, new-chat, settings and question as .png. How they are taken: Tools/screenshots.sh
 import AppKit
 import SwiftUI
 
@@ -71,7 +71,7 @@ func phone(_ name: String, in c: CGContext, at origin: CGPoint, width: CGFloat) 
 }
 
 let width: CGFloat = 780, height = (width * phone.height / phone.width).rounded()
-for name in ["chats", "call", "chat", "new-chat", "settings", "question"] {
+for name in ["chats", "call", "live", "chat", "new-chat", "settings", "question"] {
     save(draw(Int(width), Int(height)) { phone(name, in: $0, at: .zero, width: width) }, name)
 }
 
@@ -96,7 +96,7 @@ save(draw(1600, 800, isOpaque: true) { c in
     c.restoreGState()
     write("Messengera", 84, .bold, color(0x0B1B33), in: CGRect(x: 96, y: 350, width: 620, height: 124), spacing: -2, c)
     write("Your iPhone rings\nwhen Claude Code needs you.", 37, .medium, color(0x24426E), in: CGRect(x: 100, y: 220, width: 560, height: 120), c)
-    let all: [(String, CGFloat, CGFloat, CGFloat)] = [("chats", 680, -120, 300), ("chat", 1250, -120, 300), ("call", 949, -60, 332)]
+    let all: [(String, CGFloat, CGFloat, CGFloat)] = [("chats", 680, -120, 300), ("live", 1250, -120, 300), ("call", 949, -60, 332)]
     for (name, x, y, w) in all {
         let size = CGSize(width: w, height: w * phone.height / phone.width)
         c.saveGState()
