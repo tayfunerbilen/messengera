@@ -8,7 +8,7 @@ import UIKit
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
 /// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-typed, new-chat-projects, new-chat-model, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, manner, search, refused,
-/// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
+/// those of LiveDemo, those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
 enum Demo {
     static func usage(isHigh: Bool) -> UsageReport {
@@ -60,7 +60,7 @@ enum Demo {
         let (state, requests) = content(), isRefused = screen.hasSuffix("refused") && !screen.hasPrefix("failure-")
         let link = connection(of: screen)
         let m = AppModel(useCallKit: false, demo: screen == "empty" ? ChatState(macName: state.macName) : screen == "loading" ? ChatState() : state, demoImages: { try await blob($0) },
-                         permissions: Permissions(microphone: isRefused || screen == "settings-off" ? .denied : .granted, notifications: screen == "settings-off" ? .denied : .granted), demoStatus: link?.status ?? (isRefused ? .refused : ["offline", "call-connecting", "loading"].contains(screen) ? .connecting : .connected), demoIsMacOnline: link?.isMacOnline ?? !["mac-offline", "mac-away"].contains(screen), demoHasNetwork: link?.hasNetwork ?? true)
+                         permissions: Permissions(microphone: isRefused || screen == "settings-off" ? .denied : .granted, notifications: screen == "settings-off" ? .denied : .granted), demoStatus: link?.status ?? (isRefused ? .refused : ["offline", "call-connecting", "loading"].contains(screen) ? .connecting : .connected), demoIsMacOnline: link?.isMacOnline ?? !["mac-offline", "mac-away"].contains(screen), demoHasNetwork: link?.hasNetwork ?? true, liveLine: liveLine)
         let pairing = Pairing(config: RelayConfig(relay: "https://relay.example", room: "demo", token: "", rootKey: ""), macName: "MacBook Pro")
         let isPairing = ["pairing", "paste", "scanner"].contains { screen.hasPrefix($0) } && screen != "pairing-refused"
         m.demo(pairing: isPairing ? nil : pairing, callRequest: nil)
@@ -192,6 +192,38 @@ enum Demo {
             call(question, .screen, .screenApproval)
         case "call-headphones": call(form, .listening, route: .external("AirPods Pro"))
         case "call-car": call(form, .speaking, route: .external(tx("Car", tr: "Araba"), isCar: true))
+        case _ where screen.hasPrefix("call-live"):
+            var question = design
+            if screen == "call-live-question" {
+                question.attachments = []
+                question.actionHash = question.computeActionHash()
+                m.store.update { $0.apply(.request(question)) }
+            } else { question = form }
+            func live(_ number: Int, _ state: CallLive.State) -> CallLive {
+                CallLive(callId: "demo", number: number, state: state, stream: "demo", source: LiveSource(kind: .simulator, name: tx("Deliveries", tr: "Teslimatlar")))
+            }
+            let isVoice = ["call-live-off", "call-live-switch", "call-live-offer"].contains(screen)
+            call(question, .listening, route: isVoice ? .earpiece : .speaker) {
+                if !["call-live-switch", "call-live-offer"].contains(screen) { $0.live = live(1, isVoice ? .off : .on) }
+            }
+            if screen == "call-live-switch" {
+                Task {
+                    for (n, state) in [CallLive.State.on, .off].enumerated() {
+                        try? await Task.sleep(for: .seconds(4))
+                        m.calls.receive(.callLive(live(n + 1, state)))
+                    }
+                }
+            }
+            if screen == "call-live-offer" {
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    m.calls.receive(.callLive(live(1, .off)))
+                    try? await Task.sleep(for: .seconds(4))
+                    m.calls.showLive(true)
+                    try? await Task.sleep(for: .seconds(4))
+                    m.calls.receive(.callLive(live(2, .on)))
+                }
+            }
         case "in-call-chat":
             call(form, .listening)
             m.showChatDuringCall()

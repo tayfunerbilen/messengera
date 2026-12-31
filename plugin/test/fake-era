@@ -176,6 +176,10 @@ def main():
             fail(" ".join(f"{r['file']}: {r['reason']}" for r in refused))
         log("files-result", {"files": data["files"], "refused": refused})
         return {"messageIds": [str(uuid.uuid4()) for _ in range(0, taken, 10)], "refused": refused}
+    if command == "live":
+        if script().get("old"):
+            fail("Bilinmeyen komut: plugin.live")
+        return {"state": "ready", "name": data["simulators"][-1], "isPossible": True}
     if command == "ack":
         if (data["delivered"] or data.get("reason")) and os.path.exists(path("inbox", data["messageId"] + ".json")):
             os.remove(path("inbox", data["messageId"] + ".json"))

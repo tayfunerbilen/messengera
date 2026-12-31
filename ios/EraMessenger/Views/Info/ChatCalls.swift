@@ -13,7 +13,7 @@ struct ChatCallsView: View {
                 Label {
                     Text(verbatim: row.count > 1 ? "\(row.call.detail) (\(row.count))" : row.call.detail)
                 } icon: {
-                    Image(systemName: row.call.isOutgoing ? "phone.arrow.up.right" : "phone.arrow.down.left")
+                    Image(systemName: row.call.symbol)
                 }
                 .foregroundStyle(row.call.isMissed ? Color.danger : Color(.label))
             }

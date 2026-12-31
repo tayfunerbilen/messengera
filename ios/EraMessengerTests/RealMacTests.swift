@@ -32,7 +32,7 @@ struct RealMacTests {
         func think() {}
         func stopThinking() {}
         func hint(_ hint: CallHint) {}
-        func listen(noSpeechSeconds: Double, live: CallTurn?) {
+        func listen(noSpeechSeconds: Double, isQuiet: Bool, live: CallTurn?) {
             Task { @MainActor in
                 guard !wavs.isEmpty else { return }
                 let w = wavs.removeFirst()

@@ -13,7 +13,7 @@ struct CallView: View {
             GeometryReader { window in
                 if let scene = CallScene(model, lastPictures: lastPictures) {
                     CallScreen(scene: scene, insets: safe.safeAreaInsets,
-                               layout: CallLayout(window: window.size, insets: safe.safeAreaInsets, fold: window.fold, hasPictures: !scene.pictures.isEmpty))
+                               layout: CallLayout(window: window.size, insets: safe.safeAreaInsets, fold: window.fold, hasPictures: scene.showsPicture))
                         .onChange(of: scene.pictures, initial: true) { if scene.call != nil { lastPictures = scene.pictures } }
                         .modifier(CallFeedback(scene: scene))
                 }
@@ -37,7 +37,12 @@ struct CallScene: Equatable {
     var name: String
     var note = CallNote()
     var pictures: [Attachment] = []
+    /// The Mac shows something live, or is about to. It takes the place of the pictures.
+    var hasLive = false
+    /// The Mac has something to show, so there is a button for it.
+    var offersLive = false
 
+    var showsPicture: Bool { hasLive || !pictures.isEmpty }
     var isUnreachable: Bool { stage == .ended(.unreachable) }
     var isInTrouble: Bool { call == nil || stage == .reconnecting }
 
@@ -50,9 +55,14 @@ struct CallScene: Equatable {
         if let call {
             let card = model.callRequestId.flatMap { model.store.card($0) }
             note = CallNote(call: call, card: card)
-            pictures = card?.request.attachments.filter { $0.kind == .image } ?? []
+            // It rang with a picture, and the question has none: then it is a live one.
+            let rung = model.store.card(ring.requestId)
+            offersLive = call.live != nil || ring.hasImages && (ring.requestId.isEmpty || rung?.request.attachments.contains { $0.kind == .image } == false)
+            hasLive = offersLive && model.calls.live != nil
+            pictures = hasLive ? [] : card?.request.attachments.filter { $0.kind == .image } ?? []
         } else if !isUnreachable {
-            pictures = lastPictures
+            hasLive = model.calls.live?.size != nil
+            pictures = hasLive ? [] : lastPictures
         }
     }
 }
@@ -65,12 +75,24 @@ private struct CallScreen: View {
     let layout: CallLayout
     @State private var picture: String?
     @State private var showsControls = true
+    /// Between the name and the buttons.
+    @State private var room: CGRect?
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOver
 
     var body: some View {
-        let isOverPicture = !scene.pictures.isEmpty && layout.aside == nil
+        let isOverPicture = scene.showsPicture && layout.aside == nil, isFull = scene.hasLive && !showsControls && !isVoiceOver
         ZStack(alignment: .topLeading) {
-            CallBackground(isSpeaking: scene.stage == .talking(.speaking))
-            if !scene.pictures.isEmpty {
+            // Whatever leaves would otherwise fade out behind it.
+            CallBackground(isSpeaking: scene.stage == .talking(.speaking)).zIndex(-1)
+            if scene.hasLive {
+                Color.black.opacity(isFull ? 1 : 0).allowsHitTesting(false)
+                GeometryReader { window in
+                    if let live = model.calls.live, let place = isFull ? CGRect(origin: .zero, size: window.size) : layout.aside.map(inside) ?? room {
+                        LivePicture(player: live, isFull: isFull) { withAnimation(Motion.settle(reduceMotion)) { showsControls.toggle() } }.place(in: place)
+                    }
+                }
+                .transition(.opacity)
+            } else if !scene.pictures.isEmpty {
                 GeometryReader { window in
                     CallPictures(pictures: scene.pictures, current: $picture) { if isOverPicture { withAnimation(.fade) { showsControls.toggle() } } }
                         .overlay(alignment: .bottom) {
@@ -82,14 +104,19 @@ private struct CallScreen: View {
                 CallFace(scene: scene).padding(Space.xxl).place(in: aside)
             }
             if isOverPicture {
-                PictureControls(scene: scene, insets: insets, margin: layout.margin, picture: picture)
+                PictureControls(scene: scene, insets: insets, margin: layout.margin, picture: picture, room: $room)
                     .place(in: layout.column)
                     .modifier(Hideable(isHidden: !showsControls))
+                    .transition(.opacity)
             } else {
-                CallColumn(scene: scene, layout: layout, picture: picture).place(in: layout.column)
+                CallColumn(scene: scene, layout: layout, picture: picture).place(in: layout.column).modifier(Hideable(isHidden: isFull)).transition(.opacity)
             }
         }
-        .statusBarHidden(isOverPicture && !showsControls)
+        .coordinateSpace(.named("call"))
+        .statusBarHidden(isFull || isOverPicture && !showsControls)
+        .persistentSystemOverlays(isFull ? .hidden : .automatic)
+        .animation(.fade, value: scene.hasLive)
+        .animation(.fade, value: scene.offersLive)
         .animation(Motion.settle(reduceMotion), value: scene.note)
         .animation(.fade, value: scene.stage)
         .accessibilityElement(children: .contain)
@@ -98,8 +125,18 @@ private struct CallScreen: View {
         // Something new is asked or has happened.
         .onChange(of: scene.note) { showsControls = true }
         .onChange(of: scene.isInTrouble) { showsControls = true }
+        .onChange(of: scene.hasLive) { showsControls = true }
         .onChange(of: scene.pictures.map(\.id), initial: true) { show(scene.call?.imageNumber) }
+        #if DEBUG
+        .task { if await Demo.watch() { withAnimation(Motion.settle(reduceMotion)) { showsControls = false } } }
+        #endif
         .onChange(of: scene.call?.imageNumber) { _, number in if let number { withAnimation(Motion.settle(reduceMotion)) { show(number) } } }
+    }
+
+    /// The side of the picture, without what the edges of the phone cover.
+    private func inside(_ side: CGRect) -> CGRect {
+        let bottom = side.maxY < layout.column.minY ? Space.xl : max(insets.bottom, Space.xl), top = max(insets.top, Space.xl), leading = max(insets.leading, Space.xl)
+        return CGRect(x: side.minX + leading, y: side.minY + top, width: side.width - leading - Space.xl, height: side.height - top - bottom)
     }
 
     private func show(_ number: Int?) {
@@ -127,14 +164,14 @@ private struct CallColumn: View {
     /// The question that stands where the face would be.
     private var card: RequestCardModel? { scene.note.pictureChoice(picture, of: scene.pictures) == nil ? scene.note.card : nil }
     /// Then it is above the name, unless it has a side of its own.
-    private var hasSmallFace: Bool { card != nil && !layout.isLow && (layout.aside == nil || !scene.pictures.isEmpty) }
+    private var hasSmallFace: Bool { card != nil && !layout.isLow && (layout.aside == nil || scene.showsPicture) }
 
     var body: some View {
         VStack(spacing: Space.xl) {
             CallHeader(scene: scene, isSmall: layout.isLow, hasFace: hasSmallFace).padding(.top, hasSmallFace ? Space.m : 20)
             if let card {
                 CallDecision(card: card, session: scene.session).frame(maxHeight: .infinity, alignment: .top).transition(.opacity)
-            } else if layout.aside == nil || !scene.pictures.isEmpty {
+            } else if layout.aside == nil || scene.showsPicture {
                 CallFace(scene: scene).transition(.opacity)
             } else {
                 Spacer(minLength: 0)
@@ -234,7 +271,7 @@ private struct CallFeedback: ViewModifier {
                 if let text = CallStatus.text(new) { AccessibilityNotification.Announcement(text).post() }
             }
             .onChange(of: scene.call?.needsScreen == true && scene.note.card != nil) { _, isNeeded in if isNeeded { play(.warning) } }
-            .onChange(of: scene.call != nil && (scene.note.card != nil || !scene.pictures.isEmpty), initial: true) { _, isRead in
+            .onChange(of: scene.call != nil && (scene.note.card != nil || scene.showsPicture), initial: true) { _, isRead in
                 UIApplication.shared.isIdleTimerDisabled = isRead
             }
     }

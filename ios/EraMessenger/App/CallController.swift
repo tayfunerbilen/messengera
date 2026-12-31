@@ -27,6 +27,10 @@ final class CallController {
     /// Headphones or a car are there, so the user chooses from the list of the system.
     private(set) var hasOtherDevices = false
     let meter = LevelMeter()
+    /// The live picture, also while it is on its way. After the call its last picture stays as long as the screen.
+    private(set) var live: LivePlayer?
+    /// The user looks at the screen of the call. Without that no picture is fetched.
+    @ObservationIgnored var isWatched = false { didSet { if isWatched != oldValue { live?.isWatched = isWatched } } }
     /// The user answered or began a call, so its screen should open.
     @ObservationIgnored var onStarted: () -> Void = {}
     /// After every call, also those that never rang.
@@ -41,6 +45,11 @@ final class CallController {
     @ObservationIgnored private let link: RelayLink
     @ObservationIgnored private let audio: CallAudio
     @ObservationIgnored private let kit: CallKitAdapter?
+    @ObservationIgnored private let liveLine: (String) -> (any LiveLine)?
+    /// Whether the speaker is on because of the live picture. Nil until that is decided; false also when the user has touched it since.
+    @ObservationIgnored private var hasLiveSpeaker: Bool?
+    /// `route` is the one of this call.
+    @ObservationIgnored private var knowsRoute = false
     /// Sound from the Mac for the sentences of this call.
     @ObservationIgnored private var feeds: [(turn: Int, text: String, feed: SpeechFeed)] = []
     /// The newest sentence of the Mac, also after the call.
@@ -62,11 +71,13 @@ final class CallController {
 
     private static let finishedKey = "calls.finished", activeKey = "calls.active"
 
-    init(link: RelayLink, audio: CallAudio, kit: CallKitAdapter?, defaults: UserDefaults = .standard) {
+    /// `liveLine`: for the demo and for tests, which have no relay.
+    init(link: RelayLink, audio: CallAudio, kit: CallKitAdapter?, defaults: UserDefaults = .standard, liveLine: ((String) -> (any LiveLine)?)? = nil) {
         self.link = link
         self.audio = audio
         self.kit = kit
         self.defaults = defaults
+        self.liveLine = liveLine ?? { [weak link] in link?.liveLine($0) }
         machine = CallMachine(finished: defaults.stringArray(forKey: Self.finishedKey) ?? [])
         audio.onEvent = { [weak self] in self?.audioEvent($0) }
         kit?.onEvent = { [weak self] in self?.kitEvent($0) }
@@ -86,7 +97,13 @@ final class CallController {
     }
 
     func macReached() { run(.macReached) }
-    func forgetEnded() { ended = nil }
+    func forgetEnded() {
+        ended = nil
+        guard call == nil else { return }
+        // Without a screen this comes before `followLive`, and nobody else would close its line.
+        live?.stop()
+        live = nil
+    }
 
     func receive(_ message: Message) {
         switch message {
@@ -105,6 +122,7 @@ final class CallController {
         case .callHint(let h):
             if h.isComplete != nil { audio.hint(h) }
             if let answer, answer.has(h), let isReceived = h.isReceived { settle(answer, isReceived) }
+        case .callLive(let l): run(.live(l))
         case .callEnd(let e):
             let old = answer
             // What was said last goes out as a new matter: nobody listens along any more.
@@ -149,7 +167,11 @@ final class CallController {
         if let kit { kit.requestMute(id, muted) { [weak self] in self?.mute(muted) } } else { mute(muted) }
     }
 
-    func toggleSpeaker() { audio.setSpeaker(route != .speaker) }
+    func toggleSpeaker() {
+        if hasLiveSpeaker == true { hasLiveSpeaker = false }
+        audio.setSpeaker(route != .speaker)
+    }
+    func showLive(_ isOn: Bool) { run(.showLive(isOn)) }
     /// A tap on an empty place of the call screen cuts the voice short. The end of an answer is found by its pause.
     func interrupt() { if call?.phase == .speaking { run(.skipSpeech) } }
     func tapped() { run(.tapped) }
@@ -180,6 +202,7 @@ final class CallController {
             return
         }
         audio.configureSession(preferSpeaker: c.ring.hasImages)
+        knowsRoute = false
         run(event)
         onStarted()
         Task {
@@ -218,8 +241,14 @@ final class CallController {
         case .failed: run(.audioFailed)
         case .microphoneDenied: run(.microphoneDenied)
         case .route(let r, let others):
+            // Changed in the system's own screen of the call, or headphones were put on.
+            if route == .speaker, r != .speaker, hasLiveSpeaker == true { hasLiveSpeaker = false }
+            // The headphones are gone, so it is decided anew. Who chose the iPhone while they are there wants the ear.
+            if case .external = route, r == .earpiece, !others { hasLiveSpeaker = nil }
             route = r
             hasOtherDevices = others
+            knowsRoute = true
+            shareSpeaker()
             UIDevice.current.isProximityMonitoringEnabled = call?.isAnswered == true && r == .earpiece
         }
     }
@@ -236,6 +265,7 @@ final class CallController {
             onSay(s)
         }
         effects.forEach(perform)
+        followLive()
         if effects.contains(where: { if case .ended = $0 { true } else { false } }) {
             defaults.set(machine.finished, forKey: Self.finishedKey)
         }
@@ -290,6 +320,7 @@ final class CallController {
                     }
                     return
                 }
+            case .callShow: ttl = CallMachine.liveWait
             // With a call still on, this one turns away a second caller.
             case .callEnd where call == nil:
                 if let uploads {
@@ -315,9 +346,11 @@ final class CallController {
         case .ringBack: audio.ringBack()
         case .think: audio.think()
         case .stopThinking: audio.stopThinking()
-        case .listen(let seconds):
+        case .live(let id, let ring, let isOn):
+            kit?.update(id, caller: ring.callerName, sessionId: ring.sessionId, hasVideo: isOn || ring.hasImages)
+        case .listen(let seconds, let isQuiet):
             meter.reset()
-            audio.listen(noSpeechSeconds: seconds, live: liveTurn)
+            audio.listen(noSpeechSeconds: seconds, isQuiet: isQuiet, live: liveTurn)
         case .stopListening: audio.stopListening()
         case .upload(let callId, let turn, let wav, let ms):
             let interrupts = call?.isOnHold == true ? true : nil
@@ -349,6 +382,7 @@ final class CallController {
             UIDevice.current.isProximityMonitoringEnabled = false
             uploads = nil
             textTurn = 0
+            hasLiveSpeaker = nil
             // iOS may have ended the first one while the phone was ringing; without sound the app would now stop before the hang-up is out.
             holdBackground()
             // A long talk may still be on its way to the Mac. iOS gives about half a minute.
@@ -356,6 +390,39 @@ final class CallController {
             ended = EndedCall(summary)
             onEnded(summary)
         }
+    }
+
+    // MARK: Live picture
+
+    /// Nobody watches with the phone at the ear.
+    private func shareSpeaker() {
+        guard let call, knowsRoute else { return }
+        if call.isLive, hasLiveSpeaker == nil {
+            hasLiveSpeaker = route == .earpiece && !hasOtherDevices
+            if hasLiveSpeaker == true { audio.setSpeaker(true) }
+        // While the next picture is on its way, the sound does not jump to the ear and back.
+        } else if !call.wantsLive, hasLiveSpeaker != nil {
+            if hasLiveSpeaker == true { audio.setSpeaker(false) }
+            hasLiveSpeaker = nil
+        }
+    }
+
+    private func followLive() {
+        guard let call else {
+            live?.stop()
+            return
+        }
+        shareSpeaker()
+        guard call.wantsLive, call.isAnswered else {
+            live?.stop()
+            if live != nil { live = nil }
+            return
+        }
+        if live == nil {
+            live = LivePlayer(of: call.live?.source) { [weak self] in self?.showLive(false) }
+            live?.isWatched = isWatched
+        }
+        if let l = call.live, l.state == .on, let stream = l.stream { live?.show(stream, of: l.source) { liveLine(stream) } }
     }
 
     /// The Mac's sentences come with their sound; the phone's own ones were recorded with the same voice.
@@ -507,6 +574,7 @@ extension CallController {
         machine.show(c)
         call = c
         self.route = route
+        followLive()
         if case .external = route { hasOtherDevices = true }
         levels.forEach(meter.add)
         meter.voice = 0.6

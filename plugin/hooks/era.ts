@@ -36,6 +36,8 @@ export type Draft = {
   risk?: 'low' | 'medium' | 'high'
   /** Words for the yes button. The service leaves it out for high risk and for choices. */
   yesLabel?: string
+  /** It is about something to look at live. An older service rings all the same. */
+  live?: boolean
 }
 
 /** `at`: when it was written, if the service says so. */
@@ -80,6 +82,14 @@ export type Commands = {
   files: [{ sessionId: string; cwd: string; files: string[]; text?: string; isHere: boolean }, { messageIds: string[]; refused: RefusedFile[] }]
   /** Loads the plugins of a session anew that the service itself runs. An older service does not know it. */
   reload: [{ sessionId: string }, { isTaken: boolean }]
+  /**
+   * What the session builds and the user can see live in a call. `simulators`: ids or names, the newest last. An older service does not know it.
+   * `off`: it is noted, but switched off. `ambiguous`: several have this name. `isPossible`: the phone and this Mac can show it.
+   */
+  live: [
+    { sessionId: string; cwd: string; simulators: string[]; app?: string; isSure: boolean },
+    { state: 'ready' | 'off' | 'unknown' | 'ambiguous' | 'noTools'; name?: string; isPossible: boolean },
+  ]
   /** `delivered: true`: Claude has read it. */
   ack: [{ messageId: string; delivered: boolean; reason?: 'refused' }, object]
 }
@@ -143,7 +153,7 @@ function refusal(stdout: string): string | undefined {
 }
 
 /** Nothing in a hook waits for these, and a slow service must not keep a finished turn open. */
-const IN_BACKGROUND = ['activity', 'message', 'ack', 'tuning', 'usage']
+const IN_BACKGROUND = ['activity', 'message', 'ack', 'tuning', 'usage', 'live']
 const TIMEOUT_MS = 20_000
 
 /** `runLong` for a command that should be short. */

@@ -1,0 +1,50 @@
+import type { Commands } from './era'
+
+type Input = Record<string, unknown>
+
+/** A simulator that this session has touched. `isSure`: something was started on it, not only built for it. */
+export type Seen = Pick<Commands['live'][0], 'simulators' | 'app' | 'isSure'>
+
+const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+const bare = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2')
+
+const UUIDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi
+const BUNDLE_ID = /^[\w-]+(\.[\w-]+)+$/
+const WORD = String.raw`"[^"\n]*"|'[^'\n]*'|[^\s;&|"']+`
+const SIMCTL = new RegExp(String.raw`\bsimctl\s+(boot|install|launch)\s+(?:--?\S+\s+)*(${WORD})(?:[ \t]+(${WORD}))?`, 'g')
+const DESTINATION = new RegExp(String.raw`\s-destination[\s=]+(${WORD})`, 'g')
+
+/** `SIM=… ; xcrun simctl boot $SIM`: Claude likes to write it so. */
+function resolved(command: string) {
+  const known = new Map([...command.matchAll(new RegExp(String.raw`(?:^|[\s;&(])([A-Za-z_]\w*)=(${WORD})`, 'g'))].map(([, name, value]) => [name, bare(value ?? '')]))
+  return command.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (all, name: string) => known.get(name) ?? all)
+}
+
+function seenInCommand(given: string): Seen | undefined {
+  const command = resolved(given)
+  const started = [...command.matchAll(SIMCTL)].map(([, action, device, app]) => ({ device: bare(device ?? ''), app: action === 'launch' ? bare(app ?? '') : '' })).filter(({ device }) => !device.includes('$'))
+  const last = started.at(-1)
+  if (last) return { simulators: started.map(({ device }) => device), isSure: true, ...(BUNDLE_ID.test(last.app) && { app: last.app }) }
+  if (!/\bxcodebuild\b/.test(command) || /\btest(-without-building)?\b/.test(command)) return undefined
+  const built = [...command.matchAll(DESTINATION)].flatMap(([, place]) => {
+    const parts = new Map(bare(place ?? '').split(',').map(part => [part.split('=')[0]?.trim(), part.slice(part.indexOf('=') + 1).trim()]))
+    const isOther = parts.has('platform') && !/simulator/i.test(parts.get('platform') ?? '')
+    const device = parts.get('id') ?? parts.get('name')
+    return isOther || !device || device.includes('$') ? [] : [device]
+  })
+  return built.length > 0 ? { simulators: built, isSure: false } : undefined
+}
+
+/** What a finished tool call tells about the simulator that the session works with. Undefined when it is not plain: another session's must never be taken for it. */
+export function seenIn(tool: string, input: Input, response: unknown): Seen | undefined {
+  if (tool === 'Bash') return /simctl|xcodebuild/.test(text(input.command)) ? seenInCommand(text(input.command)) : undefined
+  if (!/^mcp__.*simulator.*__control$/i.test(tool) || !['attach', 'launch'].includes(text(input.action))) return undefined
+  let device = text(input.device) || text(input.udid)
+  if (!device) {
+    const named = new Set((JSON.stringify(response ?? '').match(UUIDS) ?? []).map(id => id.toUpperCase()))
+    if (named.size !== 1) return undefined
+    device = [...named][0] ?? ''
+  }
+  const app = text(input.bundle_id)
+  return { simulators: [device], isSure: true, ...(app && { app }) }
+}

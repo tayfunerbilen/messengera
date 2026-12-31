@@ -211,6 +211,8 @@ public struct CLI: Sendable {
             case "message": try message(rest)
             case "test-call": return try testCall(rest)
             case "logs": try logs(rest)
+            case "live-helper": return await LiveWorker.run()
+            case "dev-live": return try await DevLive.run(rest)
             case "dev-look": try devLook(rest)
             case "dev-phone": return try await DevPhone.run(rest)
             default:
@@ -245,13 +247,13 @@ public struct CLI: Sendable {
             Terminal.out(String(decoding: (try? EraJSON.encode(["error": message])) ?? Data("{}".utf8), as: UTF8.self))
             return code
         }
-        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack", "reload", "starts", "tuning", "usage"].contains(args[0]) else {
-            return fail(tx("Usage: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts", tr: "Kullanım: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts"), Code.error)
+        guard args.count == 1, ["session", "activity", "request", "wait", "cancel", "inbox", "message", "files", "ack", "reload", "starts", "tuning", "usage", "live"].contains(args[0]) else {
+            return fail(tx("Usage: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts|live", tr: "Kullanım: era plugin session|activity|request|wait|cancel|inbox|message|files|ack|reload|starts|live"), Code.error)
         }
         guard var input = try? EraJSON.decode(JSONValue.self, from: FileHandle.standardInput.readDataToEndOfFile()), case .object = input else {
             return fail(tx("The input isn't a valid JSON object.", tr: "Girdi geçerli bir JSON nesnesi değil."), Code.error)
         }
-        let watch = exitWithParent()
+        let watch = Self.exitWithParent()
         defer { watch?.cancel() }
         do {
             // The plugin cannot know which process it runs in. We are a child of it.
@@ -289,7 +291,7 @@ public struct CLI: Sendable {
     }
 
     /// Without Claude Code nobody reads the answer, but the service would take this waiting process for a live session.
-    private func exitWithParent() -> (any DispatchSourceProcess)? {
+    static func exitWithParent() -> (any DispatchSourceProcess)? {
         let parent = getppid()
         guard parent > 1 else { return nil }
         let d = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())

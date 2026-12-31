@@ -1,0 +1,412 @@
+import CryptoKit
+import Foundation
+
+/// What the Mac shows live in a call.
+public struct LiveSource: Codable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable {
+        case simulator, browser, app
+        /// A moving picture without content, to try the connection.
+        case test
+    }
+    public var kind: Kind
+    /// What it is called on the call screen: the app, or the device.
+    public var name: String
+    public init(kind: Kind, name: String) { self.kind = kind; self.name = name }
+}
+
+/// Mac to phone: the live picture of a call. The newest one counts.
+public struct CallLive: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// The phone opens its live socket for `stream` and waits for the first frame.
+        case on
+        case off
+        /// It was wanted and cannot be shown. What the user should know about it is said by voice.
+        case failed
+    }
+    public var callId: String
+    /// Rises with every message of this kind in a call. Whatever is not above the last one is old.
+    public var number: Int
+    public var state: State
+    /// Names the stream; its frames can only be opened with this. New with every start.
+    public var stream: String?
+    public var source: LiveSource?
+    public init(callId: String, number: Int, state: State, stream: String? = nil, source: LiveSource? = nil) {
+        self.callId = callId; self.number = number; self.state = state; self.stream = stream; self.source = source
+    }
+}
+
+/// Phone to Mac: the user pressed the button for the live picture.
+public struct CallShow: Codable, Sendable, Hashable {
+    public var callId: String
+    public var isWanted: Bool
+    public init(callId: String, isWanted: Bool) { self.callId = callId; self.isWanted = isWanted }
+}
+
+public enum LiveError: Error, Sendable, Equatable { case badFrame, old, tooLarge }
+
+/// Seals the frames of one stream. On the wire: flags (1 byte), number (8 bytes, big endian), then nonce, ciphertext and tag of ChaCha20-Poly1305.
+/// The relay reads nothing but the first bit of the flags.
+public struct LiveCipher: Sendable {
+    /// So many bytes the relay takes at once.
+    public static let maxFrame = 512 * 1024
+    static let head = 9
+    private let stream: String
+    private let role: Role
+    private let macKey: SymmetricKey
+    private let phoneKey: SymmetricKey
+    private var sent: UInt64 = 0
+    private var received: UInt64 = 0
+
+    /// `key`: from `SecureChannel.liveKey`.
+    public init(key: Data, stream: String, role: Role) throws {
+        guard key.count == 32 else { throw EraError.badKey }
+        let root = SymmetricKey(data: key)
+        func derive(_ info: String) -> SymmetricKey {
+            HKDF<SHA256>.deriveKey(inputKeyMaterial: root, salt: Data(stream.utf8), info: Data("era1 live \(info)".utf8), outputByteCount: 32)
+        }
+        self.stream = stream; self.role = role
+        macKey = derive("mac to phone"); phoneKey = derive("phone to mac")
+        // A phone may open the same stream anew, and must not look like an old one to the Mac then.
+        if role == .phone { sent = UInt64(Millis.now) * 1000 }
+    }
+
+    private func aad(_ head: Data, _ from: Role) -> Data { Data("era1|live|\(stream)|\(from.rawValue)|".utf8) + head }
+
+    /// The number of the frame, and what goes to the relay.
+    public mutating func seal(_ packet: LivePacket) throws -> (number: UInt64, data: Data) {
+        sent += 1
+        var head = Data([packet.isKey ? 1 : 0])
+        withUnsafeBytes(of: sent.bigEndian) { head.append(contentsOf: $0) }
+        let box = try ChaChaPoly.seal(packet.data, using: role == .mac ? macKey : phoneKey, authenticating: aad(head, role)).combined
+        guard head.count + box.count <= Self.maxFrame else { throw LiveError.tooLarge }
+        return (sent, head + box)
+    }
+
+    /// Takes only numbers above the last one.
+    public mutating func open(_ data: Data) throws -> (number: UInt64, packet: LivePacket) {
+        let data = Data(data)
+        guard data.count > Self.head + 28 else { throw LiveError.badFrame }
+        let head = data.prefix(Self.head), number = head.dropFirst().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        guard number > received else { throw LiveError.old }
+        guard let box = try? ChaChaPoly.SealedBox(combined: data.dropFirst(Self.head)),
+              let plain = try? ChaChaPoly.open(box, using: role == .mac ? phoneKey : macKey, authenticating: aad(head, role.peer)) else { throw LiveError.badFrame }
+        guard let packet = LivePacket(plain) else { throw LiveError.badFrame }
+        received = number
+        return (number, packet)
+    }
+}
+
+public extension SecureChannel {
+    /// The key for the live pictures of this pairing. The process that captures gets only this one.
+    var liveKey: Data { key(for: "live") }
+}
+
+/// What is inside a frame.
+public enum LivePacket: Sendable, Hashable {
+    /// Mac: H.264 with four length bytes in front of every unit. `sets`: SPS and PPS, only with a key frame. `at`: milliseconds on the clock of the Mac.
+    case video(Data, sets: [Data], at: UInt64)
+    /// Phone: everything up to this number has arrived. `isBroken`: nothing can be decoded before the next key frame.
+    case seen(UInt64, isBroken: Bool)
+
+    var isKey: Bool { if case .video(_, let sets, _) = self { !sets.isEmpty } else { false } }
+
+    var data: Data {
+        var d = Data()
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) } }
+        switch self {
+        case .video(let units, let sets, let at):
+            put(UInt8(1)); put(at); put(UInt8(sets.count))
+            for s in sets { put(UInt16(s.count)); d.append(s) }
+            d.append(units)
+        case .seen(let number, let isBroken):
+            put(UInt8(2)); put(number); put(UInt8(isBroken ? 1 : 0))
+        }
+        return d
+    }
+
+    init?(_ data: Data) {
+        var rest = data[...]
+        func take<T: FixedWidthInteger>(_: T.Type) -> T? {
+            let n = MemoryLayout<T>.size
+            guard rest.count >= n else { return nil }
+            defer { rest = rest.dropFirst(n) }
+            return rest.prefix(n).reduce(T(0)) { ($0 << (n > 1 ? 8 : 0)) | T(truncatingIfNeeded: $1) }
+        }
+        switch take(UInt8.self) {
+        case 1:
+            guard let at = take(UInt64.self), let count = take(UInt8.self) else { return nil }
+            var sets: [Data] = []
+            for _ in 0..<count {
+                guard let n = take(UInt16.self), rest.count >= Int(n) else { return nil }
+                sets.append(Data(rest.prefix(Int(n))))
+                rest = rest.dropFirst(Int(n))
+            }
+            self = .video(Data(rest), sets: sets, at: at)
+        case 2:
+            guard let number = take(UInt64.self), let broken = take(UInt8.self) else { return nil }
+            self = .seen(number, isBroken: broken != 0)
+        default: return nil
+        }
+    }
+}
+
+/// Decides on the Mac when the next picture may be captured, and how many bits it may have. Voice goes over the same line, so pictures never queue up:
+/// one that would have to wait is left out before it is encoded, and so nothing that later ones refer to is missing.
+public struct LivePacer: Sendable {
+    public static let bitrates = 250_000...1_500_000
+    /// What a line gets to begin with, and once it has carried a big picture well. More than this only while pictures really use it: a still screen says nothing about the line.
+    static let usual = 600_000
+    /// So much longer than the line needs anyway may a frame be on its way before the next one waits.
+    static let slack: UInt64 = 150
+    /// At least so many are on their way, or a far relay would allow only one per round trip.
+    static let least = 2
+    /// From so many bytes on, a frame that had the line to itself tells how fast that is.
+    static let big = 6_000
+    /// Nothing was confirmed for so long: the phone has gone, or the line has.
+    public static let silence: UInt64 = 5_000
+
+    public private(set) var bitrate = usual
+    /// The shortest way there and back in the last 10 to 20 s: the way itself can get longer, for example in another cell.
+    public private(set) var trip: UInt64?
+    private var lowest: (ever: UInt64, now: UInt64, before: UInt64, since: UInt64)?
+    private var waiting: [(number: UInt64, bytes: Int, at: UInt64, isAlone: Bool)] = []
+    private var sentAt: UInt64 = 0, changedAt: UInt64 = 0
+    /// A big frame that had the line to itself, and how long it took.
+    private var probe: (bytes: Int, took: UInt64)?
+    private var lateSince: UInt64?
+    /// Since when all is well, and what has arrived since then.
+    private var calm: (since: UInt64, frames: Int, bytes: Int)?
+
+    public init() {}
+
+    /// Frames per second at most. Below this many bits, sharp pictures matter more than many.
+    public var fps: Int { bitrate < 500_000 ? 15 : 30 }
+
+    /// The bitrate that the size of a new picture goes by. Nobody knows yet what a new line can carry, so its first picture is a small one.
+    public var sizing: Int { trip == nil ? Self.bitrates.lowerBound : bitrate }
+
+    private var bitsUnderWay: Int { waiting.reduce(0) { $0 + $1.bytes } * 8 }
+
+    public func maySend(now: UInt64) -> Bool {
+        guard let first = waiting.first else { return true }
+        let trip = trip ?? 100
+        // The first pictures of an animation would otherwise all be in the line before one of them is late.
+        guard bitsUnderWay <= bitrate / 1000 * Int(trip + Self.slack / 2) else { return false }
+        return waiting.count < Self.least || now &- first.at <= trip + Self.slack
+    }
+
+    /// Sending a still picture again can wait until next to nothing is under way.
+    public var maySharpen: Bool { bitsUnderWay <= bitrate / 10 }
+
+    /// The oldest frame has waited for its confirmation for too long.
+    public func isSilent(now: UInt64) -> Bool { waiting.first.map { now &- $0.at > Self.silence } ?? false }
+
+    public mutating func sent(_ number: UInt64, bytes: Int, now: UInt64) {
+        waiting.append((number, bytes, now, waiting.isEmpty && now &- sentAt >= 100))
+        sentAt = now
+    }
+
+    /// Returns whether `bitrate` is another one now.
+    @discardableResult
+    public mutating func seen(_ number: UInt64, now: UInt64) -> Bool {
+        guard let last = waiting.last(where: { $0.number <= number }) else { return false }
+        let old = bitrate, took = now &- last.at, isFirst = trip == nil
+        for f in waiting where f.number <= number { calm?.frames += 1; calm?.bytes += f.bytes }
+        waiting.removeAll { $0.number <= number }
+        let best = learn(took, now)
+        if last.isAlone, last.bytes >= Self.big { probe = (last.bytes, took) }
+        // How long the way itself is, the very first frame cannot tell.
+        if let p = probe, !isFirst {
+            probe = nil
+            let extra = p.took &- min(best, p.took), speed = p.bytes * 8_000 / Int(max(extra, 50))
+            // Less than that cannot be told from the way itself, and then the line is at least so fast.
+            if speed < bitrate ? extra > 50 : bitrate < Self.usual { set(min(speed, max(bitrate, Self.usual)), now) }
+        } else if took > best + Self.slack {
+            // One late frame is how mobile lines are. A queue stays, or is long at once.
+            let since = lateSince ?? now
+            lateSince = since
+            if now &- since >= 300 || took > best + 4 * Self.slack {
+                calm = nil
+                if now &- changedAt >= 500 { set(bitrate * 7 / 10, now) }
+            }
+            return bitrate != old
+        } else if took <= best + Self.slack / 2 {
+            let c = calm ?? (now, 0, 0), time = now &- c.since
+            calm = c
+            if time >= 3_000 {
+                // On few bits pictures are kept small, so there it is enough that they move.
+                if bitrate < Self.usual ? c.frames >= 30 : c.bytes * 8 >= bitrate / 2000 * Int(time) { set(bitrate * 5 / 4, now) }
+                calm = (now, 0, 0)
+            }
+        }
+        lateSince = nil
+        return bitrate != old
+    }
+
+    private mutating func learn(_ took: UInt64, _ now: UInt64) -> UInt64 {
+        var l = lowest ?? (took, took, took, now)
+        if now &- l.since >= 10_000 { (l.before, l.now, l.since) = (l.now, took, now) }
+        l.now = min(l.now, took); l.ever = min(l.ever, took)
+        lowest = l
+        // Not without a limit, or a queue that the pictures make themselves would pass for the way.
+        let best = min(l.now, l.before, l.ever + 300)
+        trip = best
+        return best
+    }
+
+    private mutating func set(_ value: Int, _ now: UInt64) {
+        bitrate = min(max(value, Self.bitrates.lowerBound), Self.bitrates.upperBound)
+        changedAt = now
+    }
+
+    /// Nothing comes through any more, so the line gets as little as possible.
+    public mutating func slow(now: UInt64) { set(Self.bitrates.lowerBound, now); calm = nil }
+
+    /// The connection is a new one: what was on its way is lost.
+    public mutating func reset() { waiting = []; trip = nil; lowest = nil; probe = nil; lateSince = nil; calm = nil }
+}
+
+/// The second connection to the relay, only for live pictures. Nothing is kept anywhere: what does not arrive is gone.
+public actor LiveSocket {
+    public enum Event: Sendable {
+        /// Whether the other device is on the line. The Mac begins with a key frame each time it comes.
+        case peer(Bool)
+        case packet(LivePacket, number: UInt64)
+        /// Lost, and being opened again.
+        case lost
+        /// It will not come back: an older relay without this route (404), a token that no longer counts (401),
+        /// or another socket of the same device that keeps the place (4000).
+        case refused(Int)
+    }
+
+    public struct Address: Codable, Sendable {
+        /// http(s) origin of the relay.
+        public var relay: String
+        public var room: String
+        public var token: String
+        public var key: Data
+        public var stream: String
+        public init(_ c: RelayConfig, stream: String) throws {
+            guard let root = Data(base64url: c.rootKey) else { throw EraError.badKey }
+            relay = c.relay; room = c.room; token = c.token; self.stream = stream
+            key = try SecureChannel(rootKey: root, room: c.room, role: .mac).liveKey
+        }
+    }
+
+    public nonisolated let events: AsyncStream<Event>
+    private let yield: AsyncStream<Event>.Continuation
+    private let address: Address
+    private var cipher: LiveCipher
+    private let session = URLSession(configuration: .ephemeral)
+    private var socket: URLSessionWebSocketTask?
+    private var loop: Task<Void, Never>?
+    private var hasPeer = false
+    private var isStopped = false
+    private var wasConnected = false
+    private var timesReplaced = 0
+    private var heardAt = ContinuousClock.now
+
+    public init(_ address: Address, role: Role) throws {
+        self.address = address
+        cipher = try LiveCipher(key: address.key, stream: address.stream, role: role)
+        (events, yield) = AsyncStream.makeStream(of: Event.self)
+    }
+
+    public func start() { if loop == nil, !isStopped { loop = Task { await self.run() } } }
+
+    /// Leaves the line until the next `start`. The numbers go on, or the other device would take everything after it for old.
+    public func pause() {
+        loop?.cancel()
+        loop = nil
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        hasPeer = false
+    }
+
+    /// For good.
+    public func stop() {
+        isStopped = true
+        loop?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        yield.finish()
+        session.invalidateAndCancel()
+    }
+
+    /// The number of the frame. Nil: it did not go out.
+    @discardableResult
+    public func send(_ packet: LivePacket) async -> UInt64? {
+        guard hasPeer, let socket, let f = try? cipher.seal(packet) else { return nil }
+        // Not awaited by whoever captures: the confirmation of the phone tells how the line is.
+        socket.send(.data(f.data)) { _ in }
+        return f.number
+    }
+
+    private func run() async {
+        var delay = 0.3
+        while !Task.isCancelled {
+            let began = Date(), refused = await connect()
+            if Task.isCancelled { return }
+            hasPeer = false
+            if let refused { yield.yield(.refused(refused)); return yield.finish() }
+            yield.yield(.lost)
+            if Date().timeIntervalSince(began) > 10 { delay = 0.3 }
+            try? await Task.sleep(for: .seconds(delay))
+            delay = min(delay * 2, 5)
+        }
+    }
+
+    private func heard() { heardAt = .now }
+
+    private func connect() async -> Int? {
+        guard var url = URLComponents(string: address.relay) else { return 400 }
+        url.scheme = url.scheme == "http" ? "ws" : "wss"
+        url.path = "/v1/rooms/\(address.room)/live"
+        guard let u = url.url else { return 400 }
+        var r = URLRequest(url: u)
+        r.timeoutInterval = 10
+        r.setValue("Bearer \(address.token)", forHTTPHeaderField: "Authorization")
+        let ws = session.webSocketTask(with: r)
+        ws.maximumMessageSize = LiveCipher.maxFrame
+        socket = ws
+        ws.resume()
+        heard()
+        let ping = Task {
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(5))
+                // On a slow line the answer to a ping stands behind pictures, so whatever comes counts.
+                if .now - heardAt > .seconds(9) { return ws.cancel(with: .abnormalClosure, reason: nil) }
+                ws.sendPing { e in if e == nil { Task { await self.heard() } } }
+            }
+        }
+        defer { ping.cancel(); ws.cancel(with: .goingAway, reason: nil) }
+        struct Frame: Decodable { var t: String; var peer: Bool }
+        do {
+            while !Task.isCancelled {
+                let message = try await ws.receive()
+                heard()
+                switch message {
+                case .string(let s):
+                    guard let f = try? EraJSON.decode(Frame.self, from: Data(s.utf8)), f.t == "live" else { continue }
+                    hasPeer = f.peer
+                    wasConnected = true
+                    yield.yield(.peer(f.peer))
+                case .data(let d):
+                    if let f = try? cipher.open(d) { yield.yield(.packet(f.packet, number: f.number)) }
+                @unknown default: continue
+                }
+            }
+        } catch {
+            let status = (ws.response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 || ws.closeCode.rawValue == 4001 { return 401 }
+            // Once it was connected, a 404 comes from the proxy in front of a relay that is just starting again.
+            if status == 404, !wasConnected { return 404 }
+            if ws.closeCode.rawValue == 4000 {
+                // Two that both came back would push each other out for ever. The one that was there first is the first to give up.
+                timesReplaced += 1
+                if timesReplaced > 1 { return 4000 }
+            }
+        }
+        return nil
+    }
+}

@@ -49,17 +49,21 @@ public struct SecureChannel: Sendable {
     private let phoneKey: SymmetricKey
     private let pushKey: SymmetricKey
     private let blobKey: SymmetricKey
+    private let root: SymmetricKey
 
     public init(rootKey: Data, room: String, role: Role) throws {
         guard rootKey.count == 32 else { throw EraError.badKey }
         let root = SymmetricKey(data: rootKey)
-        func derive(_ info: String) -> SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial: root, salt: Data(room.utf8), info: Data("era1 \(info)".utf8), outputByteCount: 32)
-        }
-        self.room = room; self.role = role
+        func derive(_ info: String) -> SymmetricKey { Self.derive(root, room, info) }
+        self.root = root; self.room = room; self.role = role
         macKey = derive("mac to phone"); phoneKey = derive("phone to mac")
         pushKey = derive("push"); blobKey = derive("blob")
     }
+
+    private static func derive(_ root: SymmetricKey, _ room: String, _ info: String) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: root, salt: Data(room.utf8), info: Data("era1 \(info)".utf8), outputByteCount: 32)
+    }
+    func key(for info: String) -> Data { Self.derive(root, room, info).withUnsafeBytes { Data($0) } }
 
     public static func newRootKey() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
 

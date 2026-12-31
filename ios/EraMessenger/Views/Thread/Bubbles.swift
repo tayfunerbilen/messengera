@@ -380,7 +380,7 @@ struct CallBubble: View {
 
     private func callBack() { model.call(call.sessionId, about: call.requestId) }
 
-    private var symbol: String { call.isMissed ? "phone.arrow.down.left" : call.isOutgoing ? "phone.arrow.up.right" : "phone" }
+    private var symbol: String { call.isMissed || call.isOutgoing ? call.symbol : call.wasLive == true ? "video" : "phone" }
 
     private var title: AttributedString {
         var a = AttributedString(call.title)

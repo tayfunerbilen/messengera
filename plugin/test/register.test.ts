@@ -166,7 +166,7 @@ describe('the language of the phone', () => {
     const { seen, service, begin, command } = await running($, on, { mac: 'tr-TR' })
     service.language = 'en'
     await begin()
-    expect(seen).toMatchObject({ command: '[on|off|durum|burada]', titles: ['Telefonla sor', 'Telefona gönder'], status: 'calls on' })
+    expect(seen).toMatchObject({ command: '[on|off|durum|burada]', titles: ['Telefonla sor', 'Telefona gönder', 'Canlı gösterileni bildir'], status: 'calls on' })
     expect(await command('status')).toBe('Calls are on in this session.\nThe Messengera service is running.\nAn iPhone is paired.\nUsage: /callme on, /callme off, /callme status or /callme here')
     expect(await command('durum')).toBe(await command('status'))
     expect(await command('here')).toBe('No subagent is waiting for a permission on your phone.')
@@ -176,7 +176,7 @@ describe('the language of the phone', () => {
     const { seen, service, begin } = await running($, on, { phone: 'tr', kept: 'en' })
     service.language = 'tr'
     await begin()
-    expect(seen).toMatchObject({ command: '[on|off|durum|burada]', titles: ['Telefonla sor', 'Telefona gönder'], status: 'aramalar açık' })
+    expect(seen).toMatchObject({ command: '[on|off|durum|burada]', titles: ['Telefonla sor', 'Telefona gönder', 'Canlı gösterileni bildir'], status: 'aramalar açık' })
   })
 
   test('an older service speaks Turkish', async ($, on) => {

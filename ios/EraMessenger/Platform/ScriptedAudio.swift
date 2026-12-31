@@ -29,7 +29,7 @@ final class ScriptedAudio: CallAudio, @unchecked Sendable {
     func think() {}
     func stopThinking() {}
     func hint(_ hint: CallHint) {}
-    func listen(noSpeechSeconds: Double, live: CallTurn?) {
+    func listen(noSpeechSeconds: Double, isQuiet: Bool, live: CallTurn?) {
         let tone = (0..<Wav.rate).map { Int16(8000 * sin(Double($0) * 0.12)) }
         then(1.2, .utterance(Wav.encode(tone[...]), durationMs: 1000))
     }

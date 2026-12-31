@@ -474,7 +474,7 @@ final class ChatStore {
         } else if let answered, answered.at == at {
             ChatPreview(kind: answered.delivery == .failed ? .failed : .own(answered.tick), text: answered.text.oneLine)
         } else if let call, call.at == at {
-            ChatPreview(kind: call.isMissed ? .missedCall : .call, text: call.isMissed ? call.title : String(localized: "Voice call"))
+            ChatPreview(kind: call.isMissed ? .missedCall : .call, text: call.isMissed ? call.title : call.kind)
         } else {
             message.map { ChatPreview($0, hasLeft: state.leftPhone.contains($0.id)) } ?? ChatPreview(kind: .message, text: "")
         }

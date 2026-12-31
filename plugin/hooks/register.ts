@@ -10,6 +10,7 @@ import { language, languageIn, languageBefore, speak, tx, type Language } from '
 import { Live } from './live'
 import { Prompts } from './prompts'
 import { sessionOf, type Session } from './session'
+import { seenIn, type Seen } from './showing'
 import { carryOut, changeIn, ultracodeIn, type Tuning, type TuningOrder } from './tuning'
 import { absolutePaths, callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
 import {
@@ -25,9 +26,13 @@ import {
   fromPhone,
   isSaidInCall,
   LIMIT_IS_OVER,
+  LIVE_UNKNOWN,
+  liveResult,
+  liveTitle,
   missingImages,
   newLanguage,
   noFilesSent,
+  noLive,
   notHere,
   NOW_ON_PHONE,
   refusedByService,
@@ -35,6 +40,7 @@ import {
   RULE_OFF,
   ruleForAgents,
   SEND_FILES,
+  SHOW_LIVE,
   TYPED_INSTEAD,
   ULTRACODE,
   wroteInstead,
@@ -311,7 +317,7 @@ function showStatus($: EngineInterface) {
 
 async function start($: EngineInterface) {
   const isNew = tools === undefined
-  tools ??= await Promise.all([$.tool.register({ ...CALL_USER, title: callTitle() }), $.tool.register({ ...SEND_FILES, title: filesTitle() })])
+  tools ??= await Promise.all([$.tool.register({ ...CALL_USER, title: callTitle() }), $.tool.register({ ...SEND_FILES, title: filesTitle() }), $.tool.register({ ...SHOW_LIVE, title: liveTitle() })])
   showStatus($)
   if (isNew) {
     isPhoneHere = (await $.state.get(ON_PHONE)).value === true
@@ -410,6 +416,18 @@ async function describeState($: EngineInterface) {
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+// ---- What can be seen live in a call
+
+/** Told last. */
+let liveNote = { of: '', at: 0 }
+
+async function noteLive($: EngineInterface, sessionId: string, cwd: string, seen: Seen) {
+  const of = JSON.stringify([sessionId, seen])
+  if (liveNote.of === of && Date.now() - liveNote.at < 60_000) return
+  liveNote = { of, at: Date.now() }
+  await era($, 'live', { sessionId, cwd, ...seen })
 }
 
 // ---- Files for the phone
@@ -1294,6 +1312,13 @@ export const register: Register = on => {
     return sent?.value ? { result: filesResult(files, sent.value.refused) } : { deny: isUnknownCommand(sent?.reason) ? FILES_UNKNOWN : noFilesSent(sent?.reason) }
   }).catch(() => ({ deny: noFilesSent() }))
 
+  on('tool.call', { tool: 'mcp__callme__show_live' }, async ($, e, next) => {
+    const { simulator, app } = e as unknown as { simulator?: string; app?: string }
+    if (!simulator?.trim()) return { deny: 'simulator is needed: its UDID or its name.' }
+    const { value, reason } = await era($, 'live', { sessionId: await $.session.id(), cwd: await $.session.cwd(), simulators: [simulator.trim()], ...(app && { app }), isSure: true })
+    return value ? { result: liveResult(simulator, value) } : { deny: isUnknownCommand(reason) ? LIVE_UNKNOWN : noLive(reason) }
+  }).catch(() => ({ deny: noLive() }))
+
   on('classic.PermissionRequest', async ($, e, next) => {
     const beneath = await next(e)
     if (beneath.decision !== undefined || !(await isOn($))) return beneath
@@ -1421,6 +1446,9 @@ export const register: Register = on => {
   })
 
   on('classic.PostToolUse', async ($, e, next) => {
+    // A simulator that the session uses can be shown without Claude naming it. Nobody waits for it, and nobody hears when it does not work.
+    const seen = tools && seenIn(e.tool_name, (e.tool_input ?? {}) as Record<string, unknown>, e.tool_response)
+    if (seen) void noteLive($, e.session_id, e.cwd, seen).catch(() => undefined)
     endDialogs(e.agent_id, dialog => dialog.tool === e.tool_name && JSON.stringify(dialog.input) === JSON.stringify(e.tool_input))
     const beneath = await next(e)
     // A message that is about to enter brings its own hint.

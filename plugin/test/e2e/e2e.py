@@ -1608,6 +1608,25 @@ def case_send_files_without_the_service(s):
     result(s, "is not reachable", 40)
 
 
+def show_live(name):
+    return {"tool": "mcp__callme__show_live", "input": {"simulator": name, "app": "com.example.kasa"}}
+
+
+def case_what_can_be_seen_live(s, args=BYPASS, script={"answers": [{"match": {"kind": "call"}, "status": "decided", "outcome": {"verdict": "allow", "spoken": True}}]}):
+    on(s)
+    # Nothing is started here: a command that only names a simulator is enough for the note.
+    s.type(mock([bash("true || xcrun simctl boot 'iPhone Deneme'"), show_live("iPhone 17"), {**CALL, "input": {**CALL["input"], "live": True}}, {"text": "tamam"}]))
+    assert "“iPhone 17” can be shown live" in result(s, "can be shown live"), s.tool_results()
+    assert [(r["in"]["simulators"], r["in"]["isSure"]) for r in s.log("live")] == [(["iPhone Deneme"], True), (["iPhone 17"], True)], s.log("live")
+    assert request(s, kind="call")[0][1]["input"]["live"] is True
+
+
+def case_show_live_with_an_older_service(s, args=BYPASS, script={"old": True}):
+    on(s)
+    s.type(mock([show_live("iPhone 17"), {"text": "tamam"}]))
+    result(s, "older than this plugin")
+
+
 def case_no_binary(s, env={"ERA_BIN": "", "HOME": "/private/tmp/nowhere"}):
     s.ready()
     s.type("/callme on")

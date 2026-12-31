@@ -23,7 +23,7 @@ struct CallMachine: Equatable, Sendable {
         enum After: Equatable, Sendable { case listen, stay, hangUp }
     }
 
-    enum Timer: Hashable, Sendable { case ring, audio, firstSay, thinking, reply, giveUp, farewell, hopeless }
+    enum Timer: Hashable, Sendable { case ring, audio, firstSay, thinking, reply, giveUp, farewell, hopeless, live }
 
     struct Active: Equatable, Sendable {
         var ring: CallRing
@@ -52,6 +52,12 @@ struct CallMachine: Equatable, Sendable {
         var imageNumber: Int?
         /// Something the user should read, written by the phone.
         var notice: String?
+        /// What the Mac said last about its live picture.
+        var live: CallLive?
+        /// The user has pressed the button, or it rang with a picture, and the Mac has not said anything about it since.
+        var liveWish: Bool?
+        /// There was a live picture at some time.
+        fileprivate(set) var wasLive = false
 
         fileprivate(set) var speech: Speech?
         fileprivate(set) var speechId = 0
@@ -73,6 +79,10 @@ struct CallMachine: Equatable, Sendable {
         var isAnswered: Bool { answeredAt != nil }
         var isSpeaking: Bool { speech != nil }
         var isOnHold: Bool { held != nil }
+        /// There is a live picture. Whoever watches it says nothing for minutes, and that is fine.
+        var isLive: Bool { live?.state == .on && liveWish != false }
+        /// Also while it is on its way.
+        var wantsLive: Bool { liveWish ?? (live?.state == .on) }
         /// Whoever has understood may answer at once. Where noise did so twice, the text is read to its end.
         var mayBeCutShort: Bool { speech == .say && say?.goesOn != true && (say?.expects == .reply || say?.expects == .confirmation) && falseCuts < 2 }
         /// Voice is not enough: the screen must approve, or something is wrong with sound or connection.
@@ -89,6 +99,8 @@ struct CallMachine: Equatable, Sendable {
         var seconds: Int?
         /// Set when the call broke down and the user should decide on the screen instead.
         var notice: String?
+        /// Something was shown live.
+        var wasLive = false
     }
 
     enum Event: Equatable, Sendable {
@@ -128,6 +140,9 @@ struct CallMachine: Equatable, Sendable {
         /// A decision was signed and sent from the screen.
         case tapped
         case tapRefused(String)
+        case live(CallLive)
+        /// The user switches the live picture on or off.
+        case showLive(Bool)
         case macEnded(CallEnd)
         case timer(Timer)
     }
@@ -153,8 +168,11 @@ struct CallMachine: Equatable, Sendable {
         case stopThinking
         /// Goes on with the text on hold.
         case resumeSpeech
-        case listen(noSpeechSeconds: Double)
+        /// `isQuiet`: it goes on listening, so no tone asks the user to speak.
+        case listen(noSpeechSeconds: Double, isQuiet: Bool = false)
         case stopListening
+        /// The live picture has come or gone.
+        case live(UUID, CallRing, isOn: Bool)
         case upload(callId: String, turn: Int, Data, durationMs: Int)
         /// The user hangs up in the middle of a sentence: what was said until now still goes to the Mac.
         case uploadLastWords(callId: String, turn: Int, interrupts: Bool)
@@ -176,6 +194,12 @@ struct CallMachine: Equatable, Sendable {
     static let lookWait = 110.0
     static let giveUpWait = 60.0
     static let farewellWait = 4.0
+    /// The Mac begins to show something, or says that it cannot.
+    static let liveWait = 12.0
+    /// Of somebody who watches. Then the recording only begins anew, or it would grow without end.
+    static let watchingWait = 300.0
+    /// So often it begins anew. The Mac ends the call after 10 minutes, so by then it is gone.
+    static let watchingRounds = 3
     /// The time to answer when the clocks differ. The Mac ends its ring in any case; this is for when it cannot.
     static let shortestRing = 20.0
     /// Nobody declines sooner after the first ring; then it was the system that ended the call.
@@ -284,7 +308,7 @@ struct CallMachine: Equatable, Sendable {
         if tellMac { fx.append(.send(.callEnd(CallEnd(callId: a.ring.callId, reason: reason)))) }
         if let kit { fx.append(.endInCallKit(a.uuid, kit)) }
         fx.append(.ended(Summary(ring: a.ring, reason: reason, wasAnswered: a.isAnswered, isOutgoing: a.isOutgoing, startedAt: a.startedAt,
-                                 seconds: a.connectedAt.map { Int(max(0, now - $0) / 1000) }, notice: notice)))
+                                 seconds: a.connectedAt.map { Int(max(0, now - $0) / 1000) }, notice: notice, wasLive: a.wasLive)))
         return fx
     }
 
@@ -321,8 +345,10 @@ struct CallMachine: Equatable, Sendable {
             guard !a.isAnswered, !a.isOutgoing else { return [] }
             a.answeredAt = now
             a.phase = .connecting
+            if a.ring.hasImages { a.liveWish = true }
             return [.cancel(.ring), .connect, .send(.callAnswer(CallRef(callId: a.ring.callId))),
                     .schedule(.audio, seconds: Self.audioWait), .schedule(.firstSay, seconds: Self.firstSayWait)]
+                + (a.ring.hasImages ? [.schedule(.live, seconds: Self.liveWait)] : [])
 
         case .userEnded:
             if a.isAnswered || a.isOutgoing {
@@ -380,6 +406,8 @@ struct CallMachine: Equatable, Sendable {
             a.isMacSilent = false
             a.notice = nil
             a.endsAfterSpeech = false
+            // The Mac is there, so whoever watches may be silent as long as before.
+            if a.isLive { a.silences = 0 }
             let quiet: [Effect] = (isFirst && a.isOutgoing ? [.connectedInCallKit(a.uuid)] : []) + [.cancel(.firstSay), .cancel(.thinking), .cancel(.reply), .cancel(.giveUp), .cancel(.farewell)]
             a.isThinking = false
             guard a.isAudioActive, !a.isInterrupted else { return quiet + (a.isInterrupted && isGoodbye(a) ? [.schedule(.farewell, seconds: Self.giveUpWait)] : []) }
@@ -428,6 +456,7 @@ struct CallMachine: Equatable, Sendable {
             guard a.phase == .listening else { return [] }
             if a.held != nil { return resume(&a) }
             a.silences += 1
+            if a.isLive, a.silences <= Self.watchingRounds { return listen(&a, isQuiet: true) }
             return a.silences < 3
                 ? local(&a, OwnSpeech.notHeard, then: .listen)
                 : local(&a, OwnSpeech.stillNotHeard, then: .hangUp)
@@ -438,6 +467,24 @@ struct CallMachine: Equatable, Sendable {
             a.notice = nil
             return stopThinking(&a) + [.cancel(.thinking), .cancel(.reply), .cancel(.giveUp)]
                 + local(&a, OwnSpeech.notDelivered, then: .listen)
+
+        case .live(let l):
+            guard l.callId == a.ring.callId, a.isAnswered, a.live.map({ l.number > $0.number }) ?? true else { return [] }
+            let was = a.isLive
+            // The answer to an earlier press. The user has pressed again since, and the answer to that is on its way.
+            if l.state == .off, a.liveWish == true, a.live != nil {
+                a.live = l
+                return liveChanged(&a, was)
+            }
+            a.live = l
+            a.liveWish = nil
+            return [.cancel(.live)] + liveChanged(&a, was)
+
+        case .showLive(let isOn):
+            guard a.isAnswered, a.wantsLive != isOn else { return [] }
+            let was = a.isLive
+            a.liveWish = isOn
+            return [.send(.callShow(CallShow(callId: a.ring.callId, isWanted: isOn))), isOn ? .schedule(.live, seconds: Self.liveWait) : .cancel(.live)] + liveChanged(&a, was)
 
         case .tapped:
             guard a.isAnswered else { return [] }
@@ -491,6 +538,10 @@ struct CallMachine: Equatable, Sendable {
         case .giveUp:
             if a.endsAfterSpeech { return end(a, .finished, tellMac: false, kit: .remote, now) }
             return end(a, .failed, tellMac: true, kit: .failed, notice: String(localized: "Couldn't reach your Mac. Write here and it goes through once you're connected."), now)
+        case .live:
+            // The button stays as it is, only the empty place of the picture goes.
+            a.liveWish = a.live?.state == .on ? nil : false
+            return []
         case .hopeless:
             return end(a, .failed, tellMac: false, kit: nil, notice: Self.unreachable, now)
         case .farewell:
@@ -570,11 +621,20 @@ struct CallMachine: Equatable, Sendable {
         }
     }
 
-    private func listen(_ a: inout Active) -> [Effect] {
+    private func listen(_ a: inout Active, isQuiet: Bool = false) -> [Effect] {
         a.phase = .listening
         a.hasSpoken = false
         // Looking at pictures takes longer than answering a question.
-        return [.listen(noSpeechSeconds: a.ring.hasImages ? 25 : 12)]
+        return [.listen(noSpeechSeconds: a.isLive ? Self.watchingWait : a.ring.hasImages ? 25 : 12, isQuiet: isQuiet)]
+    }
+
+    private func liveChanged(_ a: inout Active, _ wasLive: Bool) -> [Effect] {
+        guard a.isLive != wasLive else { return [] }
+        a.silences = 0
+        if a.isLive { a.wasLive = true }
+        // Without a picture silence means something again, and with one it no longer does.
+        let again = a.phase == .listening && !a.hasSpoken && a.held == nil && a.isAudioActive && !a.isInterrupted
+        return [.live(a.uuid, a.ring, isOn: a.isLive)] + (again ? listen(&a, isQuiet: true) : [])
     }
 
     private func repeatStep(_ a: inout Active) -> [Effect] {

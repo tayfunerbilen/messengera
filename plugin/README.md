@@ -82,6 +82,7 @@ While calls are on, every file that Claude hands you in the session (`SendUserFi
 
 ### In a call
 
+- What Claude builds in an iOS Simulator can be seen live on your phone. Claude names the simulator with `show_live`, and the plugin notes the one that your session starts by itself. Simulators of other sessions are never shown.
 - Saying "yes" to what was read out approves it. Claude is told exactly what was read out and approved, and not to ask about it again.
 - If two risky actions are read out and you approve only one ("yes to deleting it"), only that one is approved. Claude is also told what you didn't approve. If a permission can't be split, you're asked once more about the rest.
 - You can call a session yourself and give it work. What you say arrives as a message that begins with "[Said on the phone]". It never counts as the answer to a waiting permission or question.

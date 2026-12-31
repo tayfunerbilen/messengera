@@ -38,6 +38,7 @@ export type CallInput = {
   images?: readonly string[]
   risk?: 'low' | 'medium' | 'high'
   yes?: string
+  live?: boolean
 }
 
 /** One file named in two ways goes once. A ~ is left to the service. */
@@ -56,6 +57,7 @@ export function callDraft(input: CallInput, cwd: string): Draft {
     images: (input.images ?? []).map(path => (path.startsWith('/') ? path : `${cwd}/${path}`)),
     risk: input.risk,
     yesLabel: text(input.yes) || undefined,
+    ...(input.live === true && { live: true }),
   }
 }
 

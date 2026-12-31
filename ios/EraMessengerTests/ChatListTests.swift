@@ -225,6 +225,22 @@ private extension Date { var millis: Millis { Millis(timeIntervalSince1970 * 100
         #expect(record("1", at: 0, .answered, seconds: 130).detail == "Gelen · 2 dk")
     }
 
+    @Test func aCallThatShowedSomethingLiveIsAVideoCall() throws {
+        let ring = CallRing(callId: "c", requestId: "r", sessionId: "s", callerName: "Fatura", hasImages: false, expiresAt: .now + 30_000)
+        for state in [CallLive.State.on, .off] {
+            var m = CallMachine()
+            _ = m.handle(.ring(ring, mustReport: nil))
+            _ = m.handle(.answered)
+            _ = m.handle(.live(CallLive(callId: "c", number: 1, state: state, stream: "a")))
+            _ = m.handle(.live(CallLive(callId: "c", number: 2, state: .off)))
+            guard case .ended(let s) = m.handle(.userEnded).last else { Issue.record("no summary"); return }
+            #expect(CallRecord(s).title == (state == .on ? "Görüntülü arama" : "Sesli arama"))
+        }
+        // The list of an older version knows nothing of it.
+        let old = Data(#"{"id":"c","requestId":"r","sessionId":"s","name":"Fatura","at":7,"isOutgoing":false,"result":"answered","seconds":130}"#.utf8)
+        #expect(try EraJSON.decode(CallRecord.self, from: old).title == "Sesli arama · 2 dk")
+    }
+
     // MARK: Thread
 
     @Test func answersAndCallsStandInTheirPlace() throws {

@@ -68,6 +68,10 @@ public struct Dependencies: Sendable {
     /// The first words of a call about a request, so that their sound can be made while the phone rings.
     public var opening: @Sendable (EraRequest) -> String? = { _ in nil }
     public var uploadRetry: TimeInterval = 2
+    /// Shows live in a call what a session builds. Nil: this Mac cannot.
+    public var liveStage: (any LiveStage)?
+    /// Nil: nobody knows, for example because Xcode is not there.
+    public var simulators: @Sendable () async -> [Simulator]? = { await Simulator.all() }
     /// What the owner of this Mac is called.
     public var ownName: String?
     /// Tests switch this off and call `tick()`.

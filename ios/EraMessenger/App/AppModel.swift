@@ -41,11 +41,11 @@ final class AppModel {
     /// Counts how often a chat was asked for, also the one that is open already: what lies over it closes.
     private(set) var chatRequests = 0
     /// Also for a moment after the call, while `calls.ended` is set.
-    var isCallShown = false
+    var isCallShown = false { didSet { watchCall() } }
     /// Photos and videos fill the screen.
     var isViewerOpen = false
-    /// Also on a phone that is not wide: a film is seen best sideways. A call stays upright.
-    var canTurn: Bool { isViewerOpen && !(isCallShown && callStage != nil) }
+    /// Also on a phone that is not wide: a film is seen best sideways. A call stays upright unless it shows a live picture.
+    var canTurn: Bool { isCallShown && callStage != nil ? calls.live?.size != nil : isViewerOpen }
     /// The user wants to call or to record, and iOS does not let the app hear them: "Microphone is off".
     var needsMicrophone = false
     /// A pairing link opened from outside waits for a confirmation.
@@ -63,7 +63,7 @@ final class AppModel {
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let secrets: () throws -> (Pairing, DeviceKeys)?
-    @ObservationIgnored private var isActive = false { didSet { followScreen() } }
+    @ObservationIgnored private var isActive = false { didSet { followScreen(); watchCall() } }
     @ObservationIgnored private var flush = UIBackgroundTaskIdentifier.invalid
     @ObservationIgnored private var unlocked: NSObjectProtocol?
     @ObservationIgnored private let isLive: Bool
@@ -94,7 +94,7 @@ final class AppModel {
     /// `audio`, `kit`, `defaults` and `secrets` are replaced in automated runs; `demo` opens no connection and touches no keychain.
     init(folder: URL? = nil, audio: CallAudio? = nil, useCallKit: Bool = true, defaults: UserDefaults = .standard,
          secrets: @escaping () throws -> (Pairing, DeviceKeys)? = AppModel.keychainSecrets, demo: ChatState? = nil,
-         demoImages: (@Sendable (String) async throws -> Data)? = nil, permissions: Permissions = Permissions(), demoStatus: RelayLink.Status = .connected, demoIsMacOnline: Bool = true, demoHasNetwork: Bool = true) {
+         demoImages: (@Sendable (String) async throws -> Data)? = nil, permissions: Permissions = Permissions(), demoStatus: RelayLink.Status = .connected, demoIsMacOnline: Bool = true, demoHasNetwork: Bool = true, liveLine: ((String) -> (any LiveLine)?)? = nil) {
         var dir = folder ?? URL.applicationSupportDirectory.appending(path: "Era")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // The chats are readable in here. They stay on this phone, as its keys do.
@@ -110,7 +110,7 @@ final class AppModel {
         self.link = link
         store = ChatStore(url: demo == nil ? dir.appending(path: "chats.json") : nil, state: demo)
         store.problem = link.problem
-        calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults)
+        calls = CallController(link: link, audio: audio ?? EngineCallAudio(), kit: useCallKit && demo == nil ? CallKitAdapter() : nil, defaults: defaults, liveLine: liveLine)
         let cache = URL.cachesDirectory.appending(path: demo == nil ? "images" : "demo-images-\(Language.current)")
         avatars = AvatarStore(folder: demo == nil ? dir.appending(path: "avatars") : URL.cachesDirectory.appending(path: "demo-avatars"))
         previews = AvatarStore(folder: demo == nil ? dir.appending(path: "previews") : URL.cachesDirectory.appending(path: "demo-previews"))
@@ -286,7 +286,7 @@ final class AppModel {
 
     private func receive(_ m: Message) {
         switch m {
-        case .callRing, .callSay, .callSpeech, .callHint, .callEnd:
+        case .callRing, .callSay, .callSpeech, .callHint, .callLive, .callEnd:
             calls.receive(m)
             followCall()
         case .receipt(let r):
@@ -364,9 +364,11 @@ final class AppModel {
     /// Without tokens it tells the Mac that this phone no longer takes calls.
     func hello(hasTokens: Bool = true) -> PhoneHello? {
         guard let keys else { return nil }
-        return PhoneHello(deviceName: UIDevice.current.name, appVersion: Self.version, bundleId: Bundle.main.bundleIdentifier ?? "",
+        var h = PhoneHello(deviceName: UIDevice.current.name, appVersion: Self.version, bundleId: Bundle.main.bundleIdentifier ?? "",
                           voipToken: hasTokens ? push?.token : nil, alertToken: hasTokens ? alertToken : nil, pushEnvironment: PushEnvironment.current,
                           tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults), language: .current, manner: .chosen(defaults))
+        h.showsLive = true
+        return h
     }
 
     /// The Mac reads with the new voice from the next sentence on.
@@ -820,6 +822,14 @@ final class AppModel {
         followCall()
     }
 
+    /// Tapped outside of the app: an entry in the phone's Recents, or the video button on the system's screen of a call.
+    func call(tapped session: String?, isVideo: Bool) {
+        if calls.call == nil { return session.map { call($0) } ?? () }
+        isCallShown = calls.call?.phase != .ringing
+        // Whoever has switched the picture off wants it back.
+        if isVideo, calls.call?.live != nil { calls.showLive(true) }
+    }
+
     /// "Call again" on the screen of a call that was not answered.
     func callAgain() {
         guard let ring = calls.ended?.ring else { return }
@@ -902,6 +912,9 @@ final class AppModel {
     }
 
     /// Messages count as read only while the user can see them.
+    /// A live picture that nobody sees is not fetched.
+    private func watchCall() { calls.isWatched = isActive && isCallShown }
+
     private func followScreen() {
         let place = tab == .chats ? chat : nil
         // Not when the app leaves the screen and comes back: a song goes on.

@@ -221,6 +221,87 @@ import Testing
         #expect(m.active == nil)
     }
 
+    @Test func whoeverWatchesMayBeSilent() {
+        func live(_ number: Int, _ state: CallLive.State, of call: String? = nil) -> CallMachine.Event { .live(CallLive(callId: call ?? ring.callId, number: number, state: state, stream: "s\(number)")) }
+        var m = talking()
+        _ = m.handle(.speechFinished(id: speechId(m)))
+        let id = m.active!.uuid
+        #expect(m.handle(live(3, .on)) == [.cancel(.live), .live(id, ring, isOn: true), .listen(noSpeechSeconds: 300, isQuiet: true)])
+        for _ in 1...3 { #expect(m.handle(.silence) == [.listen(noSpeechSeconds: 300, isQuiet: true)]) }
+        var gone = m
+        #expect(gone.handle(.silence).contains { if case .speak = $0 { true } else { false } }, "the Mac would have ended it long ago")
+        #expect(gone.handle(.speechFinished(id: speechId(gone))).contains(end(.hungUp)))
+        _ = m.handle(say(2))
+        _ = m.handle(.speechFinished(id: speechId(m)))
+        for _ in 1...3 { #expect(m.handle(.silence) == [.listen(noSpeechSeconds: 300, isQuiet: true)]) }
+        #expect(m.handle(live(3, .off)) == [] && m.handle(live(2, .off)) == [] && m.handle(live(9, .off, of: "another")) == [], "old, or of another call")
+        #expect(m.active?.isLive == true)
+        // Nobody restarts the recording of somebody who is speaking.
+        _ = m.handle(.speechStarted)
+        #expect(m.handle(live(4, .off)) == [.cancel(.live), .live(id, ring, isOn: false)])
+        _ = m.handle(.silence)
+        #expect(m.active?.phase == .speaking, "silence means something again")
+    }
+
+    @Test func theButtonOfTheLivePictureTellsTheMac() {
+        func show(_ isOn: Bool) -> Effect { .send(.callShow(CallShow(callId: ring.callId, isWanted: isOn))) }
+        var m = talking()
+        _ = m.handle(.live(CallLive(callId: ring.callId, number: 1, state: .on, stream: "a")))
+        #expect(m.handle(.showLive(false)).first == show(false))
+        #expect(m.active?.wantsLive == false && m.handle(.showLive(false)) == [])
+        _ = m.handle(.live(CallLive(callId: ring.callId, number: 2, state: .off)))
+        #expect(m.handle(.showLive(true)) == [show(true), .schedule(.live, seconds: 12)])
+        #expect(m.active?.wantsLive == true && m.active?.isLive == false, "on its way")
+        _ = m.handle(.timer(.live))
+        #expect(m.active?.wantsLive == false, "the Mac has not answered")
+    }
+
+    /// Off and on again before the Mac has answered: its "off" belongs to the first press.
+    @Test func theNewestPressCounts() {
+        func live(_ number: Int, _ state: CallLive.State) -> CallMachine.Event { .live(CallLive(callId: ring.callId, number: number, state: state, stream: "s\(number)")) }
+        var m = talking()
+        _ = m.handle(live(1, .on))
+        _ = m.handle(.showLive(false))
+        _ = m.handle(.showLive(true))
+        #expect(!m.handle(live(2, .off)).contains(.cancel(.live)))
+        #expect(m.active?.wantsLive == true && m.active?.isLive == false)
+        var silent = m
+        _ = silent.handle(.timer(.live))
+        #expect(silent.active?.wantsLive == false)
+        #expect(m.handle(live(3, .on)).contains(.cancel(.live)) && m.active?.isLive == true)
+        _ = m.handle(.showLive(false))
+        _ = m.handle(.showLive(true))
+        _ = m.handle(live(4, .failed))
+        #expect(m.active?.wantsLive == false, "that is an answer to both")
+    }
+
+    /// The Mac tells at the beginning what it could show. That is a button and nothing else.
+    @Test func whatCouldBeShownChangesNothing() {
+        let source = LiveSource(kind: .simulator, name: "Kargo")
+        for hasImages in [false, true] {
+            var m = CallMachine(), r = ring
+            r.hasImages = hasImages
+            _ = m.handle(.ring(r, mustReport: true), now: 1000)
+            _ = m.handle(.answered, now: 2000)
+            #expect(m.handle(.live(CallLive(callId: r.callId, number: 1, state: .off, source: source))) == [.cancel(.live)])
+            #expect(m.active?.wantsLive == false && m.active?.live?.source == source)
+            #expect(m.handle(.showLive(true)) == [.send(.callShow(CallShow(callId: r.callId, isWanted: true))), .schedule(.live, seconds: 12)])
+            #expect(m.active?.wantsLive == true)
+        }
+    }
+
+    /// It rang with a picture: the place for it is there from the first moment.
+    @Test func aCallThatRingsWithAPictureWaitsForIt() {
+        var m = CallMachine(), r = ring
+        r.hasImages = true
+        _ = m.handle(.ring(r, mustReport: true), now: 1000)
+        #expect(m.active?.wantsLive == false)
+        #expect(m.handle(.answered, now: 2000).last == .schedule(.live, seconds: 12))
+        #expect(m.active?.wantsLive == true && m.active?.isLive == false)
+        #expect(m.handle(.live(CallLive(callId: r.callId, number: 1, state: .failed))) == [.cancel(.live)])
+        #expect(m.active?.wantsLive == false)
+    }
+
     @Test func failedUploadListensAgain() {
         var m = talking()
         _ = m.handle(.speechFinished(id: speechId(m)))

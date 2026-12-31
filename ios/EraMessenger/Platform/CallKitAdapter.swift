@@ -93,6 +93,11 @@ final class CallKitAdapter: NSObject {
         }
     }
 
+    /// The system shows the call as one with or without a picture.
+    func update(_ id: UUID, caller: String, sessionId: String, hasVideo: Bool) {
+        provider.reportCall(with: id, updated: Self.update(caller: caller, sessionId: sessionId, hasVideo: hasVideo))
+    }
+
     func reportConnected(_ id: UUID) { provider.reportOutgoingCall(with: id, connectedAt: nil) }
 
     func reportEnded(_ id: UUID, _ reason: CXCallEndedReason) { provider.reportCall(with: id, endedAt: nil, reason: reason) }

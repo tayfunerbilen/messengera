@@ -18,6 +18,7 @@ public extension Dependencies {
         d.coolDown = { await whisper.stop() }
         d.opening = { EraVoice.opening(of: $0) }
         d.makeSpeaker = { VoiceWorker(home: $0, log: $1) }
+        d.liveStage = LiveHelper()
         return d
     }
 }

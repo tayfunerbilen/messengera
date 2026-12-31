@@ -136,12 +136,12 @@ extension Service {
         case .open: break
         }
         // However long they talk, nobody takes the word from them.
-        stay(until: now + Self.replyTime)
+        stay(until: now + patience(.reply))
         guard v.seq >= r.next else { return }
         guard v.seq == r.next, r.samples.count - r.before < Self.longestTalk else { return spoil(v) }
         if v.seq == 0 {
             // They are answering, so the time for an answer begins anew.
-            call?.deadline = now + Self.replyTime
+            call?.deadline = now + patience(.reply)
         }
         let wasPausing = r.isPausing, hadGuess = r.isGuessing
         if !v.audio.isEmpty {

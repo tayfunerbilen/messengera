@@ -43,7 +43,7 @@ export function api(base: string) {
     const { phoneToken } = (await (await claim(r.room, r.code)).json()) as { phoneToken: string };
     return { ...r, phoneToken };
   };
-  return { base, call, createRoom, claim, pair, connect: (room: string, token: string) => TestSocket.open(base, room, token) };
+  return { base, call, createRoom, claim, pair, connect: (room: string, token: string, path?: "live") => TestSocket.open(base, room, token, path) };
 }
 
 export async function errorOf(r: Response): Promise<[number, string]> {
@@ -60,20 +60,24 @@ export function envelope(from: "mac" | "phone", box = "Ym94", ttl = DAY) {
 
 export class TestSocket {
   frames: Frame[] = [];
+  /** Live pictures, which are the only binary frames. */
+  pictures: Uint8Array[] = [];
   closed: Promise<number>;
   closeReason = "";
   private wake: (() => void)[] = [];
 
   private constructor(readonly ws: WebSocket) {
+    ws.binaryType = "arraybuffer";
     ws.onmessage = (e) => {
-      this.frames.push(JSON.parse(e.data as string));
+      if (typeof e.data === "string") this.frames.push(JSON.parse(e.data));
+      else this.pictures.push(new Uint8Array(e.data as ArrayBuffer));
       this.wake.splice(0).forEach((f) => f());
     };
     this.closed = new Promise((done) => { ws.onclose = (e) => { this.closeReason = e.reason; done(e.code); }; });
   }
 
-  static async open(base: string, room: string, token: string): Promise<TestSocket> {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/v1/rooms/${room}/ws`,
+  static async open(base: string, room: string, token: string, path: "ws" | "live" = "ws"): Promise<TestSocket> {
+    const ws = new WebSocket(`${base.replace("http", "ws")}/v1/rooms/${room}/${path}`,
       { headers: { Authorization: `Bearer ${token}` } } as unknown as string[]);
     const s = new TestSocket(ws);
     onCleanup(() => ws.close());
@@ -91,6 +95,16 @@ export class TestSocket {
       if (left <= 0) throw new Error(`no "${t}" frame; have ${JSON.stringify(this.frames).slice(0, 300)}`);
       await Promise.race([new Promise<void>((r) => this.wake.push(r)), Bun.sleep(left)]);
     }
+  }
+
+  async picture(timeout = 3000): Promise<Uint8Array> {
+    const until = Date.now() + timeout;
+    while (!this.pictures.length) {
+      const left = until - Date.now();
+      if (left <= 0) throw new Error("no picture");
+      await Promise.race([new Promise<void>((r) => this.wake.push(r)), Bun.sleep(left)]);
+    }
+    return this.pictures.shift()!;
   }
 
   async take(t: string, count: number, timeout?: number): Promise<Frame[]> {

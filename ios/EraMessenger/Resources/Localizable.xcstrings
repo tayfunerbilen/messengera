@@ -2010,6 +2010,26 @@
         }
       }
     },
+    "Live picture" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canlı görüntü"
+          }
+        }
+      }
+    },
+    "Live picture: %@" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canlı görüntü: %@"
+          }
+        }
+      }
+    },
     "Low" : {
       "localizations" : {
         "tr" : {
@@ -2630,12 +2650,42 @@
         }
       }
     },
+    "Opening %@…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ açılıyor…"
+          }
+        }
+      }
+    },
     "Opening on your Mac…" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac'inde açılıyor…"
+          }
+        }
+      }
+    },
+    "Opening the picture…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görüntü açılıyor…"
+          }
+        }
+      }
+    },
+    "Opening…" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Açılıyor…"
           }
         }
       }
@@ -2792,6 +2842,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraf ve video"
+          }
+        }
+      }
+    },
+    "Picture is not moving" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görüntü duruyor"
           }
         }
       }
@@ -3988,6 +4048,16 @@
         }
       }
     },
+    "Video call" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görüntülü arama"
+          }
+        }
+      }
+    },
     "Video no longer available" : {
       "localizations" : {
         "tr" : {
@@ -4014,16 +4084,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sesli arama"
-          }
-        }
-      }
-    },
-    "Voice call · %@" : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sesli arama · %@"
           }
         }
       }

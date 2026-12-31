@@ -151,7 +151,7 @@ import Testing
         func think() {}
         func stopThinking() {}
         func hint(_ hint: CallHint) {}
-        func listen(noSpeechSeconds: Double, live: CallTurn?) {}
+        func listen(noSpeechSeconds: Double, isQuiet: Bool, live: CallTurn?) {}
         func stopListening() {}
         func lastWords(_ done: @escaping @Sendable (Data?, _ durationMs: Int, _ last: CallVoice?) -> Void) { done(Data([1]), 500, nil) }
         func setMuted(_ muted: Bool) {}

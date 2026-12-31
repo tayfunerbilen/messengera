@@ -50,7 +50,8 @@ protocol CallAudio: AnyObject, Sendable {
     /// Plays a quiet sound until something is said, listened to or stopped. A text on hold stays on hold.
     func think()
     func stopThinking()
-    func listen(noSpeechSeconds: Double, live: CallTurn?)
+    /// `isQuiet`: without the tone that asks for an answer.
+    func listen(noSpeechSeconds: Double, isQuiet: Bool, live: CallTurn?)
     /// What the Mac makes of the pause the user is in.
     func hint(_ hint: CallHint)
     /// Drops the recording.
@@ -424,13 +425,17 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
 
     // MARK: Listening
 
-    func listen(noSpeechSeconds: Double, live: CallTurn?) {
+    func listen(noSpeechSeconds: Double, isQuiet: Bool, live: CallTurn?) {
         q.async {
             guard AVAudioApplication.shared.recordPermission == .granted else { return self.emit(.microphoneDenied) }
             // The permission came after the sound had started without a microphone. `.resumed` asks to listen again.
             if self.engine != nil, self.micFormat == nil { return self.rebuild() }
             self.listenId += 1
             let id = self.listenId
+            if isQuiet {
+                if self.engine != nil, !self.sound.isSpeaking { self.sound.listen(noSpeechSeconds: noSpeechSeconds, live: live) }
+                return
+            }
             if let chime = self.chime, self.engine?.isRunning == true {
                 chime.stop()
                 chime.scheduleBuffer(Self.tone(frequency: 880, seconds: 0.09, volume: 0.12))

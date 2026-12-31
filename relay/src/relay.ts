@@ -15,6 +15,9 @@ export const defaultLimits = {
   claimsPerMinute: 10,
   failedAuthPerMinute: 30,
   failedSecretPerMinute: 10,
+  liveFrameBytes: 512 * 1024,
+  /** Ten times what the pictures need, so only a client that has gone wrong gets here. */
+  liveBytesPerSecond: 2 * 1024 * 1024,
 };
 export type Limits = typeof defaultLimits;
 
@@ -38,12 +41,24 @@ interface Connection {
   role: Role;
   tokenHash: Uint8Array;
   sent: number;
+  /** Set on the second socket of a role, which only forwards pictures. */
+  live?: LiveState;
+}
+interface LiveState {
+  /** Pictures for this phone were left out, and the ones after them refer to those. */
+  needsKey: boolean;
+  leftOut: number;
+  /** Bytes received from this socket since `secondAt`. */
+  bytes: number;
+  secondAt: number;
 }
 type Socket = ServerWebSocket<Connection>;
 
 const CLOSE_REPLACED = 4000, CLOSE_REVOKED = 4001, CLOSE_SHUTDOWN = 1001;
 /** Stop reading the queue for a socket while this much is still unsent. */
 const HIGH_WATER_BYTES = 1024 * 1024;
+/** With more than this unsent, pictures for the phone are left out. The Mac holds back much earlier by itself. */
+const LIVE_WATER_BYTES = 256 * 1024;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const peerOf = (role: Role): Role => (role === "mac" ? "phone" : "mac");
@@ -65,6 +80,8 @@ export function startRelay(options: RelayOptions) {
   const failedAuth = new Limiter(limits.failedAuthPerMinute, MINUTE, now);
   const failedSecret = new Limiter(limits.failedSecretPerMinute, MINUTE, now);
   const rooms = new Map<string, Partial<Record<Role, Socket>>>();
+  /** Apart from `rooms`: whoever is only here does not count as online. */
+  const liveRooms: typeof rooms = new Map();
   let hasWarnedAboutProxy = false;
 
   // HTTP
@@ -107,7 +124,7 @@ export function startRelay(options: RelayOptions) {
       return auth.role === "mac" ? deleteRoom(whole) : fail(401);
     }
 
-    const match = /^\/v1\/rooms\/([^/]+)\/(?:(code|claim|ws)|blobs\/([^/]+))$/.exec(path);
+    const match = /^\/v1\/rooms\/([^/]+)\/(?:(code|claim|ws|live)|blobs\/([^/]+))$/.exec(path);
     if (!match) return fail(404);
     const [, room, action, blob] = match as unknown as [string, string, string?, string?];
 
@@ -117,10 +134,11 @@ export function startRelay(options: RelayOptions) {
       if (auth instanceof Response) return auth;
       return auth.role === "mac" ? Response.json({ code: store.newCode(room) }) : fail(401);
     }
-    if (action === "ws" && req.method === "GET") {
+    if ((action === "ws" || action === "live") && req.method === "GET") {
       const auth = authorize(req, server, room);
       if (auth instanceof Response) return auth;
       const data: Connection = { room, role: auth.role, tokenHash: sha256(auth.token), sent: 0 };
+      if (action === "live") data.live = { needsKey: false, leftOut: 0, bytes: 0, secondAt: 0 };
       return server.upgrade(req, { data }) ? undefined : fail(400);
     }
     if (blob !== undefined && ["PUT", "GET", "DELETE"].includes(req.method)) {
@@ -145,10 +163,8 @@ export function startRelay(options: RelayOptions) {
 
   function deleteRoom(room: string): Response {
     store.deleteRoom(room);
-    for (const ws of Object.values(rooms.get(room) ?? {})) {
-      detach(ws);
-      ws.close(CLOSE_REVOKED, "revoked");
-    }
+    revoke(room, "mac");
+    revoke(room, "phone");
     log("room deleted");
     return new Response(null, { status: 204 });
   }
@@ -163,11 +179,7 @@ export function startRelay(options: RelayOptions) {
     if (typeof code !== "string" || !code) return fail(400);
     const phoneToken = UUID.test(room) ? store.claim(room, code) : null;
     if (!phoneToken) return fail(404);
-    const old = rooms.get(room)?.phone;
-    if (old) {
-      detach(old);
-      old.close(CLOSE_REVOKED, "revoked");
-    }
+    revoke(room, "phone");
     log("phone paired");
     return Response.json({ phoneToken });
   }
@@ -196,7 +208,7 @@ export function startRelay(options: RelayOptions) {
 
   // WebSocket
 
-  const isLive = (ws: Socket) => rooms.get(ws.data.room)?.[ws.data.role] === ws;
+  const isCurrent = (ws: Socket) => (ws.data.live ? liveRooms : rooms).get(ws.data.room)?.[ws.data.role] === ws;
   const send = (ws: Socket, frame: object) => ws.send(JSON.stringify(frame));
 
   function tellPeer(ws: Socket, online: boolean) {
@@ -206,13 +218,22 @@ export function startRelay(options: RelayOptions) {
 
   /** Forgets a socket; from now on nothing it does has an effect. */
   function detach(ws: Socket) {
-    if (!isLive(ws)) return;
+    if (!isCurrent(ws)) return;
     const { room, role } = ws.data;
     const pair = rooms.get(room)!;
     delete pair[role];
     tellPeer(ws, false);
     if (!pair.mac && !pair.phone) rooms.delete(room);
     log(`${role} disconnected room=${room.slice(0, 8)}`);
+  }
+
+  /** Closes both sockets of a role whose token no longer counts. */
+  function revoke(room: string, role: Role) {
+    for (const ws of [rooms.get(room)?.[role], liveRooms.get(room)?.[role]]) {
+      if (!ws) continue;
+      if (ws.data.live) detachLive(ws); else detach(ws);
+      ws.close(CLOSE_REVOKED, "revoked");
+    }
   }
 
   function attach(ws: Socket) {
@@ -234,7 +255,7 @@ export function startRelay(options: RelayOptions) {
    */
   function pump(ws: Socket) {
     const c = ws.data;
-    while (isLive(ws)) {
+    while (isCurrent(ws)) {
       const batch = store.nextEnvelopes(c.room, c.role, c.sent, 16);
       if (!batch.length) return;
       for (const { cursor, json } of batch) {
@@ -281,6 +302,59 @@ export function startRelay(options: RelayOptions) {
     if (result === "stored" && peer) pump(peer);
   }
 
+  // Live pictures: forwarded from memory, never stored
+
+  function attachLive(ws: Socket) {
+    const { room, role } = ws.data;
+    const pair = liveRooms.get(room) ?? {};
+    liveRooms.set(room, pair);
+    const old = pair[role], peer = pair[peerOf(role)];
+    pair[role] = ws;
+    old?.close(CLOSE_REPLACED, "replaced");
+    log(`${role} live ${old ? "reconnected" : "connected"} room=${room.slice(0, 8)}`);
+    send(ws, { t: "live", peer: !!peer });
+    // Also when it takes the place of an older socket: the new one has no picture to go on from.
+    if (peer) send(peer, { t: "live", peer: true });
+  }
+
+  function detachLive(ws: Socket) {
+    if (!isCurrent(ws)) return;
+    const { room, role } = ws.data, { leftOut } = ws.data.live!;
+    const pair = liveRooms.get(room)!, peer = pair[peerOf(role)];
+    delete pair[role];
+    if (peer) send(peer, { t: "live", peer: false }); else liveRooms.delete(room);
+    log(`${role} live disconnected room=${room.slice(0, 8)}${leftOut ? ` left out=${leftOut}` : ""}`);
+  }
+
+  function forward(ws: Socket, raw: string | Buffer) {
+    const { room, role } = ws.data, from = ws.data.live!;
+    const peer = liveRooms.get(room)?.[peerOf(role)];
+    if (typeof raw === "string" || !raw.length || raw.length > limits.liveFrameBytes || !peer) return;
+    if (Math.abs(now() - from.secondAt) >= 1000) { from.secondAt = now(); from.bytes = 0; }
+    from.bytes += raw.length;
+    const isTooMuch = from.bytes > limits.liveBytesPerSecond;
+    // What the phone sends are confirmations, and none of them needs another one.
+    if (role === "phone") {
+      if (!isTooMuch) peer.sendBinary(raw);
+      return;
+    }
+    const to = peer.data.live!, isKey = (raw[0]! & 1) === 1;
+    if (isTooMuch || peer.getBufferedAmount() > LIVE_WATER_BYTES || (to.needsKey && !isKey)) {
+      to.needsKey = true;
+      to.leftOut++;
+      return;
+    }
+    to.needsKey = false;
+    peer.sendBinary(raw);
+  }
+
+  /** The line is free again after pictures were left out. When the Mac is told again that the phone is here, it begins with a key frame. */
+  function resumeLive(phone: Socket) {
+    if (!isCurrent(phone) || !phone.data.live!.needsKey || phone.getBufferedAmount() > 0) return;
+    const mac = liveRooms.get(phone.data.room)?.mac;
+    if (mac) send(mac, { t: "live", peer: true });
+  }
+
   const server = Bun.serve<Connection>({
     port: options.port,
     development: false,
@@ -311,10 +385,11 @@ export function startRelay(options: RelayOptions) {
         // The phone may have been replaced between the request and now.
         const { room, tokenHash, role } = ws.data;
         if (!store.isToken(room, role, tokenHash)) return ws.close(CLOSE_REVOKED, "revoked");
-        attach(ws);
+        if (ws.data.live) attachLive(ws); else attach(ws);
       },
       message(ws, raw) {
-        if (!isLive(ws)) return;
+        if (!isCurrent(ws)) return;
+        if (ws.data.live) return forward(ws, raw);
         try {
           receive(ws, raw);
         } catch (e) {
@@ -322,8 +397,8 @@ export function startRelay(options: RelayOptions) {
           send(ws, { t: "error", code: isDiskFull(e) ? "storage_full" : "internal" });
         }
       },
-      drain: pump,
-      close: detach,
+      drain(ws) { if (ws.data.live) resumeLive(ws); else pump(ws); },
+      close(ws) { if (ws.data.live) detachLive(ws); else detach(ws); },
     },
   });
 
@@ -338,8 +413,9 @@ export function startRelay(options: RelayOptions) {
     /** Lets running requests finish for a few seconds. Safe to call twice. */
     stop: () => stopping ??= (async () => {
       clearInterval(cleanupTimer);
-      const sockets = [...rooms.values()].flatMap((r) => [r.mac, r.phone]).filter((ws) => !!ws);
+      const sockets = [...rooms.values(), ...liveRooms.values()].flatMap((r) => [r.mac, r.phone]).filter((ws) => !!ws);
       rooms.clear();
+      liveRooms.clear();
       for (const ws of sockets) ws.close(CLOSE_SHUTDOWN, "restarting");
       // The promise of `stop()` does not resolve in Bun 1.3 once a WebSocket was open, so look for ourselves.
       void server.stop();

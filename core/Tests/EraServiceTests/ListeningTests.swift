@@ -50,6 +50,7 @@ private final class AheadSpeaker: SpeechMaker, @unchecked Sendable {
 
 private extension Service {
     var heardSoFar: Int? { recording?.samples.count }
+    func haveNews(_ s: String) { call?.liveNews = s }
 }
 
 @Suite struct ListeningTests {
@@ -130,6 +131,23 @@ private extension Service {
         #expect(await c.log == ["guess", "dropped", "hear"])
         #expect(await c.sizes[1] > c.sizes[0] * 2)
         _ = try await eventually("no recording is left") { try temp(b).isEmpty ? true : nil }
+    }
+
+    /// The phone will send the whole answer when they have finished. A new sentence before that would throw it away.
+    @Test func newsWaitForAnAnswerThatLostAPiece() async throws {
+        let c = LiveConversation(yes), (b, r) = try await start(c)
+        var v = Voice(call: r.callId)
+        b.link.phone(v.piece())
+        _ = v.piece()
+        b.link.phone(v.piece())
+        #expect(try await hint(b) { $0.isReceived == false }.turn == 1)
+        await b.service.haveNews("Canlı görüntü kesildi.")
+        await b.pass(30)
+        #expect(await b.link.says.count == 1)
+        let blob = await b.link.put(wav)
+        b.link.phone(.callUtterance(CallUtterance(callId: r.callId, turn: 1, audioBlobId: blob, durationMs: 900)))
+        _ = try await b.say(2)
+        #expect(await b.service.state.requests.first?.request.status == .decided)
     }
 
     /// Whoever talks for minutes is written down meanwhile, and the call stays however long it takes.

@@ -172,7 +172,7 @@ import UIKit
         private func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
         var zoom: ZoomableImage.ZoomView? { scrolls(window).lazy.compactMap { $0 as? ZoomableImage.ZoomView }.first }
         var pager: UIScrollView? { scrolls(window).first { $0.isPagingEnabled } }
-        var card: UIScrollView? { scrolls(window).first { !$0.isPagingEnabled } }
+        var card: UIScrollView? { scrolls(window).first { !$0.isPagingEnabled && !($0 is ZoomableImage.ZoomView) } }
         /// Points of pure white inside the safe area: a little text, and the yes button (over 4000) unless it is dimmed because it is locked.
         func white(in area: CGRect = .infinite) throws -> Int {
             let size = window.bounds.size, w = Int(size.width), h = Int(size.height), side = Int(host.view.safeAreaInsets.right)
@@ -249,6 +249,18 @@ import UIKit
             let white = try s.white()
             #expect(white > 6000, "\(white) at \(size)")
         }
+    }
+
+    /// The gap between the name and the question gives way first.
+    @Test func theQuestionOverPicturesGetsTheHeightItNeeds() async throws {
+        var r = Self.job
+        r.attachments = Self.pictures.attachments
+        r.summary = String(repeating: "Eski derlemeler çok yer kaplıyor, silince yenisi baştan kurulacak. ", count: 5)
+        let s = try Screen(r, needsScreen: true, size: CGSize(width: 402, height: 874))
+        defer { s.close() }
+        try await Task.sleep(for: .seconds(1))
+        let card = try #require(s.card)
+        #expect(card.contentSize.height > 250 && card.bounds.height >= card.contentSize.height - 1, "\(card.bounds.height) of \(card.contentSize.height)")
     }
 
     /// With the largest letters the text scrolls and the buttons stay.

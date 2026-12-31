@@ -75,6 +75,8 @@ At the top, the picture, the name and the status stand in one piece of glass on 
 
 It follows the call screen of the iPhone and is always dark, blue at the top and almost black at the bottom, whatever colour the chat has: duration, name, the mascot, and at the bottom Speaker, Message, Mute and a red End. The voice does the work. The question comes to the screen only when there are options, when the voice did not help or when the Mac asks for an answer on the screen. Photos fill the screen as in a video call.
 
+What Claude builds can be there live. The voice opens and closes it, in the same call, and the button does the same without a word. Silence is normal while somebody looks: no "Anything else?", and 10 minutes instead of the usual wait before the call ends. The spoken answer stays short ("Opening it.", "Okay, I turned it off."). When it cannot be shown, one sentence says why.
+
 "Message" opens the chat without interrupting the call, and the green "Return to call" bar at the top leads back. When a call cannot be connected, "Cancel" and "Call again" remain.
 
 A tap on a notification or on "Message" always leads to the chat itself; a page that was open above it closes.

@@ -133,7 +133,7 @@ private struct CallRowView: View {
                         .font(.rowTitle).lineLimit(isLarge ? 3 : 1)
                         .foregroundStyle(row.call.isMissed ? Color.danger : Color(.label))
                     HStack(spacing: 5) {
-                        Image(systemName: row.call.isOutgoing ? "phone.arrow.up.right" : "phone.arrow.down.left").imageScale(.small).accessibilityHidden(true)
+                        Image(systemName: row.call.symbol).imageScale(.small).accessibilityHidden(true)
                         Text(verbatim: row.call.detail)
                     }
                     .font(.rowText).foregroundStyle(color)

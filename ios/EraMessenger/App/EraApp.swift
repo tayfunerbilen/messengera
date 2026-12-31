@@ -22,11 +22,9 @@ struct EraApp: App {
                 .onOpenURL { url in
                     if let code = try? PairingCode(url: url) { delegate.model.offeredPairing = code }
                 }
-                .onContinueUserActivity("INStartCallIntent") { activity in
-                    // An entry in the phone's Recents was tapped; its handle is the session id.
-                    let intent = activity.interaction?.intent as? INStartCallIntent
-                    if let session = intent?.contacts?.first?.personHandle?.value { delegate.model.call(session) }
-                }
+                .onContinueUserActivity("INStartCallIntent", perform: call)
+                // The video button on the system's screen of a call still sends the older one.
+                .onContinueUserActivity("INStartVideoCallIntent", perform: call)
                 .onContinueUserActivity("INSendMessageIntent") { activity in
                     // iOS suggests chats that wrote before.
                     let intent = activity.interaction?.intent as? INSendMessageIntent
@@ -41,6 +39,13 @@ struct EraApp: App {
             default: break
             }
         }
+    }
+
+    private func call(_ activity: NSUserActivity) {
+        let intent = activity.interaction?.intent
+        // The handle is the session id. By name, because the class of the older intent is deprecated.
+        let session = (intent?.value(forKey: "contacts") as? [INPerson])?.first?.personHandle?.value
+        delegate.model.call(tapped: session, isVideo: activity.activityType == "INStartVideoCallIntent" || (intent as? INStartCallIntent)?.callCapability == .videoCall)
     }
 }
 

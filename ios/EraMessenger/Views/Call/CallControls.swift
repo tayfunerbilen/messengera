@@ -9,9 +9,10 @@ struct CallControls: View {
     var isSmall = false
     var isOneRow = false
     var isOverPicture = false
+    @State private var width: CGFloat = .infinity
 
     var body: some View {
-        let isOneRow = isOneRow || typeSize.isAccessibilitySize
+        let isOneRow = isInOneRow
         FloatingGroup {
             VStack(spacing: isSmall ? Space.xl : Space.xxl) {
                 if scene.isUnreachable {
@@ -26,18 +27,34 @@ struct CallControls: View {
                         speaker
                         button(String(localized: "Message"), "message") { model.showChatDuringCall() }
                         button(String(localized: "Mute"), "mic.slash", isOn: scene.call?.isMuted == true) { model.calls.setMuted(scene.call?.isMuted != true) }
-                        if isOneRow { hangUp }
+                        if isOneRow {
+                            live
+                            hangUp
+                        }
                     }
-                    if !isOneRow { hangUp }
+                    if !isOneRow {
+                        HStack(alignment: .top, spacing: 0) {
+                            live
+                            hangUp
+                            // The red button stays in the middle.
+                            if scene.offersLive { button(" ", "xmark", fill: .clear) {}.hidden() }
+                        }
+                    }
                 }
             }
             .disabled(scene.call == nil && !scene.isUnreachable)
         }
         // Its words would shrink before anything else gives way.
         .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
-    private var size: CGFloat { isSmall || isOverPicture || typeSize.isAccessibilitySize ? 62 : 78 }
+    private var size: CGFloat {
+        let size: CGFloat = isSmall || isOverPicture || typeSize.isAccessibilitySize ? 62 : 78
+        // Five in a row would touch each other on the folded iPhone Duo.
+        return isInOneRow && scene.offersLive ? min(size, max(Hit.min, width / 5 - Space.m)) : size
+    }
+    private var isInOneRow: Bool { isOneRow || typeSize.isAccessibilitySize }
 
     private func button(_ title: String, _ symbol: String, isOn: Bool = false, fill: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) { Label(title, systemImage: symbol) }
@@ -48,6 +65,15 @@ struct CallControls: View {
     }
 
     private var hangUp: some View { button(String(localized: "End"), "phone.down.fill", fill: Color(.systemRed)) { model.calls.hangUp() } }
+
+    /// The live picture, off and on again.
+    @ViewBuilder private var live: some View {
+        if scene.offersLive {
+            button(String(localized: "Live"), "play.display", isOn: scene.hasLive) { model.calls.showLive(!scene.hasLive) }
+                .accessibilityLabel("Live picture")
+                .transition(.opacity)
+        }
+    }
 
     /// Switches between the ear and the speaker. With headphones or a car the user chooses from the list of the system.
     @ViewBuilder private var speaker: some View {

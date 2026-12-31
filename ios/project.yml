@@ -17,7 +17,7 @@ settings:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: 1.4.0
-    CURRENT_PROJECT_VERSION: 23
+    CURRENT_PROJECT_VERSION: 24
     SUPPORTS_MACCATALYST: NO
     # The texts in the code are the English ones; `Tools/strings.py` keeps the catalogs complete.
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -63,7 +63,7 @@ targets:
         NSLocalNetworkUsageDescription: The local network connects you directly to your Mac at home.
         NSMicrophoneUsageDescription: The microphone picks up what you say in calls and voice messages. It's encrypted and sent to your Mac.
         NSPhotoLibraryAddUsageDescription: Saves photos and videos from your chats to Photos.
-        NSUserActivityTypes: [INStartCallIntent, INSendMessageIntent]
+        NSUserActivityTypes: [INStartCallIntent, INStartVideoCallIntent, INSendMessageIntent]
         UIBackgroundModes: [voip, audio]
         UILaunchScreen:
           UIColorName: LaunchBackground

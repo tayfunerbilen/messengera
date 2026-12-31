@@ -216,6 +216,8 @@ public struct PhoneHello: Codable, Sendable, Hashable {
     public var language: Language?
     /// Nil: an app that cannot ask for it yet.
     public var manner: Manner?
+    /// The app can play live pictures in a call. Nil: an older one.
+    public var showsLive: Bool?
     public init(deviceName: String, appVersion: String, bundleId: String, voipToken: String?, alertToken: String?,
                 pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil, language: Language? = nil, manner: Manner? = nil) {
         self.deviceName = deviceName; self.appVersion = appVersion; self.bundleId = bundleId
@@ -291,6 +293,7 @@ public enum Message: Sendable, Hashable {
     case callSay(CallSay)
     case callSpeech(CallSpeech)
     case callHint(CallHint)
+    case callLive(CallLive)
     case receipt(DecisionReceipt)
     /// What a session does now.
     case activity(SessionActivity)
@@ -303,6 +306,7 @@ public enum Message: Sendable, Hashable {
     case callUtterance(CallUtterance)
     case callAudio(CallVoice)
     case callStats(CallStats)
+    case callShow(CallShow)
     case decision(Decision)
     case syncRequest
     case chatChange(ChatChange)
@@ -341,8 +345,8 @@ public enum Message: Sendable, Hashable {
 extension Message: Codable {
     private enum Key: String, CodingKey { case type, body }
     private enum Kind: String, Codable {
-        case snapshot, session, request, callRing, callSay, callSpeech, callHint, receipt, activity
-        case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
+        case snapshot, session, request, callRing, callSay, callSpeech, callHint, callLive, receipt, activity
+        case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, callShow, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
         case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport,
              setTuning, modelQuery, modelOptions, usageQuery, usageReport
     }
@@ -358,6 +362,7 @@ extension Message: Codable {
         case .callSay: self = .callSay(try body(CallSay.self))
         case .callSpeech: self = .callSpeech(try body(CallSpeech.self))
         case .callHint: self = .callHint(try body(CallHint.self))
+        case .callLive: self = .callLive(try body(CallLive.self))
         case .receipt: self = .receipt(try body(DecisionReceipt.self))
         case .activity: self = .activity(try body(SessionActivity.self))
         case .hello: self = .hello(try body(PhoneHello.self))
@@ -366,6 +371,7 @@ extension Message: Codable {
         case .callUtterance: self = .callUtterance(try body(CallUtterance.self))
         case .callAudio: self = .callAudio(try body(CallVoice.self))
         case .callStats: self = .callStats(try body(CallStats.self))
+        case .callShow: self = .callShow(try body(CallShow.self))
         case .decision: self = .decision(try body(Decision.self))
         case .syncRequest: self = .syncRequest
         case .chatChange: self = .chatChange(try body(ChatChange.self))
@@ -406,6 +412,7 @@ extension Message: Codable {
         case .callSay(let b): try put(.callSay, b)
         case .callSpeech(let b): try put(.callSpeech, b)
         case .callHint(let b): try put(.callHint, b)
+        case .callLive(let b): try put(.callLive, b)
         case .receipt(let b): try put(.receipt, b)
         case .activity(let b): try put(.activity, b)
         case .hello(let b): try put(.hello, b)
@@ -414,6 +421,7 @@ extension Message: Codable {
         case .callUtterance(let b): try put(.callUtterance, b)
         case .callAudio(let b): try put(.callAudio, b)
         case .callStats(let b): try put(.callStats, b)
+        case .callShow(let b): try put(.callShow, b)
         case .decision(let b): try put(.decision, b)
         case .syncRequest: try c.encode(Kind.syncRequest, forKey: .type)
         case .chatChange(let b): try put(.chatChange, b)

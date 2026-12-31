@@ -8,7 +8,7 @@ For anything larger than a small fix, please open an issue first, so that nobody
 
 | Folder | Language | Good to know |
 |---|---|---|
-| `core/` | Swift 6 | `EraCore`: types, encryption and the relay client, shared with the iPhone app. `EraVoice`: what is said and understood in a call, and how risky an action is. `EraService`: the service on the Mac. `era`: the command. |
+| `core/` | Swift 6 | `EraCore`: types, encryption and the relay client, shared with the iPhone app. `EraVoice`: what is said and understood in a call, and how risky an action is. `EraSim`: the screen of a simulator, in Objective-C. `EraService`: the service on the Mac. `era`: the command. |
 | `ios/` | Swift, SwiftUI | The Xcode project is made by XcodeGen from `project.yml`. Do not edit or commit it. |
 | `plugin/` | TypeScript | Hooks for Claude Code |
 | `relay/` | TypeScript, Bun | No packages |

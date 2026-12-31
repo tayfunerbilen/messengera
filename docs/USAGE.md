@@ -14,6 +14,8 @@ Type `/callme on` in a session, at any point. `/callme off` switches calls off. 
 
 **You can call too.** Tap the phone button in the chat. If a question is waiting, it comes first. Then you say what you want.
 
+**See it live.** While Claude builds an app in an iOS Simulator, say "show me the screen" in a call, and the picture comes to your phone while you go on talking. The button on the call screen does the same. "Turn off the picture" ends it, and so does the end of the call. When Claude calls because you should look at something, the picture comes by itself as soon as you answer. While you look, nobody asks whether there is anything else; the call ends by itself only after 10 minutes of silence. Looking approves nothing: a question that was open stays open. If it cannot be shown, you hear why.
+
 **One question interrupts you once.** If the phone is going to ring, the notification arrives silently. If you do not answer, the same notification becomes a missed call, with a sound. A muted chat makes no sound at all.
 
 **When Claude stops because of an error or a usage limit,** the phone does not ring. The chat gets one line that says so, and what you write waits until Claude can go on.

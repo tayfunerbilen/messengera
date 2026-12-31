@@ -39,6 +39,9 @@ struct PictureControls: View {
     let insets: EdgeInsets
     let margin: CGFloat
     let picture: String?
+    /// Where a live picture stands. It is not covered: it is an app, with its own buttons at the edges.
+    @Binding var room: CGRect?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: Space.l) {
@@ -55,7 +58,12 @@ struct PictureControls: View {
             .frame(maxWidth: .infinity)
             .background { shade(.top) }
             .allowsHitTesting(false)
-            Spacer(minLength: 0)
+            Color.clear.allowsHitTesting(false)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("call")) } action: { new in
+                    withAnimation(room == nil ? nil : Motion.settle(reduceMotion)) { room = new }
+                }
+                // Over pictures that lie behind everything it is only a gap, and the question needs the height.
+                .layoutPriority(scene.hasLive ? 0 : -1)
             VStack(spacing: Space.l) {
                 if let card = scene.note.card, scene.note.pictureChoice(picture, of: scene.pictures) == nil {
                     CallDecision(card: card, session: scene.session, isOverPicture: true)
@@ -73,13 +81,15 @@ struct PictureControls: View {
     }
 
     /// Keeps white text readable on a white picture.
-    private func shade(_ edge: VerticalEdge) -> some View {
-        LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.55), location: 0.7), .init(color: .clear, location: 1)],
-                       startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
-            .padding(edge == .top ? .top : .bottom, -(edge == .top ? insets.top : insets.bottom))
-            .padding(edge == .top ? .bottom : .top, -40)
-            .padding(.horizontal, -1000)
-            .allowsHitTesting(false)
+    @ViewBuilder private func shade(_ edge: VerticalEdge) -> some View {
+        if !scene.hasLive {
+            LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.55), location: 0.7), .init(color: .clear, location: 1)],
+                           startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
+                .padding(edge == .top ? .top : .bottom, -(edge == .top ? insets.top : insets.bottom))
+                .padding(edge == .top ? .bottom : .top, -40)
+                .padding(.horizontal, -1000)
+                .allowsHitTesting(false)
+        }
     }
 }
 

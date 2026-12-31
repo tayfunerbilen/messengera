@@ -20,15 +20,25 @@ struct CallRecord: Codable, Hashable, Identifiable, Sendable {
     var isOutgoing = false
     var result: Result
     var seconds: Int?
+    /// Something was shown live in it. Nil in those from before January 2027.
+    var wasLive: Bool?
 
     var isMissed: Bool { result == .missed }
+
+    /// What it was, without how it went.
+    var kind: String { wasLive == true ? String(localized: "Video call") : String(localized: "Voice call") }
+
+    /// In a list, with its direction.
+    var symbol: String {
+        if wasLive == true { isOutgoing ? "arrow.up.right.video" : "arrow.down.left.video" } else { isOutgoing ? "phone.arrow.up.right" : "phone.arrow.down.left" }
+    }
 
     /// In the chat: "Missed call", "Voice call · 2 min".
     var title: String {
         switch result {
         case .missed: String(localized: "Missed call")
         case .unreachable: String(localized: "No answer")
-        case .answered, .dismissed: seconds.map { String(localized: "Voice call · \(CallTime.short($0))") } ?? String(localized: "Voice call")
+        case .answered, .dismissed: seconds.map { "\(kind) · \(CallTime.short($0))" } ?? kind
         }
     }
 
@@ -53,7 +63,7 @@ extension CallRecord {
                 }
             }
         self.init(id: s.ring.callId, requestId: s.ring.requestId, sessionId: s.ring.sessionId, name: s.ring.callerName, at: s.startedAt,
-                  isOutgoing: s.isOutgoing, result: result, seconds: s.seconds)
+                  isOutgoing: s.isOutgoing, result: result, seconds: s.seconds, wasLive: s.wasLive ? true : nil)
     }
 
     /// A ring the phone could not even show.

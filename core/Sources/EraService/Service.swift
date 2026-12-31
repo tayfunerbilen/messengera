@@ -90,6 +90,12 @@ public actor Service {
     private var fetching: Set<String> = []
     /// Never the same number twice, so late work of one call cannot touch another.
     var generations = 0
+    var showing: Showing?
+    var showRuns = 0
+    /// Shows that are over and still let go of their simulator.
+    var stoppingShow: Task<Void, Never>?
+    /// The conversation hears what can be shown.
+    var telling: Task<Void, Never>?
     /// Calls that are over while their last words are still being understood.
     var leaving: [Int: Call] = [:]
     /// The last long talk that broke off with its call.
@@ -226,6 +232,7 @@ public actor Service {
         // The relay has deleted what arrived until now, so it has to be stored before the link is let go.
         await link?.stop()
         try? await Task.sleep(for: .milliseconds(50))
+        await stoppingShow?.value
         await detachLink()
         await deps.coolDown()
     }
@@ -250,6 +257,7 @@ public actor Service {
     func changed() {
         state.prune(now: now)
         save()
+        followView()
         deps.keepAwake(mustStayAwake())
         reschedule()
     }
@@ -366,9 +374,10 @@ public actor Service {
         case .modelQuery: Task { await self.tellModels() }
         case .usageQuery: Task { await self.tellUsage() }
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .modelOptions, .usageReport: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .modelOptions, .usageReport: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
+        case .callShow(let s): phoneShows(s)
         }
     }
 
@@ -471,6 +480,7 @@ public actor Service {
     private func makeRequest(_ i: RequestInput, fromPlugin: Bool, needsWaiter: Bool, grace: Millis?) async throws -> String {
         guard !i.sessionId.isEmpty, i.kind != .talk else { throw EraFailure(tx("sessionId can't be empty.", tr: "sessionId boş olamaz.")) }
         guard (i.images ?? []).isEmpty else { throw EraFailure(Self.noPaths) }
+        if i.live == true { try await checkLive(i.sessionId) }
         let handed = i.files ?? [], home = home
         let files = handed.isEmpty ? [] : try await prepare { try await Attachments.prepare(handed, home: home) }
         let wasOn = session(i.sessionId)?.info.isEnabled
@@ -508,7 +518,7 @@ public actor Service {
         }
         let request = EraRequest(id: i.requestId ?? UUID().uuidString.lowercased(), sessionId: i.sessionId, sessionName: name, kind: i.kind, risk: risk, title: t.title, summary: t.summary,
                                  prompt: t.prompt, detail: t.detail, newDetail: t.newDetail, toolName: i.toolName, choices: RequestInput.choices(i.choices),
-                                 questions: questions, yesLabel: risk == .high ? nil : yesLabel, createdAt: at, expiresAt: at + Self.requestLife)
+                                 questions: questions, yesLabel: risk == .high ? nil : yesLabel, createdAt: at, expiresAt: at + Self.requestLife, isLive: i.live == true ? true : nil)
         guard ((try? EraJSON.encode(Message.request(request)).count) ?? .max) <= Self.maxMessageBytes else {
             Attachments.remove(files, home: home)
             throw EraFailure(tx("The question is too long. Shorten the summary or the options.", tr: "Soru çok uzun; özeti ya da seçenekleri kısalt."))
@@ -914,7 +924,7 @@ public actor Service {
     }
 
     /// `isBack`: the plugin reports in. Anything else can be a late command of a session that has ended, and does not bring it back.
-    private func touch(_ id: String, cwd: String, plugin: Bool, name: String?, isBack: Bool = false) {
+    func touch(_ id: String, cwd: String, plugin: Bool, name: String?, isBack: Bool = false) {
         contact[id] = now
         if session(id) == nil {
             let info = SessionInfo(id: id, name: name ?? Self.folder(cwd), project: Self.folder(cwd), isEnabled: plugin, isOnline: plugin, lastActivityAt: now)
@@ -1202,12 +1212,16 @@ public actor Service {
         post(.chat(m))
     }
 
+    /// Words from a call name no request. While the session is blocked in a dialog or a call, they would be taken for its answer.
+    /// The same goes for a stopped session while the call is about its question.
+    func isBlocked(_ sessionId: String) -> Bool {
+        let discussed = call?.phase == .active && call?.ending == nil ? call?.requestId : nil
+        return state.requests.contains { $0.request.sessionId == sessionId && $0.request.status.isOpen && ($0.request.kind != .stopped || $0.request.id == discussed) }
+    }
+
     private func takeInbox(_ sessionId: String) -> [InboxMessage] {
         var out: [InboxMessage] = []
-        // Words from a call name no request. While the session is blocked in a dialog or a call, they would be taken for its answer.
-        // The same goes for a stopped session while the call is about its question.
-        let discussed = call?.phase == .active && call?.ending == nil ? call?.requestId : nil
-        let isBlocked = state.requests.contains { $0.request.sessionId == sessionId && $0.request.status.isOpen && ($0.request.kind != .stopped || $0.request.id == discussed) }
+        let isBlocked = self.isBlocked(sessionId)
         for i in state.inbox.indices where state.inbox[i].sessionId == sessionId && state.inbox[i].handedOutAt == nil {
             let item = state.inbox[i]
             if let text = item.text {
@@ -1705,7 +1719,11 @@ public actor Service {
             times += (state.messages.compactMap(\.arrivesBy) + state.inbox.map { $0.receivedAt + Self.fileLimit }).filter { $0 > t }
         }
         times += livesWake(t)
-        if let c = call { times += c.nextWake(policy) + (recording?.nextWake ?? []) }
+        if let c = call {
+            times += c.nextWake(policy) + (recording?.nextWake ?? [])
+            // Its time has come, but they are talking.
+            if let at = liveNewsTime(c) { times.append(at > t ? at : t + 500) }
+        }
         else if let from = canRingFrom { times += candidates().map { max($0.ringAt, from) } }
         if isLinkUp { times += (state.heldDecisions ?? []).map(\.until) }
         return max(times.min()!, t + 20)

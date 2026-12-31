@@ -24,8 +24,8 @@ extension Demo {
             m.store.update { $0.apply(.session(SessionInfo(id: id, name: tx("Release pipeline", tr: "Dağıtım hattı"), project: tx("release-tools", tr: "dagitim"), isEnabled: true, isOnline: true, lastActivityAt: now))) }
             act(id, isWorking ? "writing" : "idle", in: m)
         }
-        func call(_ result: CallRecord.Result, isOutgoing: Bool, seconds: Int? = nil, ago: Millis) {
-            m.store.update { $0.add(CallRecord(id: "t-c\(ago)", requestId: "", sessionId: id, name: tx("Release pipeline", tr: "Dağıtım hattı"), at: now - ago * minute, isOutgoing: isOutgoing, result: result, seconds: seconds)) }
+        func call(_ result: CallRecord.Result, isOutgoing: Bool, seconds: Int? = nil, wasLive: Bool? = nil, ago: Millis) {
+            m.store.update { $0.add(CallRecord(id: "t-c\(ago)", requestId: "", sessionId: id, name: tx("Release pipeline", tr: "Dağıtım hattı"), at: now - ago * minute, isOutgoing: isOutgoing, result: result, seconds: seconds, wasLive: wasLive)) }
         }
         func history(_ count: Int, from ago: Millis = 30) {
             let said = [tx("I'm connected to the server.", tr: "Sunucuya bağlandım."), tx("The old version took 4.2 seconds to load, the new one takes 1.1. Most of that comes from smaller images.", tr: "Eski sürüm 4,2 saniyede açılıyordu, yenisi 1,1 saniyede açılıyor. Farkın çoğu resimlerin küçülmesinden geliyor."), tx("Nice", tr: "Güzel"), tx("I checked the error logs too. Nothing new.", tr: "Hata kayıtlarını da kontrol ettim, yeni bir şey yok."), tx("What about the old links?", tr: "Peki ya eski adresler?"), tx("They all lead to the new pages.", tr: "Hepsi yeni sayfalara yönleniyor.")]
@@ -48,7 +48,7 @@ extension Demo {
             call(.answered, isOutgoing: true, seconds: 154, ago: 40)
             say(.system, tx("The call ended without a decision.", tr: "Arama karar verilmeden bitti."), ago: 39)
             call(.unreachable, isOutgoing: true, ago: 20)
-            call(.answered, isOutgoing: false, seconds: 41, ago: 5)
+            call(.answered, isOutgoing: false, seconds: 541, wasLive: true, ago: 5)
         case "plan":
             say(.agent, tx("The plan is ready.", tr: "Planı hazırladım."), ago: 3)
             ask(request(.plan, title: tx("Plan approval", tr: "Plan onayı"), prompt: tx("Should I start with this plan?", tr: "Bu planla başlayayım mı?"), detail: tx("## Server move\n\n", tr: "## Sunucu taşıma\n\n") + (1...9).map { tx("\($0). **Step \($0):** Take the backup, try it on the new server and write down the result.", tr: "\($0). **Adım \($0):** Yedeği al, yeni sunucuda dene ve sonucu yaz.") }.joined(separator: "\n")))

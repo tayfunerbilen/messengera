@@ -42,6 +42,8 @@ public struct RequestInput: Codable, Sendable {
     public var requestId: String?
     public var risk: Risk?
     public var yesLabel: String?
+    /// The call is about something to look at live.
+    public var live: Bool?
     public init(sessionId: String, cwd: String, kind: RequestKind) { self.sessionId = sessionId; self.cwd = cwd; self.kind = kind }
 
     static func choices(_ list: [ChoiceInput]?) -> [Choice] {
@@ -94,6 +96,8 @@ struct StoredSession: Codable, Sendable {
     var process: ProcessMark?
     /// Of `info.nextTuning`: the session says with it that it has done that.
     var tuningOrder: String?
+    /// What it builds, as far as that can be shown live.
+    var live: LiveNote?
 
     /// `/callme off` stands above everything else.
     mutating func setAway(_ reason: SessionAbsence.Reason?, at t: Millis) {

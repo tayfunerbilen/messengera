@@ -61,6 +61,7 @@
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INStartCallIntent</string>
+		<string>INStartVideoCallIntent</string>
 		<string>INSendMessageIntent</string>
 	</array>
 	<key>UIBackgroundModes</key>

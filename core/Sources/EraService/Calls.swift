@@ -53,6 +53,16 @@ struct Call {
     var lostPatience = Self.lostLimit
     /// Goes up with every part of a long recording that is written down.
     var workDone = 0
+    /// Of the last message about the live picture.
+    var liveNumber = 0
+    /// Why there is no live picture, still to be said.
+    var liveNews: String?
+    /// They want to see it as soon as the session, which knows that, tells what there is.
+    var waitsForLive = false
+    var hasPassedLive = false
+    var isRelayOld = false
+    /// What the conversation knows of the live picture.
+    var toldView: LiveView?
 
     func nextWake(_ p: RingPolicy) -> [Millis] {
         phase == .ringing ? [ringEndsAt + p.answerSlack] : [deadline] + (lostSince.map { [$0 + lostPatience] } ?? [])
@@ -93,7 +103,7 @@ extension Service {
         state.requests[i].isAlertQuiet = nil
         state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: c.ringEndsAt)
         let ring = CallRing(callId: c.id, requestId: requestId, sessionId: r.sessionId, callerName: session(r.sessionId)?.info.name ?? r.sessionName,
-                            hasImages: r.attachments.contains { $0.kind == .image }, expiresAt: c.ringEndsAt)
+                            hasImages: r.isLive == true || r.attachments.contains { $0.kind == .image }, expiresAt: c.ringEndsAt)
         log.write("call \(c.id) rings for \(requestId), attempt \(state.requests[i].attempts)")
         getReady()
         if let opening = deps.opening(r) { makeAhead(opening) }
@@ -161,6 +171,7 @@ extension Service {
                 // The sound was sent once. A phone that lost it reads the text itself.
                 s.voice = nil
                 post(.callSay(s), ttl: 120)
+                if let s = showing, s.isReady { tellLive(.on, s) }
             }
             return
         }
@@ -367,6 +378,7 @@ extension Service {
             state.requests[i].attempts = max(state.requests[i].attempts, 1)
             state.requests[i].ringAt = policy.afterMissed(attempts: state.requests[i].attempts, now: now)
         }
+        if r.isLive == true { wantLive(true, isAboutIt: true) }
         converse(about: r, before: before, heard: heard)
     }
 
@@ -385,6 +397,8 @@ extension Service {
             await old?.close()
             let conversation = await make(r, history, voice, place)
             guard self.adopt(conversation, generation) else { return await conversation.close() }
+            self.tellView()
+            await self.telling?.value
             var step = await conversation.open(greets: before.isEmpty)
             let isShownOnly = step.heard == nil && heard != nil
             if isShownOnly { step.heard = heard }
@@ -464,6 +478,7 @@ extension Service {
         if let t = step.trace { log.write("call understood: \(t) (\(index(c.requestId).map { state.requests[$0].request }.map { "\($0.kind.rawValue), \($0.risk.rawValue)" } ?? "gone"))") }
         if !step.resumes, !step.keepsTold { call?.told = step.toldSoFar; call?.aside = step.asideSoFar }
         if step.resumes, let last = c.lastSay { return say(last.text, expects: last.expects, resumes: true) }
+        if let on = step.live { wantLive(on) }
         guard let r = subject(c) else {
             // It was settled while they talked, and nobody interrupted them. A yes or no to it comes too late, everything else they said still counts.
             if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: nil) }
@@ -529,6 +544,12 @@ extension Service {
         let bridge = call?.lastSay?.goesOn == true ? speech : nil
         saveUnfinished()
         guard var c = call else { return }
+        var text = text
+        if let news = c.liveNews, resumes != true, goesOn != true {
+            // It comes first, or the question at the end would stand in the middle.
+            if expects != .nothing { text = "\(news) \(text)" }
+            c.liveNews = nil
+        }
         c.turn += 1
         c.isBusy = false
         let s = CallSay(callId: c.id, requestId: c.requestId, turn: c.turn, text: text.trimmingCharacters(in: .whitespaces), expects: expects, heard: heard, showImage: showImage, resumes: resumes, voice: resumes == true ? nil : macVoice,
@@ -538,10 +559,11 @@ extension Service {
         c.heldTime = 0
         if resumes != true { c.heardChars = 0 }
         c.lostPatience = Call.lostLimit
-        c.deadline = now + Self.speechTime(s.text) + (expects == .nothing ? Self.goodbyeTime : expects == .screenApproval ? Self.approvalTime : Self.replyTime)
+        c.deadline = now + Self.speechTime(s.text) + (expects == .nothing ? Self.goodbyeTime : patience(expects))
         dropRecording()
         call = c
         post(.callSay(s), ttl: 120)
+        offerLive()
         noteAnswer(s)
         if let voice = s.voice { speak(s, voice, after: bridge) }
         prepareReplies(s)
@@ -690,6 +712,8 @@ extension Service {
         guard let c = call, c.id == id else { return }
         saveUnfinished(mayFollow: true)
         call = nil
+        // The phone lets go of the picture with the call.
+        stopShowing(tell: false)
         speech?.cancel(); speech = nil
         recording = nil
         followLanguage()
@@ -720,6 +744,12 @@ extension Service {
             return finishCall(c.id, reason: .failed, tell: true)
         }
         checkRecording(t)
+        // Not into an answer that is still on its way, also when a piece of it is missing and the phone will send the whole.
+        let isAnswering = recording.map { $0.turn == c.turn && $0.isUnfinished && $0.phase != .dropped } ?? false
+        if let at = liveNewsTime(c), t >= at, !isAnswering, let news = c.liveNews, let last = c.lastSay {
+            call?.liveNews = nil
+            return say(news, expects: last.expects)
+        }
         guard t >= c.deadline else { return }
         if let reason = c.ending { return finishCall(c.id, reason: reason, tell: true) }
         if c.isBusy {

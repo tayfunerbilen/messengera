@@ -26,6 +26,7 @@ final class RelayLink {
     @ObservationIgnored var onConnected: () -> Void = {}
     @ObservationIgnored var onMacReachable: () -> Void = {}
     @ObservationIgnored private var client: RelayClient?
+    @ObservationIgnored private var config: RelayConfig?
     @ObservationIgnored private var reader: Task<Void, Never>?
     /// Sending from one task keeps the order of messages.
     @ObservationIgnored private var lastSend: Task<Sent, Never>?
@@ -49,6 +50,7 @@ final class RelayLink {
     func configure(_ config: RelayConfig, folder: URL) throws {
         let c = try RelayClient(config: config, role: .phone, stateURL: Self.stateURL(config.room, folder)) { Log.app.notice("\($0, privacy: .public)") }
         client = c
+        self.config = config
         reader?.cancel()
         reader = Task { [weak self] in
             for await e in c.events { self?.handle(e) }
@@ -108,6 +110,7 @@ final class RelayLink {
         await client?.stop()
         reader?.cancel()
         client = nil
+        config = nil
         isRunning = false
         network?.cancel()
         network = nil
@@ -212,6 +215,12 @@ final class RelayLink {
                 try? await Task.sleep(for: .seconds(Self.patience))
             }
         }
+    }
+
+    /// The second connection, for the live pictures of a call.
+    func liveLine(_ stream: String) -> (any LiveLine)? {
+        guard let config, let address = try? LiveSocket.Address(config, stream: stream) else { return nil }
+        return try? LiveSocket(address, role: .phone)
     }
 
     private static func stateURL(_ room: String, _ folder: URL) -> URL { folder.appending(path: "relay-\(room).json") }

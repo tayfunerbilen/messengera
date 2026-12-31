@@ -126,6 +126,10 @@ public actor RequestConversation: Conversation {
         var hasAskedForMore = false
         /// Both sides of the call, the newest last.
         var talk: [String] = []
+        /// What the last words asked of the live picture.
+        var wantsLive: Bool?
+        /// They look, and since then nothing but sounds has come.
+        var quietSince: ContinuousClock.Instant?
     }
     private struct Looking {
         var question: String
@@ -146,6 +150,10 @@ public actor RequestConversation: Conversation {
     /// What comes first when several work on the same words.
     private enum Soonest { case opening(String), found, nothing }
     private var memory = Memory()
+    /// Not part of the memory: it changes while somebody speaks, and a guess must not bring back the old one.
+    private var view = LiveView()
+    /// As long as the service waits for somebody who looks.
+    private let quietLimit: Duration
     /// Works on words that may go on.
     private var isGuess = false
     private var stage: Stage { get { memory.stage } set { memory.stage = newValue } }
@@ -179,8 +187,8 @@ public actor RequestConversation: Conversation {
     /// "Is there something else you need?", in our words or those of the model.
     private static func asksForMore(_ s: String) -> Bool { Text.matches(Text.folded(s), tx("\\b(any|some)(thing| ?one) else\\b", tr: "baska")) }
 
-    public init(request: EraRequest, transcriber: any Transcriber, interpreter: any Interpreter, secondEar: (any SecondEar)? = nil, written: String = "", looker: (any Looker)? = nil) {
-        self.request = request; self.transcriber = transcriber; self.interpreter = interpreter; self.secondEar = secondEar; self.written = written; self.looker = looker
+    public init(request: EraRequest, transcriber: any Transcriber, interpreter: any Interpreter, secondEar: (any SecondEar)? = nil, written: String = "", looker: (any Looker)? = nil, quietLimit: Duration = .seconds(600)) {
+        self.request = request; self.transcriber = transcriber; self.interpreter = interpreter; self.secondEar = secondEar; self.written = written; self.looker = looker; self.quietLimit = quietLimit
         composer = Composer(request: request, written: written)
         terms = Vocabulary.terms(for: request)
         isReport = request.kind == .talk || request.kind == .stopped && RiskPolicy.isReport(prompt: request.prompt, detail: "\(request.detail ?? "")\n\(request.summary)")
@@ -248,7 +256,7 @@ public actor RequestConversation: Conversation {
     }
 
     /// Nobody asks "Anything else?" after every sentence. In a call of the user's own it is asked once they stay silent.
-    private func asking(_ said: String, _ question: String) -> String { request.kind == .talk ? said : "\(said) \(question)" }
+    private func asking(_ said: String, _ question: String) -> String { request.kind == .talk || view.isShown && question == Self.anythingElse ? said : "\(said) \(question)" }
 
     private static func asking(_ question: String) -> String { tx("My question: ", tr: "Sorum: ") + Text.asSentence(question) }
 
@@ -300,7 +308,7 @@ public actor RequestConversation: Conversation {
         let whole = found.map { Text.asSentence($0.answer) } ?? ""
         let rest = whole.hasPrefix(told) ? Text.trimmed(String(whole.dropFirst(told.count))) : Text.sentences(whole).dropFirst().joined(separator: " ")
         let more = Text.sentences(Text.speakable(rest, limit: 700)).filter { !$0.contains("?") || !WordRisk.actions($0) }.joined(separator: " ")
-        var step = say(more.isEmpty ? hasOnlyNotes || request.kind == .talk ? Self.anythingElse : shortQuestion : asking(more, hasOnlyNotes ? Self.anythingElse : shortQuestion), .reply)
+        var step = say(more.isEmpty ? view.isShown && takesWords ? tx("I'm listening.", tr: "Dinliyorum.") : hasOnlyNotes || request.kind == .talk ? Self.anythingElse : shortQuestion : asking(more, hasOnlyNotes ? Self.anythingElse : shortQuestion), .reply)
         memory.toldBefore = told
         step.trace = "looked up, \(found == nil ? "broke off" : "found")"
         (step.toldSoFar, step.asideSoFar) = soFar
@@ -390,8 +398,8 @@ public actor RequestConversation: Conversation {
 
     public func guess(wav: URL, after said: String, over spoken: String?, early: Early) async {
         await dropGuess()
-        let copy = RequestConversation(request: request, transcriber: transcriber, interpreter: interpreter, secondEar: secondEar, written: written, looker: looker)
-        await copy.take(memory)
+        let copy = RequestConversation(request: request, transcriber: transcriber, interpreter: interpreter, secondEar: secondEar, written: written, looker: looker, quietLimit: quietLimit)
+        await copy.take(memory, view)
         let choices = choices, began = ContinuousClock.now
         guess = Guess(copy: copy, work: Task {
             defer { try? FileManager.default.removeItem(at: wav) }
@@ -425,7 +433,16 @@ public actor RequestConversation: Conversation {
         if let turn = await g.copy.lastAsked { await interpreter.forget(turn) }
     }
 
-    private func take(_ m: Memory) { memory = m; isGuess = true }
+    private func take(_ m: Memory, _ v: LiveView) { memory = m; view = v; isGuess = true }
+
+    public func sees(_ live: LiveView) async {
+        if live.isShown != view.isShown {
+            memory.quietSince = nil
+            // The button on the phone says nothing, so it is not in `picture`.
+            looked()
+        }
+        view = live
+    }
     private var hasAskedTheModel: Bool { turnsAsked > 0 }
 
     /// Runs `work` and forgets what it did.
@@ -455,6 +472,7 @@ public actor RequestConversation: Conversation {
         if case .finished = stage { return Step(text: tx("I already have your answer.", tr: "Cevabını zaten aldım."), expects: .nothing) }
         memory.longTalk = nil
         memory.goesOnTalking = false
+        memory.wantsLive = nil
         async let second = secondEar?.hear(wav: wav)
         let started = ContinuousClock.now
         var heard: Heard, problem: String?
@@ -481,6 +499,12 @@ public actor RequestConversation: Conversation {
         switch heard {
         case .silence, .unclear:
             if spoken != nil { return resumed }
+            // They are looking. A sound of the room ends nothing, and nobody is asked again, unless there has been nothing else for so long that they may have left.
+            if view.isShown, case let since = memory.quietSince ?? .now, ContinuousClock.now - since < quietLimit {
+                memory.quietSince = since
+                looked()
+                return say(tx("I'm here.", tr: "Buradayım."), isConfirming ? .confirmation : .reply)
+            }
             // Nothing more came after the decision.
             if request.kind == .talk, notes.isEmpty, heard == .silence, lastSpoken.hasSuffix(Self.anythingElse) {
                 var step = say(tx("Okay.", tr: "Tamam."), .nothing)
@@ -502,6 +526,7 @@ public actor RequestConversation: Conversation {
                 if case .confirming = stage { return resumed }
                 if ChoiceMatcher.exact(text, choices: choices) == nil { return resumed }
             }
+            memory.quietSince = nil
             // Half a minute of street noise around an "evet" is no long talk. With words missing nothing in it is certain.
             memory.longTalk = text.count > InterpreterTurn.long || text.contains("[…]") || !said.isEmpty && Text.words(text).count > 15 ? text : nil
             memory.goesOnTalking = memory.isLong && !Lexicon.closes(text)
@@ -511,6 +536,7 @@ public actor RequestConversation: Conversation {
             var step = await answer(to: text, also: also, early)
             step.putsOff = step.commit?.verdict == .allow || step.commit?.verdict == .answer ? nil : memory.putsOff
             step.heard = text
+            step.live = memory.wantsLive
             if step.problem == nil { step.problem = problem }
             step.listenMs = listenMs
             // They may have meant all of it, or are about to say more: the call does not end on that.
@@ -574,6 +600,11 @@ public actor RequestConversation: Conversation {
     private func plain(_ text: String, also: String?) -> Plain {
         trace = "matched"
         if memory.isLong { return .ask(isYes: false) }
+        if let on = LiveWish.match(text, hasImages: request.attachments.contains { $0.kind == .image }), on || view.isShown, ChoiceMatcher.exact(text, choices: choices) == nil {
+            // "What should a tap on it do?" "Show the app." is an answer, and only the model can tell.
+            let mayAnswer = on && hasJustAsked && !isReport && !isConfirming && choices.isEmpty && !composer.isPlainYesNo && !LiveWish.isForNow(text)
+            return mayAnswer ? .ask(isYes: false) : .step(picture(on))
+        }
         var isYes = false
         /// Not when the other recogniser heard the opposite.
         func match(about: String) -> YesNo {
@@ -643,7 +674,7 @@ public actor RequestConversation: Conversation {
             readBack: readBack, review: isReview ? request.questions.map { ReviewedAnswer(question: $0, answer: (answers[$0.id] ?? []).joined(separator: ", ")) } : [], lastSpoken: [memory.toldBefore, lastSpoken].compactMap { $0 }.joined(separator: " "),
             heardOnly: cutAt.flatMap { $0.count < lastSpoken.count ? $0 : nil },
             saidBefore: notes.flatMap(\.said).map { $0.count > InterpreterTurn.long ? "\($0.prefix(300)) […] \($0.suffix(200))" : $0 },
-            mayAskBack: turnsBack < Self.maxTurnsBack, mayLook: looker != nil, userSaid: text, alsoHeard: also)
+            mayAskBack: turnsBack < Self.maxTurnsBack, mayLook: looker != nil, userSaid: text, alsoHeard: also, live: view)
         let spoken = [memory.toldBefore, lastSpoken].compactMap { $0 }.joined(separator: " "), before = memory.talk + ["Agent: \(spoken)"]
         memory.toldBefore = nil
         memory.talk = (before + ["User: \(text)"]).suffix(12)
@@ -659,7 +690,7 @@ public actor RequestConversation: Conversation {
         do {
             let work = Task { try await interpreter.interpret(turn) { i in Task { await self.foresee(i, text, number, early) } } }
             // Nobody has to understand a plain question before it is answered.
-            if let ahead, takesWords, !isConfirming, !isYes, !memory.isLong, Lexicon.onlyAsks(text) {
+            if let ahead, takesWords, !isConfirming, !isYes, !memory.isLong, Lexicon.onlyAsks(text), !LiveWish.isMentioned(in: text) {
                 let first = await soonest(ahead) { _ = try? await work.value }
                 if case .nothing = first {} else {
                     thinking = nil
@@ -675,7 +706,14 @@ public actor RequestConversation: Conversation {
             let step = isYes ? approve(text, action: trusted(i.action), isCertain: true) : decide(i, text)
             guard step.looks else { ahead?.cancel(); return step }
             memory.looking?.ahead = ahead
-            if let ahead, let answer = await answerNow(await soonest(ahead) { await Self.patience(ahead.opening) }), !Task.isCancelled { return answer }
+            if let ahead, let answer = await answerNow(await soonest(ahead) { await Self.patience(ahead.opening) }), !Task.isCancelled {
+                guard let on = i.live else { return answer }
+                // The answer stands in for the promise to look, and what was said of the picture stood there.
+                var both = answer
+                both.text = "\(aboutPicture(on)) \(answer.text)"
+                lastSpoken = both.text
+                return both
+            }
             if Task.isCancelled { ahead?.cancel() }
             return step
         } catch {
@@ -702,6 +740,62 @@ public actor RequestConversation: Conversation {
     }
 
     private func decide(_ meant: Interpretation, _ text: String) -> Step {
+        guard let on = meant.live else { return judge(meant, text) }
+        var i = meant
+        i.live = nil
+        i.reply = i.reply.map { Text.sentences($0).filter { !Self.tellsOfThePicture($0) }.joined(separator: " ") }.flatMap { $0.isEmpty ? nil : $0 }
+        // The wish is no work for the session.
+        let isOnlyWish = i.instruction.map { LiveWish.match($0) != nil } ?? false
+        if isOnlyWish { i.instruction = nil }
+        // Whoever wants to look stays on the line.
+        if on { i.isDone = false }
+        // "Open it, I'll look and let you know": they look in this call. Claude does not ring again after it all the same.
+        if on, i.intent == .later, !memory.isLong {
+            if Lexicon.promises(text) || Lexicon.willLook(text) { memory.putsOff = .promise }
+            return picture(true)
+        }
+        if i.instruction == nil, i.look == nil, isOnlyWish && i.intent == .instruct || i.reply == nil && [.ask, .tell, .unclear].contains(i.intent) { return picture(on) }
+        // The rest of the answer is for somebody who is about to look, or no longer does.
+        let before = view
+        view.isShown = on && before.problem == nil
+        var step = judge(i, text)
+        view = before
+        if step.resumes { return step }
+        step.text = "\(aboutPicture(on)) \(step.text)"
+        lastSpoken = step.text
+        if on, step.commit != nil { step.goesOn = true }
+        return step
+    }
+
+    /// Only the picture comes or goes. What was asked stays open, and what was read back still waits for its yes.
+    private func picture(_ on: Bool) -> Step {
+        failures = 0
+        looked()
+        let said = aboutPicture(on)
+        guard case .confirming(let p) = stage else { return say(said, .reply) }
+        return say(p.isHeard ? "\(said) \(p.ask)" : "\(said) \(p.statement) \(p.ask)", .confirmation)
+    }
+
+    /// Looking takes a while. A yes after it does not start what cannot be taken back without a read-back.
+    private func looked() {
+        guard request.risk == .high else { return }
+        memory.isMatterHeard = false
+        // Nor does the first sentence count that they had heard before it.
+        memory.opening = ""
+    }
+
+    private func aboutPicture(_ on: Bool) -> String {
+        memory.wantsLive = on
+        guard on else { return view.isShown ? tx("Okay, I turned it off.", tr: "Tamam, kapattım.") : tx("Nothing is being shown right now.", tr: "Şu an açık bir görüntü yok.") }
+        return view.problem ?? (view.isShown ? tx("The picture is on your phone.", tr: "Görüntü telefonunda açık.") : LiveView.opens)
+    }
+
+    /// The model says it although this is said for it.
+    private static func tellsOfThePicture(_ s: String) -> Bool {
+        Text.words(s).count <= 7 && Text.matches(Text.folded(s), tx("\\b(opening|showing|turning|turned|closing|closed|here (it is|you go)|on your (phone|screen)|let me show)\\b", tr: "\\b(aciyorum|actim|gosteriyorum|kapatiyorum|kapattim|gosteremiyorum|acamiyorum|goruntuyu|ekrani)\\b"))
+    }
+
+    private func judge(_ meant: Interpretation, _ text: String) -> Step {
         var i = meant
         if isReport, i.look != nil, looker != nil, i.intent == .deny || i.intent == .approve && !(trusted(i.action).map(WordRisk.actions) ?? false) {
             // Nothing is decided here. "No problem. Check if the tests passed."
@@ -845,8 +939,11 @@ public actor RequestConversation: Conversation {
         failures = 0
         turnsBack += 1
         if notes.last?.said != [text] { notes.append(Note(said: [text])) }
-        return say("\(text.contains("[…]") ? tx("I noted what you said, but I missed part of it.", tr: "Söylediklerini not aldım ama bir kısmını anlayamadım.") : tx("I noted everything you said.", tr: "Söylediklerinin hepsini not aldım.")) \(takesWords ? Self.anythingElse : shortQuestion)", .reply)
+        return say("\(text.contains("[…]") ? tx("I noted what you said, but I missed part of it.", tr: "Söylediklerini not aldım ama bir kısmını anlayamadım.") : tx("I noted everything you said.", tr: "Söylediklerinin hepsini not aldım.")) \(takesWords ? more : shortQuestion)", .reply)
     }
+
+    /// Nobody is asked while they look.
+    private var more: String { view.isShown ? "" : Self.anythingElse }
 
     private var isConfirming: Bool { if case .confirming = stage { true } else { false } }
 
@@ -898,15 +995,15 @@ public actor RequestConversation: Conversation {
         let said = sentence(reply, text, mayAsk: true) ?? tx("Got it.", tr: "Anladım.")
         if said.hasSuffix("?") || !orAsk && Text.folded(said).contains(tx("listening", tr: "dinliyorum")) { return say(said, .reply) }
         // Once is enough in a call of their own; a second piece of work is only confirmed.
-        if request.kind == .talk, memory.hasAskedForMore { return say(said, .reply) }
+        if request.kind == .talk, memory.hasAskedForMore || view.isShown { return say(said, .reply) }
         memory.hasAskedForMore = true
-        return say("\(said) \(orAsk ? shortQuestion : Self.anythingElse)", .reply)
+        return say("\(said) \(orAsk ? shortQuestion : more)", .reply)
     }
 
     /// Words of the model that may be spoken. Never a claim that something risky happens, never a request for leave.
     private func sentence(_ reply: String?, _ text: String, mayAsk: Bool = false, limit: Int = 260) -> String? {
         guard let reply else { return nil }
-        let kept = Text.sentences(Text.speakable(reply, limit: limit)).filter { !$0.contains("?") || mayAsk && !WordRisk.asksForGoAhead($0) }.joined(separator: " ")
+        let kept = Text.sentences(Text.speakable(reply, limit: limit)).filter { !$0.contains("?") || mayAsk && !WordRisk.asksForGoAhead($0) && !(view.isShown && Self.asksForMore($0)) }.joined(separator: " ")
         let folded = Text.folded(kept)
         guard !kept.isEmpty, !WordRisk.actions(kept), !WordRisk.invented(in: kept, notIn: text), !Text.matches(folded, tx("\\b(approv|permission|permit|consent|allow|onay|izin|izn)", tr: "\\b(onay|izin|izn)")) else { return nil }
         return Text.asSentence(kept)
@@ -1082,7 +1179,7 @@ public actor RequestConversation: Conversation {
         // Nobody asked for leave in this call, so the bare word would mean nothing to the session.
         notes.append(Note(asked: "\(p.statement) \(p.ask)", said: [text]))
         stage = .reply
-        return say("\(tx("Okay, I won't.", tr: "Tamam, yapmıyorum.")) \(Self.anythingElse)", .reply)
+        return say("\(tx("Okay, I won't.", tr: "Tamam, yapmıyorum.")) \(more)", .reply)
     }
 
     /// Saying no starts nothing, so it needs no confirmation.
@@ -1338,6 +1435,7 @@ public actor RequestConversation: Conversation {
     }
 
     private func say(_ text: String, _ expects: CallSay.Expects, image: Int? = nil) -> Step {
+        let text = Text.trimmed(text)
         lastSpoken = text
         return Step(text: text, expects: expects, showImage: image)
     }

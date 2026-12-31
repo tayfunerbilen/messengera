@@ -36,6 +36,8 @@ public struct Step: Sendable, Hashable {
     public var goesOn = false
     /// `text` only bridges the time: the answer has to be looked up. The service speaks it and then asks for `look()`.
     public var looks = false
+    /// The user wants to see live what the session builds, or not any more. It decides nothing, and `text` says already what comes of it.
+    public var live: Bool?
     /// How the utterance was understood, for the log: "tell", "approve, high risk". Never holds words of the user or the request.
     public var trace: String?
     /// How long writing it down and understanding it took, for the log.
@@ -100,6 +102,8 @@ public protocol Conversation: Sendable {
     func dropGuess() async
     /// What will probably be said next: the replies to a plain yes and no, or to the options.
     func likelyReplies() async -> [String]
+    /// What can be shown live now, and whether it is. Said again whenever it changes.
+    func sees(_ live: LiveView) async
     /// Ends helper processes. Safe to call twice.
     func close() async
 }
@@ -126,6 +130,7 @@ public extension Conversation {
     func hearGuessed() async -> Step? { nil }
     func dropGuess() async {}
     func likelyReplies() async -> [String] { [] }
+    func sees(_ live: LiveView) async {}
 }
 
 /// Added to an instruction that touches something risky, so the agent does not read it as an approval.

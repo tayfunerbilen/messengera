@@ -27,7 +27,7 @@ actor DevPhone {
       {"cmd":"call","sessionId":"…","requestId":"…"}      the user calls; without requestId just to talk
       {"cmd":"settings","sessionId":"…","name":"…","pinned":true}
       {"cmd":"download","attachmentId":"…"}   decrypts into <home>/files; takes the "poster" of a video too
-      {"cmd":"hello","language":"en","name":"Ada","manner":"formal"}  {"cmd":"sync"}  {"cmd":"disconnect"}  {"cmd":"connect"}  {"cmd":"sleep","seconds":1}  {"cmd":"quit"}
+      {"cmd":"hello","language":"en","name":"Ada","manner":"formal","live":true}  {"cmd":"show","live":true}  {"cmd":"sync"}  {"cmd":"disconnect"}  {"cmd":"connect"}  {"cmd":"sleep","seconds":1}  {"cmd":"quit"}
 
     The end of stdin does not end the program; send quit or a signal.
     """
@@ -65,6 +65,8 @@ actor DevPhone {
     var hints: [CallHint] = []
     var take = 0, takeTurn = 0
     var answered: (wait: Int, silence: Int)?
+    /// The live picture: takes and confirms what comes, and counts it.
+    private var watching: Task<Void, Never>?
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
@@ -169,10 +171,30 @@ actor DevPhone {
                 }
             case .callSpeech(let s): if s.turn == playout?.turn { playout?.add(s.audio, isLast: s.isLast, Date()) }
             case .callHint(let h): if h.turn == takeTurn, h.take == take { hints.append(h) }
-            case .callEnd(let end): if end.callId == callId { callId = nil }
+            case .callEnd(let end): if end.callId == callId { callId = nil; watching?.cancel() }
+            case .callLive(let l): watch(l)
             default: break
             }
             emit("message", ["message": (try? JSONValue(encoding: m)) ?? .null])
+        }
+    }
+
+    private func watch(_ l: CallLive) {
+        watching?.cancel()
+        guard l.state == .on, let stream = l.stream, let relay = saved.relay, let socket = try? LiveSocket(LiveSocket.Address(relay, stream: stream), role: .phone) else { return }
+        let began = Date()
+        watching = Task {
+            var frames = 0, bytes = 0, first: Int?
+            await withTaskCancellationHandler {
+                await socket.start()
+                for await e in socket.events {
+                    guard case .packet(.video(let units, _, _), let number) = e else { continue }
+                    if first == nil { first = Int(Date().timeIntervalSince(began) * 1000); emit("live", ["firstMs": .int(Int64(first!))]) }
+                    frames += 1; bytes += units.count
+                    await socket.send(.seen(number, isBroken: false))
+                }
+            } onCancel: { Task { await socket.stop() } }
+            emit("live", ["frames": .int(Int64(frames)), "bytes": .int(Int64(bytes)), "seconds": .int(Int64(Date().timeIntervalSince(began)))])
         }
     }
 
@@ -218,6 +240,7 @@ actor DevPhone {
             guard let reason else { throw EraFailure("unknown reason") }
             try await send(.callEnd(CallEnd(callId: currentCall(c), reason: reason)))
             callId = nil
+            watching?.cancel()
         case "say":
             guard let client else { throw EraFailure("not paired or not connected") }
             let call = try currentCall(c), turn = c.turn ?? turn
@@ -302,8 +325,10 @@ actor DevPhone {
             return ["file": .string(file.path), "size": .int(Int64(data.count))]
         case "hello":
             if let l = c.language { saved.hello.language = l }
+            if let l = c.live { saved.hello.showsLive = l }
             if c.name != nil || c.manner != nil { saved.hello.manner = Manner(name: c.name, style: c.manner ?? .warm) }
             try await send(.hello(saved.hello))
+        case "show": try await send(.callShow(CallShow(callId: currentCall(c), isWanted: c.live ?? true)))
         case "sync": try await send(.syncRequest)
         case "urgent":
             guard let s = c.sessionId, let m = c.messageId else { throw EraFailure("sessionId and messageId are required") }

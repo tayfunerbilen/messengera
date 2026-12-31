@@ -167,11 +167,14 @@ public struct EraRequest: Codable, Sendable, Hashable, Identifiable {
     public var expiresAt: Millis
     /// Set once decided: what was understood, in plain words.
     public var outcome: String?
+    /// It is about something to look at: the live picture comes by itself once the call is answered. No part of what is decided.
+    public var isLive: Bool?
 
     public init(id: String = UUID().uuidString.lowercased(), sessionId: String, sessionName: String, kind: RequestKind,
                 status: RequestStatus = .open, risk: Risk, title: String, summary: String, prompt: String,
                 detail: String? = nil, newDetail: String? = nil, toolName: String? = nil, choices: [Choice] = [], questions: [Question] = [],
-                attachments: [Attachment] = [], yesLabel: String? = nil, createdAt: Millis = .now, expiresAt: Millis, outcome: String? = nil) {
+                attachments: [Attachment] = [], yesLabel: String? = nil, createdAt: Millis = .now, expiresAt: Millis, outcome: String? = nil, isLive: Bool? = nil) {
+        self.isLive = isLive
         self.id = id; self.sessionId = sessionId; self.sessionName = sessionName; self.kind = kind
         self.status = status; self.risk = risk; self.title = title; self.summary = summary; self.prompt = prompt
         self.detail = detail; self.newDetail = newDetail; self.toolName = toolName; self.choices = choices; self.questions = questions

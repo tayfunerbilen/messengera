@@ -63,7 +63,7 @@ struct LiveCallTests {
         func ringBack() {}
         func think() {}
         func stopThinking() {}
-        func listen(noSpeechSeconds: Double, live: CallTurn?) {
+        func listen(noSpeechSeconds: Double, isQuiet: Bool, live: CallTurn?) {
             q.async {
                 self.sound.listen(noSpeechSeconds: noSpeechSeconds, live: live)
                 if !self.answers.isEmpty { self.mic = TestCall.room(0.4) + self.answers.removeFirst().samples }
