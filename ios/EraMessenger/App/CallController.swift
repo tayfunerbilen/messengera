@@ -308,6 +308,7 @@ final class CallController {
             audio.setMuted(false)
         case .speak(let id, let text):
             let turn = call.flatMap { $0.speech == .say ? CallTurn(callId: $0.ring.callId, turn: textTurn) : nil }
+            meter.voice = 0
             audio.speak(id: id, text, from: source(text), hears: call?.mayBeCutShort == true, turn: turn, live: liveTurn)
         case .resumeSpeech: audio.resumeSpeech(hears: call?.mayBeCutShort == true, live: liveTurn)
         case .stopSpeech: audio.stopSpeech()

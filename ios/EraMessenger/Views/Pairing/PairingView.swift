@@ -20,7 +20,7 @@ struct PairingView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: Space.l) {
-                    AppMark().padding(.bottom, Space.l)
+                    Mascot(mood: isBusy ? .thinking : error == nil ? .idle : .sad, size: MascotSize.welcome).padding(.bottom, Space.xxl)
                     Text("Connect your Mac").font(.largeTitle.bold())
                     Text("Type \(Text(verbatim: Pairing.command).font(.body.monospaced().weight(.semibold)).foregroundStyle(Color(.label))) on your Mac, then scan the code")
                         .foregroundStyle(Color.meta)

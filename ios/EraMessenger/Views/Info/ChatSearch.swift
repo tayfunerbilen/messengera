@@ -25,7 +25,7 @@ struct ChatSearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .overlay {
             if !query.isEmpty, let found, found.query == query, found.hits.isEmpty {
-                ContentUnavailableView("No results for “\(query)”", systemImage: "magnifyingglass")
+                ContentUnavailableView { MascotTitle(title: Text("No results for “\(query)”")) }
             }
         }
         .searchable(text: $text, isPresented: $isTyping, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search messages")

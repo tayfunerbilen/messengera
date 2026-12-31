@@ -87,15 +87,13 @@ func write(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ ink: CGCo
 save(draw(1600, 800, isOpaque: true) { c in
     let sky = CGGradient(colorsSpace: space, colors: [color(0xE4EFFF), color(0x9CC3FF), color(0x4A8DFA)] as CFArray, locations: [0, 0.55, 1])!
     c.drawLinearGradient(sky, start: CGPoint(x: 0, y: 800), end: CGPoint(x: 1600, y: 0), options: [])
-    // The mark of the app.
+    // The icon of the app. Tools/make-icon.swift draws it.
     let icon = CGRect(x: 100, y: 498, width: 92, height: 92)
     c.saveGState()
     c.addPath(rounded(icon, 21))
     c.clip()
-    let blue = CGGradient(colorsSpace: space, colors: [color(0x3B8BFF), color(0x0866FF)] as CFArray, locations: [0, 1])!
-    c.drawLinearGradient(blue, start: CGPoint(x: 0, y: icon.maxY), end: CGPoint(x: 0, y: icon.minY), options: [])
+    if let mark = NSImage(contentsOf: URL(filePath: "../plugin/.claude-plugin/icon.png"))?.cgImage(forProposedRect: nil, context: nil, hints: nil) { c.draw(mark, in: icon) }
     c.restoreGState()
-    if let mark = NSImage(contentsOf: URL(filePath: "EraMessenger/Resources/AppIcon.icon/Assets/mark.svg"))?.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: AffineTransform(scale: 4)]) { c.draw(mark, in: icon) }
     write("Messengera", 84, .bold, color(0x0B1B33), in: CGRect(x: 96, y: 350, width: 620, height: 124), spacing: -2, c)
     write("Your iPhone rings\nwhen Claude Code needs you.", 37, .medium, color(0x24426E), in: CGRect(x: 100, y: 220, width: 560, height: 120), c)
     let all: [(String, CGFloat, CGFloat, CGFloat)] = [("chats", 680, -120, 300), ("chat", 1250, -120, 300), ("call", 949, -60, 332)]

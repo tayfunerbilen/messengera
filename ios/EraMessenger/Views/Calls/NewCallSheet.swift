@@ -49,9 +49,9 @@ private struct CallableChats: View {
             .listStyle(.plain)
             .overlay {
                 if all.isEmpty {
-                    ContentUnavailableView { Text("No chats yet").font(.title3.bold()) } description: { Text("Type **/callme on** in Claude") }
+                    ContentUnavailableView { MascotTitle(title: Text("No chats yet")) } description: { Text("Type **/callme on** in Claude") }
                 } else if found.isEmpty {
-                    ContentUnavailableView.search(text: search)
+                    ContentUnavailableView { MascotTitle(title: Text("No results for “\(search)”")) }
                 }
             }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")

@@ -79,7 +79,7 @@ private struct ChatsTab: View {
                         .id(chat)
                         .toolbar(tabBar, for: .tabBar)
                 } else {
-                    Color.canvas.ignoresSafeArea()
+                    Color.canvas.ignoresSafeArea().overlay { if width != .compact { Mascot(size: MascotSize.welcome) } }
                 }
             }
         }

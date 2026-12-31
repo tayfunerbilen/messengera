@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Where the parts of the call screen stand, in the coordinates of the whole window.
 struct CallLayout: Equatable {
-    /// The pictures or the avatar, when they have a side of their own. It reaches to the edges of the window.
+    /// The pictures or the mascot, when they have a side of their own. It reaches to the edges of the window.
     var aside: CGRect?
     /// Name, question and buttons, inside the safe area.
     var column: CGRect

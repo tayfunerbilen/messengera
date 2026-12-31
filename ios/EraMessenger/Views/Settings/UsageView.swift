@@ -25,9 +25,9 @@ struct UsageView: View {
                     .frame(maxWidth: .infinity)
                 }
             } else if !now.isReachable {
-                ContentUnavailableView("Can't reach your Mac", systemImage: "laptopcomputer.slash")
+                ContentUnavailableView { MascotTitle(title: Text("Can't reach your Mac"), mood: .sad) }
             } else if model.usage != nil {
-                ContentUnavailableView("No limits to show", systemImage: "gauge.with.dots.needle.0percent", description: Text("Claude didn't report a limit for this account."))
+                ContentUnavailableView { MascotTitle(title: Text("No limits to show")) } description: { Text("Claude didn't report a limit for this account.") }
             } else {
                 ProgressView()
             }

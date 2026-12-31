@@ -81,7 +81,6 @@ struct VoiceView: View {
 }
 
 private struct VoiceRow: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let voice: VoiceOption
     let isChosen: Bool
     let isPlaying: Bool
@@ -98,7 +97,7 @@ private struct VoiceRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ZStack {
                     if isPlaying {
-                        Image(systemName: "waveform").symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                        Mascot(mood: .talking, size: 24) { 0.7 }
                     } else if isChosen {
                         Image(systemName: "checkmark").fontWeight(.semibold)
                     }

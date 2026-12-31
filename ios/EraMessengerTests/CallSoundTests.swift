@@ -132,7 +132,8 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         c.mic = TestCall.room(0.5) + parts.flatMap { $0 }
         c.hint = hint
         c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
-        c.run(until: Double(c.mic.count) / 16_000 + 2)
+        // Half a sentence is waited for the longest, 2.2 s.
+        c.run(until: Double(c.mic.count) / 16_000 + 3)
         return c
     }
 

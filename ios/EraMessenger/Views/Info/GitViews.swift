@@ -92,7 +92,7 @@ struct GitChangesView: View {
             }
         }
         .onCanvas()
-        .overlay { if git.files == 0 { ContentUnavailableView("No changes", systemImage: "checkmark.circle", description: Text("All files are committed.")) } }
+        .overlay { if git.files == 0 { ContentUnavailableView { MascotTitle(title: Text("No changes"), mood: .happy) } description: { Text("All files are committed.") } } }
         .navigationTitle("Changes")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -139,9 +139,9 @@ struct GitFileView: View {
             if let detail, !detail.parts.isEmpty {
                 ScrollView { StepParts(parts: detail.parts, file: (path as NSString).pathExtension).padding(Space.xl) }
             } else if detail != nil {
-                ContentUnavailableView("No changes", systemImage: "checkmark.circle", description: Text("This file has no uncommitted changes anymore."))
+                ContentUnavailableView { MascotTitle(title: Text("No changes")) } description: { Text("This file has no uncommitted changes anymore.") }
             } else if isLate || !model.link.isMacReachable {
-                ContentUnavailableView { Label("Your Mac didn't answer", systemImage: "laptopcomputer.slash") } actions: { Button("Try again") { isLate = false } }
+                ContentUnavailableView { MascotTitle(title: Text("Your Mac didn't answer"), mood: .sad) } actions: { Button("Try again") { isLate = false } }
             } else {
                 ProgressView()
             }

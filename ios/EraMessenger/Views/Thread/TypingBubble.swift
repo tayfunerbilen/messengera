@@ -1,14 +1,12 @@
 import SwiftUI
 
-/// The session is at work. Looks like a bubble in which something is being written.
+/// Something is being written. The mascot is a bubble itself, and its face becomes the three dots.
 struct TypingBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TypingDots()
-            .foregroundStyle(Color.meta)
-            .frame(width: 60, height: 38)
-            .bubbleSurface(isOwn: false)
+        Mascot(mood: .thinking, size: MascotSize.typing)
+            .accessibilityHidden(false)
             .accessibilityElement()
             .accessibilityLabel("typing")
             .transition(reduceMotion ? .opacity : .scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))

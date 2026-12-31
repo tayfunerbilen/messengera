@@ -266,6 +266,8 @@ final class CallSound: @unchecked Sendable {
         count(t)
         text = nil
         stage.withLockUnchecked { $0 = nil }
+        // Whoever moves with the voice falls silent with it.
+        onEvent(.voice(0))
     }
 
     private func count(_ t: Text, goesOn: Bool = false) {

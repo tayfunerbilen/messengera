@@ -15,7 +15,7 @@ struct NewChatView: View {
             if let message = starts.message {
                 FirstMessage(message: message, progress: starts.progress).transition(.opacity)
             } else if !model.link.isMacReachable {
-                ContentUnavailableView("Can't reach your Mac", systemImage: "laptopcomputer.slash")
+                ContentUnavailableView { MascotTitle(title: Text("Can't reach your Mac"), mood: .sad) }
             } else if starts.options == nil {
                 ProgressView()
             } else {
@@ -332,7 +332,7 @@ private struct ProjectList: View {
                 if !used.isEmpty { Section("Used with this account") { rows(used) } }
                 if !others.isEmpty { Section(all.used.isEmpty ? "Projects" : "Other projects") { rows(others) } }
             }
-            .overlay { if used.isEmpty, others.isEmpty { ContentUnavailableView.search(text: search) } }
+            .overlay { if used.isEmpty, others.isEmpty, !search.trimmed.isEmpty { ContentUnavailableView { MascotTitle(title: Text("No results for “\(search)”")) } } }
             .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .navigationTitle("Projects")
             .navigationBarTitleDisplayMode(.inline)
@@ -408,7 +408,7 @@ private struct FirstMessage: View {
 
     private func running(_ text: LocalizedStringKey) -> some View {
         HStack(spacing: Space.m) {
-            ProgressView().controlSize(.small)
+            Mascot(mood: .thinking, size: MascotSize.line)
             Text(text).font(.dayLabel).foregroundStyle(Color.meta)
         }
         .accessibilityElement(children: .combine)

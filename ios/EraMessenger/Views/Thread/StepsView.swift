@@ -75,7 +75,7 @@ struct StepsView: View {
 
     private var header: some View {
         HStack(spacing: Space.m) {
-            if until == nil { WorkSpark() } else { Image(systemName: "checkmark.circle").font(.footnote).foregroundStyle(Color.meta).accessibilityHidden(true) }
+            if until == nil { Mascot(mood: .working, size: MascotSize.line) } else { Image(systemName: "checkmark.circle").font(.footnote).foregroundStyle(Color.meta).accessibilityHidden(true) }
             Text(verbatim: until == nil ? title : String(localized: "\(steps.count) steps")).font(.footnote.weight(.medium)).foregroundStyle(Color(.label)).lineLimit(1)
                 .contentTransition(.opacity)
             if let until {
@@ -108,8 +108,8 @@ struct WorkLine: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            WorkSpark()
-            Text(verbatim: text).font(.footnote.weight(.medium)).foregroundStyle(Color(.label)).lineLimit(2)
+            Mascot(mood: .working, size: MascotSize.line)
+            Text(verbatim: text).font(.footnote.weight(.medium)).foregroundStyle(Color(.label)).lineLimit(2).contentTransition(.opacity)
         }
         .padding(.horizontal, Space.s)
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
@@ -155,37 +155,6 @@ private struct StepRow: View {
         case .agent: "person.2"
         case .plan: "checklist"
         case .other: "puzzlepiece.extension"
-        }
-    }
-}
-
-/// Four dots that light up one after the other around a small square.
-private struct WorkSpark: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Group {
-            if reduceMotion {
-                dots { _ in 1 }
-            } else {
-                KeyframeAnimator(initialValue: 0.0, repeating: true) { time in
-                    dots { i in 0.25 + 0.75 * max(0, cos((time - Double(i) / 4) * 2 * .pi)) }
-                } keyframes: { _ in
-                    KeyframeTrack { LinearKeyframe(1, duration: 1.2) }
-                }
-            }
-        }
-        .foregroundStyle(Color.swipeOrange)
-        .frame(width: 14, height: 14)
-        .accessibilityHidden(true)
-    }
-
-    private func dots(_ light: @escaping (Int) -> Double) -> some View {
-        ZStack {
-            ForEach(0..<4, id: \.self) { i in
-                let corner = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][i]
-                Circle().frame(width: 5, height: 5).opacity(light(i)).scaleEffect(0.75 + 0.25 * light(i)).offset(x: corner.0 * 4, y: corner.1 * 4)
-            }
         }
     }
 }

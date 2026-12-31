@@ -10,7 +10,7 @@ struct ThreadFoot: View {
             if thread.showsDots { TypingBubble().modifier(BubbleSide(isMine: false)).padding(.top, Space.l) }
             // The steps have it as their title.
             if let line = thread.line, thread.group == nil {
-                Group { if case .working = thread.status.kind { WorkLine(text: ChatStatus.withoutNow(line)) } else { FootText(text: line) } }.id(line).transition(.opacity).padding(.top, Space.l)
+                Group { if case .working = thread.status.kind { WorkLine(text: ChatStatus.withoutNow(line)) } else { FootText(text: line).id(line) } }.transition(.opacity).padding(.top, Space.l)
             }
             if let waiting = thread.waiting {
                 WaitingRow(waiting: waiting, session: thread.id).transition(.opacity).padding(.top, thread.line == nil ? Space.l : Space.s)

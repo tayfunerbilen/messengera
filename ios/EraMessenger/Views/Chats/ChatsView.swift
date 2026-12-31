@@ -90,17 +90,17 @@ struct ChatsView: View {
     /// The Mac has not told yet which chats there are.
     private var isLoading: Bool { model.store.rows.isEmpty && model.store.macName.isEmpty }
 
-    /// While the chats are loading a spinner says the same as "Connecting…".
+    /// While the chats are loading the mascot says the same as "Connecting…".
     private var line: ConnectionProblem? { problem == .refused || isLoading && problem == .connecting ? nil : problem }
 
     @ViewBuilder private func empty(_ query: String) -> some View {
         if !query.isEmpty {
             if let found, found.query == query, found.chats.isEmpty, found.messages.isEmpty {
                 // Not `.search`: that one adds advice.
-                ContentUnavailableView("No results for “\(query)”", systemImage: "magnifyingglass")
+                ContentUnavailableView { MascotTitle(title: Text("No results for “\(query)”")) }
             }
         } else if isLoading {
-            if model.link.problem == nil || model.link.problem == .connecting { ProgressView() }
+            if model.link.problem == nil || model.link.problem == .connecting { Mascot(mood: .thinking, size: MascotSize.small).accessibilityElement().accessibilityLabel("Connecting…") }
         } else if model.store.rows.isEmpty, model.link.problem != .refused {
             EmptyChats(canStart: model.starts.isPossible)
         } else if filter.rows(model.store.rows, open: model.chat).isEmpty {
@@ -199,7 +199,7 @@ private struct EmptyChats: View {
 
     var body: some View {
         ContentUnavailableView {
-            Text("No chats yet").font(.title3.bold())
+            MascotTitle(title: Text("No chats yet"))
         } description: {
             // In large text the line would end after the stroke.
             if canStart {

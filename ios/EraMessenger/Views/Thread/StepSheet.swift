@@ -26,10 +26,10 @@ struct StepSheet: View {
                         .padding(Space.xl)
                     }
                 } else if detail != nil {
-                    ContentUnavailableView("Nothing to show", systemImage: "doc", description: Text("The content of this step wasn't found on your Mac."))
+                    ContentUnavailableView { MascotTitle(title: Text("Nothing to show")) } description: { Text("The content of this step wasn't found on your Mac.") }
                 } else if isLate || !model.link.isMacReachable {
                     ContentUnavailableView {
-                        Label("Your Mac didn't answer", systemImage: "laptopcomputer.slash")
+                        MascotTitle(title: Text("Your Mac didn't answer"), mood: .sad)
                     } actions: {
                         Button("Try again") { ask() }
                     }

@@ -53,7 +53,7 @@ private struct CallList: View {
         .overlay {
             if calls.isEmpty {
                 ContentUnavailableView {
-                    Text("No calls yet").font(.title3.bold())
+                    MascotTitle(title: Text("No calls yet"))
                 } actions: {
                     Button("New call", action: onNew).fontWeight(.semibold)
                 }

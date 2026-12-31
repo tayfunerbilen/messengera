@@ -1,30 +1,28 @@
-// Draws the mark of the app: as the layer of AppIcon.icon (look at it with Icon Composer), as the CallKit glyph, and with its background as the icon of the plugin. Run from ios/: swift Tools/make-icon.swift
+// Draws the mascot of the app at rest: as the two layers of AppIcon.icon (look at it with Icon Composer), as the CallKit glyph, and with its background as the icon of the plugin. Run from ios/: swift Tools/make-icon.swift
 import AppKit
 
-/// A speech bubble with a voice waveform cut out of it, on a square canvas of side 1.
-func mark() -> CGPath {
-    let body = CGRect(x: 0.19, y: 0.30, width: 0.62, height: 0.47)
-    let bubble = CGMutablePath()
-    bubble.addRoundedRect(in: body, cornerWidth: 0.17, cornerHeight: 0.17)
-    let tail = CGMutablePath()
-    tail.move(to: CGPoint(x: 0.30, y: 0.36))
-    tail.addCurve(to: CGPoint(x: 0.255, y: 0.195), control1: CGPoint(x: 0.305, y: 0.28), control2: CGPoint(x: 0.29, y: 0.23))
-    tail.addCurve(to: CGPoint(x: 0.50, y: 0.31), control1: CGPoint(x: 0.36, y: 0.20), control2: CGPoint(x: 0.44, y: 0.25))
-    tail.closeSubpath()
-
-    let bars = CGMutablePath()
-    let heights: [CGFloat] = [0.10, 0.22, 0.29, 0.17, 0.08]
-    let w = 0.048, gap = 0.042, total = w * 5 + gap * 4
-    for (i, h) in heights.enumerated() {
-        bars.addRoundedRect(in: CGRect(x: 0.5 - total / 2 + CGFloat(i) * (w + gap), y: body.midY - h / 2, width: w, height: h), cornerWidth: w / 2, cornerHeight: w / 2)
-    }
-    return bubble.union(tail).subtracting(bars)
+/// The same numbers as in Views/Shared/Mascot.swift, on a canvas of side 1024 where y counts from the top: a circle that runs out into one soft corner.
+func bubble() -> CGPath {
+    let c = CGPoint(x: 512, y: 512), r: CGFloat = 314, k: CGFloat = 150
+    let p = CGMutablePath()
+    p.move(to: CGPoint(x: c.x - r, y: c.y))
+    p.addArc(center: c, radius: r, startAngle: .pi, endAngle: 2.5 * .pi, clockwise: false)
+    p.addLine(to: CGPoint(x: c.x - r + k, y: c.y + r))
+    p.addCurve(to: CGPoint(x: c.x - r, y: c.y + r - k), control1: CGPoint(x: c.x - r + k * 0.28, y: c.y + r), control2: CGPoint(x: c.x - r, y: c.y + r - k * 0.28))
+    p.closeSubpath()
+    return p
 }
 
-/// SVG counts y from the top.
-func svg(_ path: CGPath, side: CGFloat) -> String {
+/// Two eyes and a nose, which are also a voice.
+func face() -> CGPath {
+    let p = CGMutablePath()
+    for (x, height) in [(372.0, 160.0), (512, 312), (652, 160)] { p.addRoundedRect(in: CGRect(x: x - 44, y: 512 - height / 2, width: 88, height: height), cornerWidth: 44, cornerHeight: 44) }
+    return p
+}
+
+func svg(_ path: CGPath) -> String {
     var d = ""
-    func p(_ p: CGPoint) -> String { String(format: "%.1f %.1f", p.x * side, (1 - p.y) * side) }
+    func p(_ p: CGPoint) -> String { String(format: "%.1f %.1f", p.x, p.y) }
     path.applyWithBlock { e in
         let e = e.pointee
         switch e.type {
@@ -36,26 +34,46 @@ func svg(_ path: CGPath, side: CGFloat) -> String {
         @unknown default: break
         }
     }
-    return #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \#(Int(side)) \#(Int(side))"><path fill="white" fill-rule="evenodd" d="\#(d)"/></svg>"# + "\n"
+    return #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path fill="white" d="\#(d)"/></svg>"# + "\n"
 }
 
-try svg(mark(), side: 1024).write(toFile: "EraMessenger/Resources/AppIcon.icon/Assets/mark.svg", atomically: true, encoding: .utf8)
+for (name, path) in [("bubble", bubble()), ("face", face())] {
+    try svg(path).write(toFile: "EraMessenger/Resources/AppIcon.icon/Assets/\(name).svg", atomically: true, encoding: .utf8)
+}
+
+let space = CGColorSpace(name: CGColorSpace.sRGB)!
+func gradient(_ top: UInt32, _ bottom: UInt32) -> CGGradient {
+    CGGradient(colorsSpace: space, colors: [top, bottom].map { CGColor(srgbRed: CGFloat($0 >> 16 & 0xFF) / 255, green: CGFloat($0 >> 8 & 0xFF) / 255, blue: CGFloat($0 & 0xFF) / 255, alpha: 1) } as CFArray, locations: [0, 1])!
+}
 
 /// `zoom` 1 leaves the margin that an app icon has.
-func png(side: Int, zoom: CGFloat, background: CGGradient? = nil, to file: String) throws {
-    let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
-                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    let s = CGFloat(side)
-    if let background { c.drawLinearGradient(background, start: CGPoint(x: 0, y: s), end: .zero, options: []) }
-    c.translateBy(x: s * (1 - zoom) / 2, y: s * (1 - zoom) / 2)
-    c.scaleBy(x: zoom * s, y: zoom * s)
-    c.setFillColor(.white)
-    c.addPath(mark())
-    c.fillPath(using: .evenOdd)
+func png(side: Int, zoom: CGFloat, to file: String, draw: (CGContext) -> Void) throws {
+    let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let s = CGFloat(side) / 1024
+    c.translateBy(x: 0, y: CGFloat(side))
+    c.scaleBy(x: s, y: -s)
+    c.translateBy(x: 512 * (1 - zoom), y: 512 * (1 - zoom))
+    c.scaleBy(x: zoom, y: zoom)
+    draw(c)
     try NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: file))
 }
 
-try png(side: 120, zoom: 1.36, to: "EraMessenger/Resources/Assets.xcassets/CallKitIcon.imageset/callkit@3x.png")
+// iOS gives it one colour, so the face is cut out.
+try png(side: 120, zoom: 1.5, to: "EraMessenger/Resources/Assets.xcassets/CallKitIcon.imageset/callkit@3x.png") { c in
+    c.setFillColor(.white)
+    c.addPath(bubble().subtracting(face()))
+    c.fillPath()
+}
+
 // The colours of AppIcon.icon.
-let blue = CGGradient(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colorComponents: [0.098, 0.659, 1, 1, 0.039, 0.333, 0.961, 1], locations: [0, 1], count: 2)!
-try png(side: 512, zoom: 1, background: blue, to: "../plugin/.claude-plugin/icon.png")
+try png(side: 512, zoom: 1, to: "../plugin/.claude-plugin/icon.png") { c in
+    c.drawLinearGradient(gradient(0x1D1E22, 0x08090A), start: .zero, end: CGPoint(x: 0, y: 1024), options: [])
+    c.saveGState()
+    c.addPath(bubble())
+    c.clip()
+    c.drawLinearGradient(gradient(0x4DB2FF, 0x0A5BFF), start: CGPoint(x: 0, y: 198), end: CGPoint(x: 0, y: 826), options: [])
+    c.restoreGState()
+    c.setFillColor(.white)
+    c.addPath(face())
+    c.fillPath()
+}

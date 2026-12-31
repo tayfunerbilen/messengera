@@ -7,7 +7,7 @@ The app speaks English and Turkish and follows the language of the iPhone. This 
 ## Rules
 
 1. There is one thing to do on the screen at a time. A button says what it does: "Yes, send it", "No".
-2. System components and the system font are used. Only the bubbles, the waveforms and the call screen are drawn by hand. Dynamic Type, VoiceOver, dark mode, Increase Contrast, Reduce Transparency and Reduce Motion are supported. A touch target is at least 44 pt.
+2. System components and the system font are used. Only the bubbles, the waveforms, the call screen and the mascot are drawn by hand. Dynamic Type, VoiceOver, dark mode, Increase Contrast, Reduce Transparency and Reduce Motion are supported. A touch target is at least 44 pt.
 3. Words that never appear on the screen: relay, service, session, request, decision, risk. Instead: Mac, chat, question, answer.
 4. **Nothing that is not needed.** Hints, footnotes, notices such as "sent successfully" and the same information a second time are forbidden.
 5. **What people are used to wins.** Things work as they do in WhatsApp, Telegram, Messages and Phone. Whatever a gesture does can also be done with a button or from a menu.
@@ -27,12 +27,21 @@ Calm and light: the content runs to the edge of the screen, and the controls are
 | Read tick | `0866FF` | `7CC7FF` |
 | Time and secondary text | `58616E` | `B4BCC8` |
 
-- Blue is only for what can be tapped, what is unread and what is the user's own. Green is for answering a call and for online, red for hanging up, deleting and what could not be sent.
+- Blue is only for what can be tapped, what is unread, what is the user's own and the mascot. Green is for answering a call and for online, red for hanging up, deleting and what could not be sent.
 - Text has a contrast of at least 4.5:1 to its background, symbols and ticks at least 3:1. The accent colour is not enough for small text on the background; `AccentText` is used there.
 - Bubbles have a thin border, which becomes clearer with Increase Contrast.
 - Symbols are outlines of the same weight. Filled ones are only buttons with a single job, such as play and close, and the error mark.
 
-The colours are in `ios/EraMessenger/Resources/Assets.xcassets`; sizes, fonts and animations are in `ios/EraMessenger/Views/Shared/Theme.swift`. They are defined nowhere else.
+The colours are in `ios/EraMessenger/Resources/Assets.xcassets`; sizes, fonts and animations are in `ios/EraMessenger/Views/Shared/Theme.swift`. They are defined nowhere else, except for the colours of the mascot, which are those of the app icon.
+
+## Mascot
+
+The bubble of the app icon is alive: its three bars are two eyes and a nose, a voice, and the dots of somebody who is writing. It stands for Claude and for the app, never for a chat, whose picture belongs to the user.
+
+- It shows what is really going on, and its mood says the same as the words beside it: ringing, talking with the voice that is heard, listening, writing (the three dots, only while an answer is being written), working (it reads line by line), happy when a call has ended well, sad when the Mac cannot be reached. Without news it looks around and blinks.
+- It is on the call screen, below the last message while Claude writes or works, on empty screens and when the Mac is paired. It is not in lists, where many would move at once, and not on buttons.
+- With Reduce Motion it holds still in a pose of its mood. VoiceOver reads the words beside it.
+- The moods are in `ios/EraMessenger/State/MascotPose.swift`, the drawing in `ios/EraMessenger/Views/Shared/Mascot.swift`. At rest it is the icon that `ios/Tools/make-icon.swift` draws.
 
 ## Tabs
 
@@ -64,7 +73,7 @@ At the top, the picture, the name and the status stand in one piece of glass on 
 
 ## Call screen
 
-It follows the call screen of the iPhone and is always dark: duration, name, picture, and at the bottom Speaker, Message, Mute and a red End. The voice does the work. The question comes to the screen only when there are options, when the voice did not help or when the Mac asks for an answer on the screen. Photos fill the screen as in a video call.
+It follows the call screen of the iPhone and is always dark: duration, name, the mascot, and at the bottom Speaker, Message, Mute and a red End. The voice does the work. The question comes to the screen only when there are options, when the voice did not help or when the Mac asks for an answer on the screen. Photos fill the screen as in a video call.
 
 "Message" opens the chat without interrupting the call, and the green "Return to call" bar at the top leads back. When a call cannot be connected, "Cancel" and "Call again" remain.
 

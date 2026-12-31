@@ -88,7 +88,9 @@ extension Font {
 
 enum Space { static let xs: CGFloat = 2, s: CGFloat = 4, m: CGFloat = 8, l: CGFloat = 12, xl: CGFloat = 16, xxl: CGFloat = 24 }
 enum Radius { static let small: CGFloat = 8, photo: CGFloat = 16, bubble: CGFloat = 20, field: CGFloat = 22, button: CGFloat = 24, card: CGFloat = 26 }
-enum AvatarSize { static let row: CGFloat = 56, call: CGFloat = 44, header: CGFloat = 36, info: CGFloat = 120, callScreen: CGFloat = 170 }
+enum AvatarSize { static let row: CGFloat = 56, call: CGFloat = 44, header: CGFloat = 36, info: CGFloat = 120 }
+/// Of the bubble of the mascot, without the room in which it jumps.
+enum MascotSize { static let line: CGFloat = 20, typing: CGFloat = 38, small: CGFloat = 48, empty: CGFloat = 84, welcome: CGFloat = 128, call: CGFloat = 176 }
 enum Hit { static let min: CGFloat = 44, button: CGFloat = 48 }
 
 extension Animation {

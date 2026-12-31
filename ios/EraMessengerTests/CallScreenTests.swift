@@ -39,7 +39,7 @@ import UIKit
         #expect(CallNote(call: call(.screenApproval, .screen), card: refused).text == "İmza geçersiz")
     }
 
-    /// The avatar comes back at once, and the user is not told what they have done themselves.
+    /// The mascot comes back at once, and the user is not told what they have done themselves.
     @Test func theQuestionLeavesWithTheAnswer() throws {
         var state = ChatState()
         state.apply(.request(request))

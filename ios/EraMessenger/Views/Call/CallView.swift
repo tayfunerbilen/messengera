@@ -79,7 +79,7 @@ private struct CallScreen: View {
                         .place(in: layout.aside ?? CGRect(origin: .zero, size: window.size))
                 }
             } else if let aside = layout.aside {
-                CallAvatar(scene: scene).padding(Space.xxl).place(in: aside)
+                CallFace(scene: scene).padding(Space.xxl).place(in: aside)
             }
             if isOverPicture {
                 PictureControls(scene: scene, insets: insets, margin: layout.margin, picture: picture)
@@ -118,19 +118,24 @@ private struct Hideable: ViewModifier {
     }
 }
 
-/// Time, name, avatar or question, and the buttons.
+/// Time, name, mascot or question, and the buttons.
 private struct CallColumn: View {
     let scene: CallScene
     let layout: CallLayout
     let picture: String?
 
+    /// The question that stands where the face would be.
+    private var card: RequestCardModel? { scene.note.pictureChoice(picture, of: scene.pictures) == nil ? scene.note.card : nil }
+    /// Then it is above the name, unless it has a side of its own.
+    private var hasSmallFace: Bool { card != nil && !layout.isLow && (layout.aside == nil || !scene.pictures.isEmpty) }
+
     var body: some View {
         VStack(spacing: Space.xl) {
-            CallHeader(scene: scene, isSmall: layout.isLow).padding(.top, 20)
-            if let card = scene.note.card, scene.note.pictureChoice(picture, of: scene.pictures) == nil {
+            CallHeader(scene: scene, isSmall: layout.isLow, hasFace: hasSmallFace).padding(.top, hasSmallFace ? Space.m : 20)
+            if let card {
                 CallDecision(card: card, session: scene.session).frame(maxHeight: .infinity, alignment: .top).transition(.opacity)
             } else if layout.aside == nil || !scene.pictures.isEmpty {
-                CallAvatar(scene: scene).transition(.opacity)
+                CallFace(scene: scene).transition(.opacity)
             } else {
                 Spacer(minLength: 0)
             }
@@ -151,7 +156,7 @@ private struct CallBackground: View {
     var body: some View {
         ZStack {
             color
-            // White stands on it, and the avatar has the same colour.
+            // White stands on it, and so does the blue of the mascot.
             LinearGradient(colors: [.black.opacity(0.56), .black.opacity(0.66), .black.opacity(0.86)], startPoint: .top, endPoint: .bottom)
         }
         .contentShape(.rect)
@@ -165,36 +170,51 @@ private struct CallBackground: View {
     }
 }
 
-/// As large as the room allows, with a ring that follows the voice.
-private struct CallAvatar: View {
+/// The mascot is who the user talks to: it speaks with the voice of the call, listens and thinks. As large as the room allows.
+private struct CallFace: View {
     let scene: CallScene
+    /// It rings and jumps there.
+    private static let room: CGFloat = 28
 
     var body: some View {
         GeometryReader { room in
-            let size = min(AvatarSize.callScreen, room.size.height - 2 * VoiceRing.room, room.size.width - 2 * VoiceRing.room)
-            if size > 40 {
-                Avatar(id: scene.session, name: scene.name, size: size)
-                    .background { if scene.stage == .talking(.speaking) { VoiceRing().transition(.opacity) } }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            let size = min(MascotSize.call, room.size.height - 2 * Self.room, room.size.width - 2 * Self.room)
+            if size > 40 { CallMascot(stage: scene.stage, size: size).frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .allowsHitTesting(false)
     }
 }
 
-private struct VoiceRing: View {
+struct CallMascot: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Around the avatar.
-    static let room: CGFloat = 16
+    let stage: CallStage
+    let size: CGFloat
 
     var body: some View {
-        let level = CGFloat(model.calls.meter.voice)
-        Circle()
-            .strokeBorder(.white.opacity(0.3 + 0.4 * level), lineWidth: 3)
-            .padding(-7)
-            .scaleEffect(reduceMotion ? 1 : 1 + 0.06 * level)
-            .animation(.easeOut(duration: 0.14), value: level)
+        let calls = model.calls
+        Mascot(mood: MascotMood(stage), size: size) {
+            switch stage {
+            case .talking(.speaking): calls.meter.voice
+            // Nothing measures while the microphone is off, and the last level would stay.
+            case .talking(.listening): calls.call?.isMuted == true ? 0 : calls.meter.levels.last ?? 0
+            default: 0
+            }
+        }
+    }
+}
+
+extension MascotMood {
+    init(_ stage: CallStage) {
+        self = switch stage {
+        case .connecting, .talking(nil), .ended(.busy): .idle
+        case .ringing: .calling
+        case .talking(.speaking): .talking
+        case .talking(.listening): .listening
+        case .talking(.thinking): .thinking
+        case .reconnecting: .working
+        case .ended(.over): .happy
+        case .ended(.broken), .ended(.unreachable): .sad
+        }
     }
 }
 
