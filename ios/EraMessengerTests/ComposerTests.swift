@@ -7,30 +7,31 @@ import UniformTypeIdentifiers
 @testable import EraMessenger
 
 @Suite struct HoldToRecordTests {
-    @Test func aTapStartsAndNothingElse() {
+    private let t = ContinuousClock.now
+
+    @Test func aTapGoesOnWithoutTheFinger() {
         var h = HoldToRecord()
-        h.down()
-        #expect(h.move(to: CGSize(width: -200, height: 0)) == nil && h.drag == nil)
-        #expect(h.up() == .start && h.up() == nil)
-        #expect(h.hold() == nil, "the finger is gone")
+        #expect(h.down(at: t) == .start && h.drag == .zero && h.down(at: t) == nil, "it records from the first moment")
+        #expect(h.up(at: t + .milliseconds(40)) == .lock && h.up(at: t) == nil && !h.isPressed)
     }
 
     @Test func aHeldButtonSendsCancelsOrLocks() {
         func held() -> HoldToRecord {
             var h = HoldToRecord()
-            h.down()
-            #expect(h.hold() == .start && h.drag == .zero)
+            #expect(h.down(at: t) == .start)
             return h
         }
+        let later = t + .seconds(1)
         var h = held()
-        #expect(h.move(to: CGSize(width: -99, height: -59)) == nil && h.up() == .send)
+        #expect(h.move(to: CGSize(width: -99, height: -59)) == nil && h.up(at: later) == .send)
         h = held()
-        #expect(h.move(to: CGSize(width: -100, height: 0)) == .cancel && h.up() == nil && h.drag == nil)
+        #expect(h.move(to: CGSize(width: -100, height: 0)) == .cancel && h.up(at: later) == nil && h.drag == nil)
         h = held()
-        #expect(h.move(to: CGSize(width: 0, height: -60)) == .lock && h.up() == nil)
+        #expect(h.move(to: CGSize(width: 0, height: -60)) == .lock && h.up(at: later) == nil)
         h = held()
-        h.letGo()
-        #expect(h.up() == nil, "a call took the finger away: nothing is sent")
+        #expect(h.taken(at: t + .milliseconds(100)) == .cancel, "a swipe from the edge of the screen")
+        h = held()
+        #expect(h.taken(at: later) == nil && h.up(at: later) == nil, "a call took the finger away: nothing is sent")
     }
 }
 
@@ -46,7 +47,7 @@ import UniformTypeIdentifiers
         let file = try #require(r.file)
         #expect(r.phase == .stopped && r.seconds > 0.9 && r.levels.count > 10)
         #expect(try AVAudioFile(forReading: file).length > 0, "it can be heard before it is sent")
-        let made = try #require(r.finish())
+        let made = try #require(await r.finish().value)
         #expect(r.phase == .idle && !FileManager.default.fileExists(atPath: file.path))
         #expect(made.data.dropFirst(4).prefix(4) == Data("ftyp".utf8) && made.data.count < 60_000, "\(made.data.count)")
         #expect(abs(made.note.durationMs - 1500) < 600 && made.note.levels.allSatisfy { 0...100 ~= $0 })
@@ -59,7 +60,8 @@ import UniformTypeIdentifiers
         let r = VoiceRecorder()
         try await r.start(for: "s")
         try await Task.sleep(for: .milliseconds(200))
-        #expect(r.finish() == nil && r.phase == .idle)
+        #expect(await r.finish().value == nil && r.phase == .idle)
+        #expect(!r.isLongEnough)
         // The finger is gone before the microphone is open.
         async let late: Void = r.start(for: "s")
         await Task.yield()
@@ -74,7 +76,7 @@ import UniformTypeIdentifiers
         try await first
         try await Task.sleep(for: .milliseconds(800))
         #expect(r.phase == .recording && r.levels.count > 3)
-        #expect(r.finish() != nil)
+        #expect(await r.finish().value != nil)
     }
 
     @Test func aVoiceMessagePlaysFromWhereItWasLeft() async throws {

@@ -31,9 +31,7 @@ struct NewChatView: View {
                 .opacity(canWrite ? 1 : 0.5)
         })
         .overlay(alignment: .bottomTrailing) {
-            ZStack { if let drag = hold.drag { HeldMic(drag: drag) } }
-                .padding(.horizontal, Space.l).padding(.vertical, Space.m)
-                .animation(Motion.quick(reduceMotion), value: hold.drag == nil)
+            HeldMic(drag: hold.drag)
         }
         .navigationTitle("New chat")
         .navigationBarTitleDisplayMode(.inline)

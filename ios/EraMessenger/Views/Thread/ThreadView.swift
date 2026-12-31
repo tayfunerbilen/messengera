@@ -35,7 +35,6 @@ private struct ShownStep: ViewModifier {
 /// The composer below the messages, and the large microphone over both. Inside the bar it would blur the messages behind it.
 private struct Writing: ViewModifier {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let thread: ThreadModel
     @State private var hold = HoldToRecord()
 
@@ -44,8 +43,8 @@ private struct Writing: ViewModifier {
         #if DEBUG
         if Demo.screen == "recording" {
             var held = HoldToRecord()
-            held.down()
-            _ = held.hold(at: CGSize(width: -24, height: 0))
+            _ = held.down()
+            _ = held.move(to: CGSize(width: -24, height: 0))
             _hold = State(initialValue: held)
         }
         #endif
@@ -67,9 +66,7 @@ private struct Writing: ViewModifier {
                 model.recorder.interrupt()
             }
             .overlay(alignment: .bottomTrailing) {
-                ZStack { if let drag = hold.drag { HeldMic(drag: drag) } }
-                    .padding(.horizontal, Space.l).padding(.vertical, Space.m)
-                    .animation(Motion.quick(reduceMotion), value: hold.drag == nil)
+                HeldMic(drag: hold.drag)
             }
     }
 }

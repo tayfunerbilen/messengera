@@ -1,78 +1,82 @@
 import SwiftUI
 
-/// Hold to record: letting go sends, to the left cancels, up goes on without the finger. A short tap does the last at once.
+/// Hold to record: letting go sends, to the left cancels, up goes on without the finger. So does a short tap.
 struct HoldToRecord: Equatable {
     enum Action { case start, send, cancel, lock }
-    private enum Stage { case none, pressed, holding }
-    private var stage = Stage.none
-    /// How far the finger has moved while it holds the button; nil when it does not.
+    private var since: ContinuousClock.Instant?
+    /// How far the finger has moved while it is on the button; nil when it is not.
     private(set) var drag: CGSize?
     static let cancelAt: CGFloat = -100, lockAt: CGFloat = -60
     /// Shorter is a tap.
-    static let delay = Duration.milliseconds(200)
+    static let tap = Duration.milliseconds(400)
 
-    var isPressed: Bool { stage != .none }
+    var isPressed: Bool { drag != nil }
 
-    mutating func down() { stage = .pressed }
-
-    /// The finger is still there after `delay`.
-    mutating func hold(at place: CGSize = .zero) -> Action? {
-        guard stage == .pressed else { return nil }
-        (stage, drag) = (.holding, place)
+    /// At once, and not when it is clear whether this is a tap: both record, and the microphone takes a moment to open.
+    mutating func down(at now: ContinuousClock.Instant = .now) -> Action? {
+        guard !isPressed else { return nil }
+        (since, drag) = (now, .zero)
         return .start
     }
 
     mutating func move(to place: CGSize) -> Action? {
-        guard stage == .holding else { return nil }
+        guard isPressed else { return nil }
         drag = place
         guard place.width <= Self.cancelAt || place.height <= Self.lockAt else { return nil }
         letGo()
         return place.width <= Self.cancelAt ? .cancel : .lock
     }
 
-    mutating func up() -> Action? {
+    mutating func up(at now: ContinuousClock.Instant = .now) -> Action? {
         defer { letGo() }
-        return switch stage {
-        case .none: nil
-        case .pressed: .start
-        case .holding: .send
-        }
+        guard let since, isPressed else { return nil }
+        return now - since < Self.tap ? .lock : .send
     }
 
-    /// Also when the system took the finger away, for example for a call. What was said is kept, and never sent by itself.
-    mutating func letGo() { (stage, drag) = (.none, nil) }
+    /// The system took the finger away. At once it was a swipe from the edge of the screen; later, what was said is kept and never sent by itself.
+    mutating func taken(at now: ContinuousClock.Instant = .now) -> Action? {
+        defer { letGo() }
+        guard let since else { return nil }
+        return now - since < Self.tap ? .cancel : nil
+    }
+
+    mutating func letGo() { (since, drag) = (nil, nil) }
 }
 
 struct MicButton: View {
     @Binding var hold: HoldToRecord
+    /// Not while the button for sending stands in its place.
+    let isShown: Bool
+    /// The second tap of a double tap on that button is not meant for the microphone.
+    let lastSent: ContinuousClock.Instant?
     let onAction: (HoldToRecord.Action) -> Void
     @Environment(\.isEnabled) private var isEnabled
-    @GestureState private var finger: CGSize?
 
     var body: some View {
         ZStack {
             // `HeldMic` stands in its place then.
-            if hold.drag == nil { ComposerSymbol(name: "mic").transition(.opacity) }
+            if isShown, hold.drag == nil { ComposerSymbol(name: "mic").transition(.opacity) }
         }
         .frame(width: Hit.min, height: Hit.min)
-        .contentShape(.circle)
-        .allowsHitTesting(isEnabled)
-        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
-            .updating($finger) { g, state, _ in state = g.translation }
-            .onEnded { _ in hold.up().map(onAction) })
-        .onChange(of: finger) { old, new in
-            // At a real end `up` comes in the same moment, and it must be the first.
-            guard let new else {
-                Task { if finger == nil { hold.letGo() } }
-                return
+        .overlay {
+            // Up to the edge of the screen, where the thumb lands.
+            FingerArea { finger in
+                switch finger {
+                case .down:
+                    if let lastSent, .now - lastSent < HoldToRecord.tap { return }
+                    hold.down().map(onAction)
+                case .moved(let place): hold.move(to: place).map(onAction)
+                case .up: hold.up().map(onAction)
+                case .taken: hold.taken().map(onAction)
+                }
             }
-            if old == nil { hold.down() } else { hold.move(to: new).map(onAction) }
+            .padding(EdgeInsets(top: -Space.m, leading: -Space.m / 2, bottom: -Space.m, trailing: -Space.l))
         }
-        .task(id: hold.isPressed) {
-            guard hold.isPressed, (try? await Task.sleep(for: HoldToRecord.delay)) != nil else { return }
-            hold.hold(at: finger ?? .zero).map(onAction)
-        }
+        .allowsHitTesting(isShown && isEnabled)
+        // A call came: what was said waits, also when the finger is lifted now.
+        .onChange(of: isEnabled) { if !isEnabled { hold.letGo() } }
         .accessibilityElement()
+        .accessibilityHidden(!isShown)
         .accessibilityLabel("Record a voice message")
         .accessibilityAddTraits([.isButton, .startsMediaSession])
         .accessibilityAction { onAction(.start) }
@@ -81,24 +85,103 @@ struct MicButton: View {
     }
 }
 
+/// Every touch from its first to its last moment. A gesture of SwiftUI tells of it through the state of the view, where a quick tap is over before anybody looks.
+private struct FingerArea: UIViewRepresentable {
+    let on: (Press.Finger) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.addGestureRecognizer(Press())
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) { (v.gestureRecognizers?.first as? Press)?.on = on }
+}
+
+/// Tells of the touch itself and not of its own state, for which iOS first waits 150 ms to see what else the finger might want.
+private final class Press: UIGestureRecognizer {
+    enum Finger { case down, moved(CGSize), up, taken }
+    var on: (Finger) -> Void = { _ in }
+    private var finger: UITouch?
+    private var start = CGPoint.zero
+
+    init() {
+        super.init(target: nil, action: nil)
+        // The touch is meant for nobody else.
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard finger == nil, let first = touches.first else { return touches.forEach { ignore($0, for: event) } }
+        finger = first
+        // In the window: the button itself may move.
+        start = first.location(in: nil)
+        state = .began
+        on(.down)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let finger, touches.contains(finger) else { return }
+        let place = finger.location(in: nil)
+        state = .changed
+        on(.moved(CGSize(width: place.x - start.x, height: place.y - start.y)))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let finger, touches.contains(finger) else { return }
+        self.finger = nil
+        state = .ended
+        on(.up)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let finger, touches.contains(finger) else { return }
+        state = .cancelled
+        lost()
+    }
+
+    /// Also when iOS ends it without a word about the touch.
+    override func reset() {
+        super.reset()
+        lost()
+    }
+
+    private func lost() {
+        guard finger != nil else { return }
+        finger = nil
+        on(.taken)
+    }
+
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+}
+
 /// The microphone while it is held: large, and following the finger along one of the two ways.
+/// It is always there and only appears, because making it in the moment of the first press would make the screen stutter.
 struct HeldMic: View {
-    let drag: CGSize
+    let drag: CGSize?
+    /// It fades out where the finger left it.
+    @State private var last = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isUp = drag.height < drag.width
+        let isHeld = drag != nil, place = drag ?? last, isUp = place.height < place.width
         ZStack(alignment: .bottom) {
-            LockHint(progress: drag.height / HoldToRecord.lockAt).padding(.bottom, 80).transition(.opacity)
+            LockHint(progress: place.height / HoldToRecord.lockAt).padding(.bottom, 80)
+                .opacity(isHeld ? 1 : 0).animation(Motion.quick(reduceMotion), value: isHeld)
             Image(systemName: "mic")
                 .font(.title2).foregroundStyle(Color.onAccent)
                 .frame(width: 64, height: 64)
                 .background(Color.accentColor, in: .circle)
-                .offset(x: isUp ? 0 : min(0, max(HoldToRecord.cancelAt, drag.width)), y: isUp ? min(0, max(HoldToRecord.lockAt, drag.height)) : 0)
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                .scaleEffect(isHeld || reduceMotion ? 1 : 0.6)
+                .opacity(isHeld ? 1 : 0)
+                .animation(Motion.quick(reduceMotion), value: isHeld)
+                // Not animated: it is where the finger is.
+                .offset(x: isUp ? 0 : min(0, max(HoldToRecord.cancelAt, place.width)), y: isUp ? min(0, max(HoldToRecord.lockAt, place.height)) : 0)
         }
         .fixedSize()
+        .onChange(of: drag) { if let drag { last = drag } }
         .padding(-10)
+        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -107,6 +190,7 @@ struct HeldMic: View {
 
 private struct LockHint: View {
     let progress: CGFloat
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         VStack(spacing: Space.m) {
@@ -115,7 +199,8 @@ private struct LockHint: View {
         }
         .foregroundStyle(Color.meta)
         .frame(width: Hit.min, height: 72)
-        .floating(in: .capsule)
+        // No glass: it takes no part in the opacity, and is dear to make for so short a time.
+        .background { Capsule().fill(Color.card).overlay { Capsule().stroke(Color.hairline, lineWidth: 1 / scale) }.shadow(color: .black.opacity(0.08), radius: 6, y: 1) }
     }
 }
 
@@ -126,7 +211,8 @@ struct HoldLine: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            RecordingDot()
+            // From when it is there, the microphone hears.
+            RecordingDot().opacity(recorder.phase == .recording ? 1 : 0)
             RecordedTime(recorder: recorder)
             Spacer(minLength: 0)
             Label("slide to cancel", systemImage: "chevron.left")

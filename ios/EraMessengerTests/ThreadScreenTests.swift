@@ -138,6 +138,30 @@ import UIKit
         #expect(m.store.thread("s").target == nil)
     }
 
+    /// Older entries come in above a message that somebody went to from the search, and it keeps its place.
+    @Test(arguments: [true, false]) func aMessageThatWasLookedForStaysInSight(isOpen: Bool) async throws {
+        let (m, window) = try await open { state in
+            for i in 0..<200 { state.add(message(i)) }
+            state.markRead("s")
+        }
+        defer { window.isHidden = true }
+        if !isOpen {
+            m.chat = nil
+            try await Task.sleep(for: .seconds(1))
+        }
+        m.open(session: "s", at: "m60")
+        try await Task.sleep(for: .seconds(3))
+        func scrolls(_ v: UIView) -> [UIScrollView] { [v as? UIScrollView].compactMap(\.self) + v.subviews.flatMap(scrolls) }
+        let list = try #require(scrolls(window).max { $0.contentSize.height < $1.contentSize.height })
+        // All entries are the same: 139 of them stand below it, wherever the list begins.
+        let below = list.contentSize.height - list.contentOffset.y - list.bounds.height / 2, all = list.contentSize.height
+        #expect(all > 140 * 30)
+        #expect(below / 139.5 > 30 && below / 139.5 < 60)
+        let place = list.contentSize.height - list.contentOffset.y
+        try await Task.sleep(for: .seconds(1))
+        #expect(abs(list.contentSize.height - list.contentOffset.y - place) < 2)
+    }
+
     /// They are not there when the chat opens, and what is being read does not move when they come.
     @Test func olderEntriesComeBeforeTheFirstOneIsReached() async throws {
         let (_, window) = try await open { state in

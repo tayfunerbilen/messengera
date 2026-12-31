@@ -3,7 +3,7 @@ import EraCore
 import SwiftUI
 
 /// Chats in every state, in a session of their own. Screens: bubbles, calls-in-chat, code, code-command, plan, permission, refused-answer, form-answered, long-text, unread-long,
-/// jump, swipe, failed-dialog, long-name, stream.
+/// jump, found, found-here, swipe, failed-dialog, long-name, stream.
 extension Demo {
     private static let id = "s-dagitim"
     private static let minute: Millis = 60_000
@@ -80,6 +80,8 @@ extension Demo {
             history(80)
             say(.agent, tx("Yes, that setting still applies.", tr: "Evet, o ayar hâlâ geçerli."), ago: 2, quote: Quote(messageId: "t9", author: .user, text: tx("Nice", tr: "Güzel")))
             for n in ["t9", "t40", "t70"] { m.setPinned(true, message: n, in: id) }
+        case "found", "found-here":
+            history(200)
         case "swipe", "long-name":
             history(8)
         case "failed-dialog":
@@ -100,11 +102,19 @@ extension Demo {
         work(false)
         if screen == "long-name" { m.store.update { _ = $0.change(id) { $0.name = tx("Customer portal payment page redesign and test setup", tr: "Müşteri portalı ödeme sayfası yenileme ve test hazırlığı") } } }
         if screen != "unread-long" { m.store.update { $0.markRead(id) } }
-        m.chat = id
-        if screen == "jump" {
+        if screen == "found" {
+            m.chat = nil
             Task {
                 try? await Task.sleep(for: .seconds(2))
-                m.store.thread(id).target = "t9"
+                m.open(session: id, at: "t60")
+            }
+            return
+        }
+        m.chat = id
+        if screen == "jump" || screen == "found-here" {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                m.store.thread(id).target = screen == "jump" ? "t9" : "t60"
             }
         }
     }

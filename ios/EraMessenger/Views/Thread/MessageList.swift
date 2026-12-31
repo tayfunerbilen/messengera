@@ -10,6 +10,8 @@ struct MessageList: View {
     @State private var hidden: Int
     /// The bubble that somebody jumped to lights up.
     @State private var flashed: String?
+    /// How far below their place the entries are drawn while something slides in.
+    @State private var slide: CGFloat = 0
     @State private var need = Need()
     @State private var shownPin: String?
     @State private var isUnderHeader = false
@@ -38,6 +40,7 @@ struct MessageList: View {
         ScrollViewReader { proxy in
             ScrollView {
                 MessageRows(thread: thread, hidden: hidden, flashed: flashed, knownQuestions: knownQuestions, keepsEnd: place.isOpening && thread.target == nil)
+                    .offset(y: slide)
                     .onGeometryChange(for: Bool.self) { p in
                         // A short chat reports a wrong place while it opens, but never reaches the header.
                         p.frame(in: .scrollView).minY < 0 && p.size.height > p.bounds(of: .scrollView)?.height ?? .infinity
@@ -53,6 +56,7 @@ struct MessageList: View {
                         let height = p.bounds(of: .scrollView)?.height ?? .infinity
                         return Need(hidden: hidden, isMore: hidden > 0 && p.size.height > 0 && -p.frame(in: .scrollView).minY < 2 * height)
                     } action: { need = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { slideIn($0) }
             }
             // What the user reads stays where it is, whatever arrives below.
             .defaultScrollAnchor(place.isFollowing || place.isOpening ? .bottom : .top)
@@ -77,8 +81,9 @@ struct MessageList: View {
                 withAnimation(.fade) { flashed = nil }
             }
             .onChange(of: thread.items) { old, new in arrived(old, new, proxy) }
-            .onChange(of: need) { more() }
-            .onChange(of: place.isOpening) { more() }
+            .onChange(of: need) { more(proxy) }
+            .onChange(of: place.isOpening) { more(proxy) }
+            .onChange(of: place.isJumping) { more(proxy) }
             .onChange(of: foot) { if place.isFollowing, !place.isOpening { scrollDown(proxy) } }
             .modifier(Announcing(thread: thread))
             .onChange(of: thread.target) { followTarget(proxy) }
@@ -93,8 +98,11 @@ struct MessageList: View {
         var isMore = false
     }
 
-    private func more() {
-        if need.isMore, need.hidden == hidden, !place.isOpening { hidden = max(0, hidden - Self.step) }
+    private func more(_ proxy: ScrollViewProxy) {
+        guard need.isMore, need.hidden == hidden, !place.isOpening || thread.target != nil, !place.isJumping else { return }
+        hidden = max(0, hidden - Self.step)
+        // The message that was looked for keeps its place until the user moves the list. iOS would go to where it stood before they came.
+        if let message = place.isOpening ? thread.target : place.held { proxy.scrollTo(message, anchor: .center) }
     }
 
     /// Its label may be among those that are not there yet.
@@ -119,12 +127,13 @@ struct MessageList: View {
             try? await Task.sleep(for: .milliseconds(50))
             guard !Task.isCancelled else { return }
             if place.isUserScrolling { break }
-            if goToStart(proxy) ? place.end == .here : turn > 3 { break }
+            if goToStart(proxy) ? place.end == .here : turn > 3 && !need.isMore { break }
         }
         place.isFollowing = place.end == .here
         place.isOpening = false
         if let target = thread.target {
             thread.target = nil
+            place.hold(target)
             showPin(target)
             flash(target)
         }
@@ -143,10 +152,24 @@ struct MessageList: View {
 
     // MARK: Moving
 
+    /// Only a way that can be seen is animated. While the list moves by itself iOS takes the next touch anywhere on the screen for stopping it, and a press on the microphone right after a message would be lost.
     private func scrollDown(_ proxy: ScrollViewProxy) {
+        let isLong = place.end == .far
+        place.letGo()
+        place.grewAt = isLong || reduceMotion ? nil : .now
         place.isFollowing = true
         place.newBelow = 0
-        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.end, anchor: .bottom) }
+        withAnimation(reduceMotion || !isLong ? nil : .default) { proxy.scrollTo(Self.end, anchor: .bottom) }
+    }
+
+    /// What has just come in at the end pushes the rest up. Only the picture moves, so that every touch still counts.
+    private func slideIn(_ height: CGFloat) {
+        let more = height - place.height
+        place.height = height
+        // Older entries make the list longer too.
+        guard let at = place.grewAt, .now - at < .milliseconds(100), isUnderHeader, more > 1, more < 400 else { return }
+        slide += more
+        Task { withAnimation(.quick) { slide = 0 } }
     }
 
     private func followTarget(_ proxy: ScrollViewProxy) {
@@ -167,11 +190,14 @@ struct MessageList: View {
         if isUnderHeader { place.isFollowing = false }
         let start = Self.start(thread, hidden, target: target), isThere = start == hidden
         hidden = start
-        Task {
+        place.jump {
             // An entry that has just been added has no place yet.
-            if !isThere { try? await Task.sleep(for: .milliseconds(50)) }
+            if !isThere { try await Task.sleep(for: .milliseconds(50)) }
             withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(target, anchor: .center) }
             flash(target)
+            // Older entries on the way would lead it astray.
+            if !reduceMotion { try await Task.sleep(for: .milliseconds(600)) }
+            place.hold(target)
         }
     }
 
@@ -222,12 +248,22 @@ final class ListPlace {
     /// Moved by the user just now.
     private(set) var isMoving = false
     @ObservationIgnored private var resting: Task<Void, Never>?
+    /// The message that somebody went to, until the list moves on.
+    @ObservationIgnored private(set) var held: String?
+    /// The list is on its way to a message.
+    private(set) var isJumping = false
+    @ObservationIgnored private var jumping: Task<Void, Never>?
+    /// Of all entries together.
+    @ObservationIgnored fileprivate var height: CGFloat = 0
+    /// When something has come in at the end.
+    @ObservationIgnored fileprivate var grewAt: ContinuousClock.Instant?
     /// Before iOS 18 nobody tells who moves the list, so every place counts as the user's choice.
     @ObservationIgnored var knowsWhoScrolls = true
 
     func moved(to new: End) {
         end = new
-        if isOpening { return }
+        // On the way to a message the end may be passed, or reported while older entries come in.
+        if isOpening || isJumping { return }
         if new == .here { newBelow = 0 }
         if new == .here || isUserScrolling || !knowsWhoScrolls { isFollowing = new == .here }
     }
@@ -235,7 +271,7 @@ final class ListPlace {
     fileprivate func userScrolls(_ isActive: Bool) {
         isUserScrolling = isActive
         // Whoever moves the list already is not taken back to its end.
-        if isActive { isOpening = false }
+        if isActive { isOpening = false; letGo() }
         if !isActive { isFollowing = end == .here }
         resting?.cancel()
         if isActive { return isMoving = true }
@@ -252,6 +288,30 @@ final class ListPlace {
 
     /// Something opens up inside a bubble: it grows downwards, and the line that is being read does not move.
     func hold() { isFollowing = false }
+
+    fileprivate func hold(_ message: String) {
+        held = message
+        // Nobody will say when to let go.
+        if !knowsWhoScrolls { Task { try? await Task.sleep(for: .seconds(1)); held = nil } }
+    }
+
+    fileprivate func jump(_ way: @escaping @MainActor () async throws -> Void) {
+        letGo()
+        isJumping = true
+        jumping = Task {
+            try? await way()
+            guard !Task.isCancelled else { return }
+            isJumping = false
+            moved(to: end)
+            isFollowing = end == .here
+        }
+    }
+
+    fileprivate func letGo() {
+        jumping?.cancel()
+        held = nil
+        if isJumping { isJumping = false }
+    }
 }
 
 /// Reads only what changes the entries, so that nothing here is compared while the list scrolls.

@@ -8,11 +8,11 @@ final class NotificationService: UNNotificationServiceExtension {
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler done: @escaping (UNNotificationContent) -> Void) {
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else { return done(request.content) }
-        Language.process = .ofApp
+        Language.process = AppGroup.language ?? .ofApp
         finish = done
         ready = content
         content.title = "Messengera"
-        content.body = String(localized: "New message", table: "Shared")
+        content.body = String(localized: "New message", table: "Shared", bundle: Language.current.texts)
         guard let alert = PushPayload.alert(content.userInfo, pairing: Pairing.load()) else { return deliver() }
         content.show(alert)
         AppGroup.unreadChats.insert(alert.sessionId)

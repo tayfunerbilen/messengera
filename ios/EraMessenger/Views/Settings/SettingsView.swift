@@ -68,6 +68,7 @@ private struct SettingsList: View {
             }
             Section {
                 NavigationLink(value: SettingsPage.voice) { SettingsRow(title: String(localized: "Voice"), symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
+                LanguageRow().listRowBackground(card(nil))
             }
             if let settings = model.starts.settings {
                 Section {
@@ -96,6 +97,33 @@ private struct SettingsList: View {
     private func card(_ page: SettingsPage?) -> Color? {
         guard let selection else { return nil }
         return page != nil && selection.wrappedValue == page ? .hairline : .card
+    }
+}
+
+/// iOS gives an app its language when it starts, so a change closes the app.
+private struct LanguageRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var wanted: Language?
+
+    var body: some View {
+        Picker(selection: Binding { Language.current } set: { if $0 != .current { wanted = $0 } }) {
+            ForEach(Language.allCases, id: \.self) { Text(verbatim: $0.ownName) }
+        } label: {
+            SettingsLabel(title: String(localized: "Language"), symbol: "globe")
+        }
+        .tint(Color.meta)
+        .disabled(model.calls.call != nil)
+        .alert("Change the language?", isPresented: Binding { wanted != nil } set: { if !$0 { wanted = nil } }, presenting: wanted) { language in
+            Button("Close Messengera") {
+                language.choose()
+                // Keeps what was not written to the disk yet.
+                model.enteredBackground()
+                exit(0)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { language in
+            Text("Messengera closes. When you open it again, it is in \(language.ownName).")
+        }
     }
 }
 

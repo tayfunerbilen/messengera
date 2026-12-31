@@ -4835,6 +4835,56 @@
           }
         }
       }
+    },
+    "Language" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dil"
+          }
+        }
+      }
+    },
+    "Change the language?" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dil değişsin mi?"
+          }
+        }
+      }
+    },
+    "Close Messengera" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messengera’yı kapat"
+          }
+        }
+      }
+    },
+    "Messengera closes. When you open it again, it is in %@." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messengera kapanır. Yeniden açtığında dili %@ olur."
+          }
+        }
+      }
+    },
+    "The recording was too short" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıt çok kısaydı"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

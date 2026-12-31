@@ -17,6 +17,7 @@ struct Composer: View {
     @State private var showsCamera = false
     @Binding private var hold: HoldToRecord
     @State private var wakes = 0
+    @State private var lastSent: ContinuousClock.Instant?
 
     init(thread: ThreadModel, draft: String, hold: Binding<HoldToRecord>) {
         self.thread = thread
@@ -36,12 +37,18 @@ struct Composer: View {
                 HStack(alignment: .bottom, spacing: Space.m) {
                     if hold.drag == nil { if isRecording { trash } else { plus } }
                     field
-                    if isRecording ? hold.drag == nil : hasContent {
-                        SendButton(label: isRecording ? "Send recording" : "Send", action: isRecording ? sendRecording : send)
-                            .disabled(coming > 0)
-                    } else {
-                        if showsCameraButton, !isRecording, hold.drag == nil { cameraButton }
-                        MicButton(hold: $hold, onAction: follow)
+                    if showsCameraButton, !showsSend, !isRecording, hold.drag == nil { cameraButton }
+                    ZStack {
+                        if showsSend {
+                            SendButton(label: isRecording ? "Send recording" : "Send", action: {
+                                lastSent = .now
+                                if isRecording { sendRecording() } else { send() }
+                            })
+                                // A second tap on the microphone lands here and must not end what has just begun.
+                                .disabled(isRecording ? model.recorder.phase != .stopped && !model.recorder.isLongEnough : coming > 0)
+                        }
+                        // Always there: a new one would miss the taps that come while the other one is still fading.
+                        MicButton(hold: $hold, isShown: !showsSend, lastSent: lastSent, onAction: follow)
                             .disabled(model.calls.call != nil)
                     }
                 }
@@ -140,6 +147,7 @@ struct Composer: View {
 
     /// What is written answers an open question.
     private var placeholder: String { thread.takesWords ? String(localized: "Write an answer") : String(localized: "Message") }
+    private var showsSend: Bool { isRecording ? hold.drag == nil : hasContent }
     private var hasContent: Bool { !text.trimmed.isEmpty || !thread.photos.isEmpty || coming > 0 }
 
     // MARK: Text and photos
@@ -183,7 +191,8 @@ struct Composer: View {
     private func follow(_ action: HoldToRecord.Action) {
         switch action {
         case .start: record()
-        case .send: sendRecording()
+        // Too short to be meant, or the microphone was not open yet: it goes on without the finger instead of being lost.
+        case .send: if isRecording, model.recorder.phase == .stopped || model.recorder.isLongEnough { sendRecording() } else { Haptic.rigid.play() }
         case .cancel:
             cancelRecording()
             Haptic.light.play()
@@ -199,15 +208,21 @@ struct Composer: View {
             hold.letGo()
             return model.needsMicrophone = true
         case .unknown:
-            // The question of iOS takes the finger away.
-            let wasHeld = hold.isPressed
+            // The question of iOS takes the finger away. Afterwards it records without it.
             hold.letGo()
-            Task { if await model.permissions.askMicrophone(), !wasHeld { record() } }
+            Task { if await model.permissions.askMicrophone() { record() } }
             return
         }
-        Haptic.medium.play()
+        // Also what is still loading: it would take the sound away in the middle of a sentence.
+        model.player.stop()
+        model.video.stop()
+        Haptic.medium.prepare()
         Task {
-            do throws(VoiceRecorder.Problem) { try await model.recorder.start(for: thread.id) } catch {
+            do throws(VoiceRecorder.Problem) {
+                try await model.recorder.start(for: thread.id)
+                // Now, and not when the finger came: what is said before is not heard.
+                if model.recorder.phase == .recording { Haptic.medium.play() }
+            } catch {
                 hold.letGo()
                 if error == .noPermission { model.needsMicrophone = true } else { problem = String(localized: "Couldn't start recording") }
             }
@@ -216,8 +231,12 @@ struct Composer: View {
 
     private func sendRecording() {
         model.player.stop()
-        guard let recording = model.recorder.finish() else { return }
-        Task { problem = await model.send(recording, to: thread.id) }
+        // Not inside the task: until then the send button would stand in the way of the next press.
+        let made = model.recorder.finish()
+        Task {
+            guard let recording = await made.value else { return problem = String(localized: "The recording was too short") }
+            problem = await model.send(recording, to: thread.id)
+        }
     }
 
     private func cancelRecording() {

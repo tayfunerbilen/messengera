@@ -35,11 +35,11 @@ import Testing
         #expect(zip(all, all.dropFirst()).allSatisfy { abs($1 - $0) < line + 2 })
     }
 
-    @Test func aRecorderThatRecordsNothingIsHarmless() {
+    @Test func aRecorderThatRecordsNothingIsHarmless() async {
         let r = VoiceRecorder()
         r.interrupt()
         r.cancel()
-        #expect(r.finish() == nil && r.phase == .idle)
+        #expect(await r.finish().value == nil && r.phase == .idle)
     }
 
     /// Never returns before it is told to.

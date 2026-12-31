@@ -9,7 +9,10 @@ struct EraApp: App {
     @Environment(\.scenePhase) private var phase
 
     /// Before anything else, because the texts that the app shares with the Mac follow it.
-    init() { Language.process = .ofApp }
+    init() {
+        Language.process = .ofApp
+        AppGroup.language = .ofApp
+    }
 
     var body: some Scene {
         WindowGroup {

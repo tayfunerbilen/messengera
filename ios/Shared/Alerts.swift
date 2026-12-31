@@ -31,7 +31,7 @@ extension UNMutableNotificationContent {
         title = alert.title
         body = AgentText.plain(alert.body).replacing(/\n\s*\n/, with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         // The Mac may still write in the language that the phone had before.
-        let missed = String(localized: "Missed voice call", table: "Shared")
+        let missed = String(localized: "Missed voice call", table: "Shared", bundle: Language.current.texts)
         if alert.kind == .missedCall, ![missed, "Missed voice call", "Cevapsız sesli arama"].contains(where: body.hasPrefix) { body = body.isEmpty ? missed : "\(missed)\n\(body)" }
         threadIdentifier = alert.sessionId
         categoryIdentifier = AlertCategory(alert).rawValue

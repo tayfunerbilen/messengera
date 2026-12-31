@@ -33,6 +33,12 @@ enum AppGroup {
         set { defaults?.set(newValue.sorted(), forKey: "unread") }
     }
 
+    /// What the app speaks. iOS does not tell the extension when another language than that of the iPhone was chosen.
+    static var language: Language? {
+        get { defaults?.string(forKey: "language").flatMap(Language.init(rawValue:)) }
+        set { defaults?.set(newValue?.rawValue, forKey: "language") }
+    }
+
     static let avatars = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Pairing.appGroup)?.appending(path: "avatars")
     /// The square picture of a chat, 180 x 180. An id may hold a path of the Mac, which is no name for a file.
     static func avatar(of session: String) -> URL? { avatars?.appending(path: SHA256.hash(data: Data(session.utf8)).map { String(format: "%02x", $0) }.joined() + ".png") }
