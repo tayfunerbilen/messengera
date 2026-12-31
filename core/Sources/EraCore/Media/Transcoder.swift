@@ -1,6 +1,9 @@
 import Accelerate
 import AVFoundation
 import Foundation
+#if os(macOS)
+import VideoToolbox
+#endif
 import ImageIO
 
 /// The loops over samples and frames. They run on threads of their own and end with the task that waits for them.
@@ -108,9 +111,14 @@ package enum Transcoder {
     private static func settings(_ p: VideoPlan) -> [String: Any] {
         var compression: [String: Any] = [AVVideoAverageBitRateKey: p.bitrate, AVVideoMaxKeyFrameIntervalDurationKey: 5, AVVideoExpectedSourceFrameRateKey: Int(p.frameRate.rounded())]
         if p.codec == .h264 { compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
-        return [AVVideoCodecKey: p.codec, AVVideoWidthKey: p.width, AVVideoHeightKey: p.height, AVVideoCompressionPropertiesKey: compression,
+        var all: [String: Any] = [AVVideoCodecKey: p.codec, AVVideoWidthKey: p.width, AVVideoHeightKey: p.height, AVVideoCompressionPropertiesKey: compression,
                 AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                                             AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]]
+        #if os(macOS)
+        // The encoder in the chip of a Mac can bring down the whole system, see `SafeEncoder` in the service.
+        all[AVVideoEncoderSpecificationKey] = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: false]
+        #endif
+        return all
     }
 
     private static func pcm(_ rate: Double, _ channels: Int) -> [String: Any] {

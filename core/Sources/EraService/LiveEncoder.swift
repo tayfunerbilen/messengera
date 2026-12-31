@@ -3,6 +3,12 @@ import EraCore
 import Foundation
 import VideoToolbox
 
+/// The encoder in the chip brought the whole Mac down on 2026-12-31: a panic in `dart-ave3`, macOS 27.2, while encoders were started and ended
+/// again and again. So the pictures are encoded by the processor. That takes about 9 ms for one.
+enum SafeEncoder {
+    static var only: CFDictionary { [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: false] as CFDictionary }
+}
+
 /// H.264 for pictures that are looked at the moment they arrive. Key frames come only when they are asked for, or when the size changes.
 final class LiveEncoder {
     struct Frame: Sendable { var units: Data; var sets: [Data] }
@@ -20,7 +26,14 @@ final class LiveEncoder {
     /// As the picture stands in memory, and as it goes out when it has to be turned for that.
     private var scaled, turned: CVPixelBufferPool?
     private var shape: [Int] = []
-    private var bitrate = 0, fps = 0, finest = 0
+    private var bitrate = 0, fps = 0
+
+    /// What encodes now.
+    var name: String? {
+        var v: CFTypeRef?
+        if let session { VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_EncoderID, allocator: nil, valueOut: &v) }
+        return v as? String
+    }
 
     deinit { close() }
 
@@ -35,24 +48,17 @@ final class LiveEncoder {
         [kCVPixelBufferPixelFormatTypeKey: format, kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height, kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
     }
 
-    /// Starting the encoder takes 0.4 s, which the first picture need not wait for.
+    /// Starting takes a moment, which the first picture need not wait for.
     func warmUp(_ p: LivePicture) {
         if prepare(p) == 0, let session { VTCompressionSessionPrepareToEncodeFrames(session) }
     }
 
-    /// The finest quantiser (of 51 coarser and coarser ones) for a picture that has changed. While nothing moves, the encoder saves up its bits, and
-    /// would spend them all on the next screen: up to 70 KB in one piece, with the voice behind it. Six steps halve the bytes, so a new screen takes about 0.3 s of any bitrate.
-    static func finest(for bitrate: Int) -> Int { Int((44 - 6 * log2(Double(bitrate) / Double(LivePacer.bitrates.lowerBound))).rounded()) }
-
-    /// `finest`: see above. Nil when the picture is sent again: then it gets sharp in small steps by itself.
     /// `at`: milliseconds, rising. `done` runs once, on any queue.
-    func encode(_ p: LivePicture, isKey: Bool, finest: Int?, bitrate: Int, fps: Int, at: UInt64, done: @escaping @Sendable (Result) -> Void) {
+    func encode(_ p: LivePicture, isKey: Bool, bitrate: Int, fps: Int, at: UInt64, done: @escaping @Sendable (Result) -> Void) {
         let status = prepare(p)
         guard status == 0, let session else { close(); return done(.failed(status)) }
         if bitrate != self.bitrate { set(kVTCompressionPropertyKey_AverageBitRate, bitrate as CFNumber); self.bitrate = bitrate }
         if fps != self.fps { set(kVTCompressionPropertyKey_ExpectedFrameRate, fps as CFNumber); self.fps = fps }
-        let finest = finest ?? 1
-        if finest != self.finest { set(kVTCompressionPropertyKey_MinAllowedFrameQP, finest as CFNumber); self.finest = finest }
         guard let image = convert(p) else { close(); return done(.failed(kVTPixelTransferNotSupportedErr)) }
         let s = VTCompressionSessionEncodeFrame(session, imageBuffer: image, presentationTimeStamp: CMTime(value: CMTimeValue(at), timescale: 1000), duration: .invalid,
                                                 frameProperties: isKey ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil, infoFlagsOut: nil) { status, _, sample in
@@ -60,7 +66,9 @@ final class LiveEncoder {
             done(sample.flatMap(Self.frame).map(Result.frame) ?? .dropped)
         }
         // Then nothing calls back.
-        if s != 0 { close(); done(.failed(s)) }
+        guard s == 0 else { close(); return done(.failed(s)) }
+        // Left alone it keeps the last pictures to itself, about half a second of them.
+        VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
     }
 
     /// The next picture starts anew, with a key frame.
@@ -69,7 +77,7 @@ final class LiveEncoder {
         if let scaler { VTPixelTransferSessionInvalidate(scaler) }
         if let turner { VTPixelRotationSessionInvalidate(turner) }
         session = nil; scaler = nil; turner = nil; scaled = nil; turned = nil
-        shape = []; bitrate = 0; fps = 0; finest = 0
+        shape = []; bitrate = 0; fps = 0
     }
 
     private func set(_ key: CFString, _ value: CFTypeRef) { if let session { VTSessionSetProperty(session, key: key, value: value) } }
@@ -81,13 +89,12 @@ final class LiveEncoder {
         let flat = Self.size(from[0], from[1]), isAcross = p.turns % 2 == 1
         let out = isAcross ? (width: flat.height, height: flat.width) : flat
         var s = VTCompressionSessionCreate(allocator: nil, width: Int32(out.width), height: Int32(out.height), codecType: kCMVideoCodecType_H264,
-                                           encoderSpecification: [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary,
+                                           encoderSpecification: SafeEncoder.only,
                                            imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &session)
         guard s == 0 else { return s }
         set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
         set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-        // Tells the decoder that nothing comes out of order, so it does not wait.
-        set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedHigh_AutoLevel)
+        set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel)
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval, Int32.max as CFNumber)
         let color: [(CFString, CFString, CFString)] = [
             (kVTCompressionPropertyKey_ColorPrimaries, kVTPixelTransferPropertyKey_DestinationColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
@@ -128,7 +135,10 @@ final class LiveEncoder {
             var start: UnsafePointer<UInt8>?, count = 0
             guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: i, parameterSetPointerOut: &start, parameterSetSizeOut: &count,
                                                                      parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == 0, let start else { return nil }
-            return Data(bytes: start, count: count)
+            var set = Data(bytes: start, count: count)
+            // This encoder does not say that its High profile is the constrained one: whole frames, none out of order. A decoder that does not know may wait for later ones.
+            if set.count > 2, set[0] & 31 == 7, set[1] == 100 { set[2] |= 0x0C }
+            return set
         }
         return Frame(units: units, sets: sets)
     }

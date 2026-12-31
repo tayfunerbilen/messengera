@@ -179,8 +179,8 @@ import Testing
         #expect(await b.link.deleted == [blob])
         #expect(await b.link.chats.contains { $0.isSpoken && $0.author == .user && $0.text == "evet gönder" && $0.requestId == r.id })
         #expect(try FileManager.default.contentsOfDirectory(atPath: b.home.temp.path).isEmpty)
-        // The call ends only after there was time to speak.
-        await b.pass(9)
+        // The call ends only after there was time to speak: 2.1 s for these words, and 6 s more.
+        await b.pass(8)
         #expect(await b.link.ends.isEmpty)
         await b.pass(3)
         #expect(try await eventually { await b.link.ends.first } == CallEnd(callId: ring.callId, reason: .finished))

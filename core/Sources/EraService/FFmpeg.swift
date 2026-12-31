@@ -52,8 +52,8 @@ struct FFmpeg: Sendable {
     func encodeVideo(_ url: URL) async -> URL? {
         let common = Self.streams + ["-t", "\(Int(Media.maxVideoSeconds) + 1)", "-fpsmax", "60",
                                      "-vf", "scale=w='max(16,trunc(iw*min(1,1920/max(iw,ih))/2)*2)':h='max(16,trunc(ih*min(1,1920/max(iw,ih))/2)*2)',format=yuv420p"] + Self.sound
-        // Not every build has x264.
-        for codec in [["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"], ["-c:v", "h264_videotoolbox", "-allow_sw", "1", "-b:v", "8M"]] where !Task.isCancelled && desk.end.timeIntervalSinceNow > 0 {
+        // Not every build has x264. Never the encoder in the chip, see `SafeEncoder`.
+        for codec in [["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"], ["-c:v", "h264_videotoolbox", "-require_sw", "1", "-b:v", "8M"]] where !Task.isCancelled && desk.end.timeIntervalSinceNow > 0 {
             if let out = await make(url, "mp4", common + codec) { return out }
         }
         return nil

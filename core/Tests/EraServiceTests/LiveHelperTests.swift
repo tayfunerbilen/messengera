@@ -62,21 +62,21 @@ import Testing
     }
 
     @Test func aNewScreenAfterAPauseDoesNotFillAWeakLine() async throws {
-        #expect(LiveEncoder.finest(for: 250_000) == 44 && LiveEncoder.finest(for: 1_500_000) == 28)
         let encoder = LiveEncoder(), pages = try [page(1), page(2)]
         var at: UInt64 = 0
-        func bytes(_ page: Int, isKey: Bool = false, finest: Int?) async throws -> Int {
+        func bytes(_ page: Int, isKey: Bool = false) async throws -> Int {
             at += 1_000
-            let r = await withCheckedContinuation { c in encoder.encode(pages[page], isKey: isKey, finest: finest, bitrate: 600_000, fps: 30, at: at) { c.resume(returning: $0) } }
+            let r = await withCheckedContinuation { c in encoder.encode(pages[page], isKey: isKey, bitrate: 600_000, fps: 30, at: at) { c.resume(returning: $0) } }
             if case .frame(let f) = r { return f.units.count }
             return 0
         }
-        _ = try await bytes(0, isKey: true, finest: 44)
-        for _ in 0..<8 { _ = try await bytes(0, finest: nil) }
-        let coarse = try await bytes(1, finest: 44)
-        for _ in 0..<8 { _ = try await bytes(1, finest: nil) }
-        let free = try await bytes(0, finest: nil)
-        #expect(coarse > 0 && coarse * 4 < free * 3, "\(coarse) \(free)")
+        _ = try await bytes(0, isKey: true)
+        // Never the one in the chip.
+        #expect(encoder.name == "com.apple.videotoolbox.videoencoder.h264")
+        for _ in 0..<8 { _ = try await bytes(0) }
+        // At 600 kbit/s this is less than a second, and real screens have less in them than these.
+        let new = try await bytes(1)
+        #expect(new > 0 && new < 60_000, "\(new)")
     }
 
     // MARK: Hands

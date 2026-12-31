@@ -154,7 +154,7 @@ actor LiveStreamer {
         isEncoding = true; isDirty = false
         let isKey = needsKey, at = UInt64(Millis.now)
         needsKey = false
-        encoder.encode(picture, isKey: isKey, finest: isNew ? LiveEncoder.finest(for: pacer.sizing) : nil, bitrate: pacer.bitrate, fps: pacer.fps, at: now) { r in Task { await self.encoded(r, at: at, wasKey: isKey, wasNew: isNew) } }
+        encoder.encode(picture, isKey: isKey, bitrate: pacer.bitrate, fps: pacer.fps, at: now) { r in Task { await self.encoded(r, at: at, wasKey: isKey, wasNew: isNew) } }
     }
 
     private func encoded(_ r: LiveEncoder.Result, at: UInt64, wasKey: Bool, wasNew: Bool) async {
