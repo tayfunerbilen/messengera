@@ -139,8 +139,34 @@ enum Git {
     /// Nothing of the project's own settings may start a program.
     private static let plain = ["--no-ext-diff", "--no-textconv"]
 
-    private static func root(of folder: String) async -> String? {
-        await git(["rev-parse", "--show-toplevel"], in: folder).flatMap { $0.hasSuffix("\n") ? String($0.dropLast()) : nil }
+    static func root(of folder: String) async -> String? {
+        guard FileManager.default.fileExists(atPath: folder) else { return nil }
+        return await git(["rev-parse", "--show-toplevel"], in: folder).flatMap { $0.hasSuffix("\n") ? String($0.dropLast()) : nil }
+    }
+
+    /// Two folders with the same first commits hold the same project.
+    static func beginnings(of folder: String) async -> String? {
+        await git(["rev-list", "--max-parents=0", "HEAD"], in: folder).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// When something was last changed there: by the last commit, or in a file that is not committed.
+    static func lastChange(in root: String) async -> Date {
+        let commit = await git(["log", "-1", "--format=%ct"], in: root).flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        let files = await git(["ls-files", "-z", "--modified", "--others", "--exclude-standard"], in: root)?.split(separator: "\0") ?? []
+        return files.prefix(2000).compactMap { try? FileManager.default.attributesOfItem(atPath: "\(root)/\($0)")[.modificationDate] as? Date }.max().map { max($0, Date(timeIntervalSince1970: commit)) } ?? Date(timeIntervalSince1970: commit)
+    }
+
+    /// Nil: no git project. What git ignores is left out.
+    static func files(in root: String) async -> [String]? {
+        await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], in: root)?.split(separator: "\0").map(String.init)
+    }
+
+    /// By folder. Of a very large project only the folders, with the number of their files.
+    static func listed(_ files: [String], limit: Int = 24_000) -> String {
+        let folders = Dictionary(grouping: files) { ($0 as NSString).deletingLastPathComponent }.sorted { $0.key < $1.key }
+        let all = folders.map { "\($0.key.isEmpty ? "." : $0.key)/: \($0.value.map { ($0 as NSString).lastPathComponent }.joined(separator: " "))" }.joined(separator: "\n")
+        guard all.count > limit else { return all }
+        return String(folders.map { "\($0.key.isEmpty ? "." : $0.key)/: \($0.value.count) files" }.joined(separator: "\n").prefix(limit))
     }
 
     private static func git(_ args: [String], in folder: String) async -> String? {

@@ -108,11 +108,11 @@ struct RequestTexts {
         switch o.verdict {
         case .allow: return tx("You approved", tr: "Onayladın") + (text.map { ": \($0)" } ?? "")
         case .deny: return tx("You declined", tr: "Reddettin") + (text.map { ": \($0)" } ?? "")
-        case .instruct: return tx("Your note: \(text ?? "")", tr: "Notun: \(text ?? "")")
+        case .instruct: return tx("Your note: ", tr: "Notun: ") + (text ?? "")
         case .answer:
-            if let l = o.choiceLabel { return tx("You chose: \(l)", tr: "Seçimin: \(l)") }
+            if let l = o.choiceLabel { return tx("You chose: ", tr: "Seçimin: ") + l }
             if let a = o.answers, !a.isEmpty { return a.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.joined(separator: ", "))" }.joined(separator: "\n") }
-            return tx("Your answer: \(text ?? "")", tr: "Cevabın: \(text ?? "")")
+            return tx("Your answer: ", tr: "Cevabın: ") + (text ?? "")
         }
     }
 }

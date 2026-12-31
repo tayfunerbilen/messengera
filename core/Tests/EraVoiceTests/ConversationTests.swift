@@ -743,7 +743,7 @@ private actor FakeInterpreter: Interpreter {
         let (c, _) = start(talk, Interpretation(.ask, reply: "Testleri çalıştırıyorum, üçü kaldı."), Interpretation(.ask, instruction: "Kaç kullanıcı var?"))
         _ = await c.open()
         let known = await say(c, "Ne yapıyorsun?")
-        #expect(known.text == "Testleri çalıştırıyorum, üçü kaldı. Ne yapmamı istersin?" && known.toldSoFar == nil)
+        #expect(known.text == "Testleri çalıştırıyorum, üçü kaldı." && known.toldSoFar == nil)
         let unknown = await say(c, "Kaç kullanıcı var?")
         #expect(unknown.commit?.text?.contains("Sorum: Kaç kullanıcı var?") == true)
     }

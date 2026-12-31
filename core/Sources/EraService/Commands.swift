@@ -20,6 +20,7 @@ extension Service {
     private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [HandedFile]; var text: String?; var isHere: Bool? }
     private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote, isUrgent: Bool?; var messageId: String? }
     struct CallArgs: Codable { var request: RequestInput; var waits: Bool; var graceMs: Millis? }
+    struct LookArgs: Codable { var sessionId: String; var questions: [String] }
     struct MessageArgs: Codable { var sessionId, cwd, text: String; var files: [HandedFile] }
 
     func handle(_ c: SocketCommand) async throws -> SocketReply {
@@ -99,6 +100,10 @@ extension Service {
             try requirePhone()
             let a = try args.decode(MessageArgs.self)
             return SocketReply(.object(["messageId": .string(try await message(sessionId: a.sessionId, cwd: a.cwd, text: a.text, files: a.files, fromPlugin: false))]))
+
+        case "dev-look":
+            let a = try args.decode(LookArgs.self)
+            return SocketReply(.array(try await tryLook(a.questions, in: a.sessionId)))
 
         case "pair": return SocketReply(try JSONValue(encoding: await pair()))
         case "pair.renew": return SocketReply(try JSONValue(encoding: await renewOffer()))

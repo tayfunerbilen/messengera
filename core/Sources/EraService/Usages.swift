@@ -56,6 +56,8 @@ enum ClaudeQuestions {
 extension Service {
     /// As long as the user looks, the phone asks again and again.
     static let usageLife: Millis = 15_000, watchingTime: Millis = 60_000
+    /// Good enough for what is said in a call.
+    static let callUsageLife: Millis = 600_000
 
     func tellUsage() async {
         usageAskedAt = now

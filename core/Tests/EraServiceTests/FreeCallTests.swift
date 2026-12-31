@@ -47,13 +47,13 @@ import Testing
             Step(text: "Tamam, ikisini de yapıyorum.", expects: .nothing, heard: "rengi de mavi yap", commit: Outcome(verdict: .instruct, text: "Testleri çalıştır. Rengi mavi yap.", spoken: true))])
         let first = try await call(b, c)
         #expect(first.text == "Merhaba, seni dinliyorum." && first.requestId == "" && first.expects == .reply)
-        #expect(about.value.map(\.kind) == [.talk] && about.value[0].prompt == "Merhaba, seni dinliyorum." && about.value[0].summary.contains("idle"))
+        #expect(about.value.map(\.kind) == [.talk] && about.value[0].prompt == "Efendim, seni dinliyorum." && about.value[0].summary.contains("idle"))
         try await speak(b, turn: 1)
         _ = try await b.say(2)
         // Nothing goes out before the user is finished.
         #expect(await b.service.inbox("s1", timeoutMs: 0).isEmpty)
         try await speak(b, turn: 2)
-        #expect(try await b.say(3).text == "Tamam, ikisini de yapıyorum. Görüşmek üzere.")
+        #expect(try await b.say(3).text == "Tamam, ikisini de yapıyorum.")
         #expect(try await b.inbox() == InboxMessage(id: try #require(await b.service.state.inbox.first?.messageId), text: "[Telefonda söyledi] Testleri çalıştır. Rengi mavi yap.", requestId: nil))
         // The invented request never shows up anywhere.
         #expect(await b.link.requests.isEmpty)
@@ -66,7 +66,7 @@ import Testing
         let (b, about) = try await bench()
         try await b.online(working: true)
         _ = try await call(b)
-        #expect(about.value[0].summary.contains("working right now") && about.value[0].prompt == "Merhaba, seni dinliyorum.")
+        #expect(about.value[0].summary.contains("working right now") && about.value[0].prompt == "Efendim, seni dinliyorum.")
         try await b.hangUp("free")
 
         let (c, other) = try await bench()
@@ -197,7 +197,7 @@ import Testing
         end.endsCall = true
         _ = try await call(c, FakeConversation(opening: hello, steps: [end]))
         try await speak(c, turn: 1)
-        #expect(try await c.say(2).text.hasSuffix("Görüşmek üzere."))
+        #expect(try await c.say(2).expects == .nothing)
         #expect(await c.service.inbox("s1", timeoutMs: 0).isEmpty)
     }
 
@@ -351,7 +351,7 @@ import Testing
             let ring = try await b.answeredCall(FakeConversation(steps: [yes]), after: 16)
             b.conversations.value = [FakeConversation(opening: Step(text: "Başka bir şey var mı?", expects: .reply))]
             await b.speak(ring, turn: 1)
-            #expect(try await b.say(2).text == "Tamam, devam ediyorum. \(goesOn ? "Başka bir şey var mı?" : "Görüşmek üzere.")")
+            #expect(try await b.say(2).text == "Tamam, devam ediyorum.\(goesOn ? " Başka bir şey var mı?" : "")")
             #expect(await b.status(r.id) == .decided)
         }
     }
@@ -372,7 +372,7 @@ import Testing
                 let ring = try await b.answeredCall(c, after: 16)
                 _ = try await b.request(.call)
                 await b.speak(ring, turn: 1)
-                #expect(try await b.say(2).text == "Tamam, söylediklerini ilettim. Görüşmek üzere.")
+                #expect(try await b.say(2).text == "Tamam, söylediklerini ilettim.")
             }
             #expect(try await b.service.wait(r.id, timeoutMs: 0).outcome?.text == "Yazıyı büyüt.")
         }

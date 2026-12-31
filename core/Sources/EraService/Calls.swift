@@ -144,9 +144,9 @@ extension Service {
         let isAway = !s.info.isOnline
         let state = isAway ? "The agent's session on the Mac is closed right now. It gets everything as soon as it is open again."
             : isBusy(s.info.id) ? "The agent is working right now and gets the user's words as soon as this turn allows it." : "The agent is idle and starts as soon as the call is over."
-        let hello = isAway ? tx("Hi. This chat is closed on your Mac right now, but I'll note down what you say and pass it on when it opens. I'm listening.",
-                                 tr: "Merhaba. Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum.")
-            : tx("Hi, I'm listening.", tr: "Merhaba, seni dinliyorum.")
+        let hello = isAway ? tx("This chat is closed on your Mac right now, but I'll note down what you say and pass it on when it opens. I'm listening.",
+                                 tr: "Bu sohbet Mac'inde şu an kapalı ama söylediklerini not edip açılınca iletirim. Seni dinliyorum.")
+            : Manner.pickUp
         converse(about: EraRequest(id: "", sessionId: c.sessionId, sessionName: s.info.name, kind: .talk, risk: .low, title: "", summary: state, prompt: hello,
                                    createdAt: now, expiresAt: now + Self.requestLife), before: before, heard: heard)
     }
@@ -251,7 +251,7 @@ extension Service {
         Task { await old.conversation?.close() }
         if let p = step.problem { log.write("conversation problem: \(p)") }
         if let t = step.trace { log.write("last words understood: \(t)") }
-        if !step.resumes, !step.keepsTold, step.commit == nil { c.told = step.toldSoFar; c.aside = step.asideSoFar }
+        if !step.resumes, !step.keepsTold, step.commit == nil { c.told = step.unheard ?? step.toldSoFar; c.aside = step.unheardAside ?? step.asideSoFar }
         let r = subject(c)
         if let h = step.heard, !h.isEmpty { spokenMessage(h, session: c.sessionId, request: r?.id) }
         c.putsOff = Self.putsOff(after: step, c.putsOff)
@@ -614,7 +614,7 @@ extension Service {
         call?.conversation = nil
         Task { await old?.close() }
         call?.ending = reason
-        say(text + tx(" Talk to you soon.", tr: " Görüşmek üzere."), expects: .nothing, heard: heard)
+        say(text + Manner.farewell, expects: .nothing, heard: heard)
     }
 
     private func nextToDiscuss(_ c: Call) -> String? {

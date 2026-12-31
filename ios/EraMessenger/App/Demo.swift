@@ -7,7 +7,7 @@ import UIKit
 /// Screens: chats, chats-all, mac-offline, search-all, search-none, loading, empty, thread, long, high, question, form, stopped, answered, viewer, calls, call, call-connecting, call-images, call-high,
 /// call-ringing, call-speaking, call-thinking, call-muted, call-reconnecting, call-ended, call-broken, call-busy, call-unreachable,
 /// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-typed, new-chat-projects, new-chat-model, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
-/// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, search, refused,
+/// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, manner, search, refused,
 /// those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
 enum Demo {
@@ -131,7 +131,7 @@ enum Demo {
             if screen == "info-git-file" { m.showDemoGit(site, tx("src/pages/refund.ts", tr: "src/pages/iade.ts")) }
             if ["git", "git-list", "git-long"].contains(screen) { act(site, "working", in: m) }
             if screen == "git-list" { act(invoice, "steps", in: m) } else { m.chat = site }
-        case "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice": m.tab = .settings
+        case "settings-off", "settings-refused", "mac", "mac-away", "mac-remove", "voice", "voice-phone", "better-voice", "manner": m.tab = .settings
         case "usage", "usage-high":
             m.tab = .settings
             m.showDemoUsage(usage(isHigh: screen == "usage-high"))

@@ -14,10 +14,10 @@ func request(_ kind: RequestKind, risk: Risk = .medium, prompt: String = "", sum
 
     @Test func call() {
         let r = request(.call, prompt: "Formu Ahmet Bey'e göndereyim mi?", summary: "Başvuru formunu **doldurdum**.", images: 2)
-        #expect(opening(r) == "Merhaba. Başvuru formunu doldurdum. Sohbete 2 fotoğraf ekledim. Birinden söz ederken numarasını söyle, örneğin 2 numaralı fotoğraf. Formu Ahmet Bey'e göndereyim mi?")
+        #expect(opening(r) == "Başvuru formunu doldurdum. Sohbete 2 fotoğraf ekledim. Birinden söz ederken numarasını söyle, örneğin 2 numaralı fotoğraf. Formu Ahmet Bey'e göndereyim mi?")
         #expect(approval(r) == "Formu Ahmet Bey'e gönderiyorum.")
         let c = request(.call, prompt: "Hangi renk?", choices: [Choice(id: "a", label: "Mavi"), Choice(id: "b", label: "Yeşil")])
-        #expect(opening(c) == "Merhaba. Hangi renk? Seçenekler: Birinci, Mavi. İkinci, Yeşil.")
+        #expect(opening(c) == "Hangi renk? Seçenekler: Birinci, Mavi. İkinci, Yeşil.")
     }
 
     @Test func onlyPicturesAreCalledPictures() {
@@ -26,17 +26,17 @@ func request(_ kind: RequestKind, risk: Risk = .medium, prompt: String = "", sum
             r.attachments = mimes.enumerated().map { Attachment(id: "\($0)", number: $0 + 1, name: "a", mime: $1, size: 1) }
             return opening(r)
         }
-        #expect(added("video/mp4") == "Merhaba. Videoyu sohbete ekledim. Beğendin mi?")
-        #expect(added("audio/mpeg") == "Merhaba. Ses kaydını sohbete ekledim. Beğendin mi?")
-        #expect(added("video/mp4", "video/mp4") == "Merhaba. Sohbete 2 video ekledim. Beğendin mi?")
-        #expect(added("video/mp4", "image/png") == "Merhaba. Sohbete 2 dosya ekledim. Beğendin mi?")
-        #expect(added("image/png", "video/mp4", "image/png") == "Merhaba. Sohbete 3 dosya ekledim. Birinden söz ederken numarasını söyle, örneğin 3 numaralı fotoğraf. Beğendin mi?")
+        #expect(added("video/mp4") == "Videoyu sohbete ekledim. Beğendin mi?")
+        #expect(added("audio/mpeg") == "Ses kaydını sohbete ekledim. Beğendin mi?")
+        #expect(added("video/mp4", "video/mp4") == "Sohbete 2 video ekledim. Beğendin mi?")
+        #expect(added("video/mp4", "image/png") == "Sohbete 2 dosya ekledim. Beğendin mi?")
+        #expect(added("image/png", "video/mp4", "image/png") == "Sohbete 3 dosya ekledim. Birinden söz ederken numarasını söyle, örneğin 3 numaralı fotoğraf. Beğendin mi?")
     }
 
     @Test func permissionDescribesInsteadOfReading() {
         let r = request(.permission, detail: "git add -A && git commit -m \"x\" && git push --force origin main", tool: "Bash")
         let text = opening(r)
-        #expect(text.hasPrefix("Merhaba. Force push yapıp uzaktaki geçmişi ezmek"))
+        #expect(text.hasPrefix("Force push yapıp uzaktaki geçmişi ezmek"))
         #expect(text.hasSuffix("istiyorum. İzin veriyor musun?"))
         #expect(!text.contains("--force"))
         #expect(approval(request(.permission, detail: "git commit -m x && git push", tool: "Bash")) == "Commit atmama ve push etmeme izin veriyorsun.")
@@ -70,7 +70,7 @@ func request(_ kind: RequestKind, risk: Risk = .medium, prompt: String = "", sum
 
     @Test func stoppedTurnsGoStraightToTheMatter() {
         let r = request(.stopped, prompt: "Devam edeyim mi?", summary: "Testler geçti.", title: "Cevabını bekliyor", detail: "Testler geçti.\n\nSırada yeni ekran var. Devam edeyim mi?")
-        #expect(opening(r) == "Merhaba. Testler geçti. Devam edeyim mi?")
+        #expect(opening(r) == "Testler geçti. Devam edeyim mi?")
         #expect(approval(r) == "Son mesajımda yazdıklarım için onay veriyorsun.")
         #expect(opening(request(.talk, prompt: "Merhaba, seni dinliyorum.")) == "Merhaba, seni dinliyorum.")
         #expect(Composer(request: request(.talk, prompt: "Merhaba, seni dinliyorum.")).opening(greets: false) == "Başka bir şey var mı?")
@@ -149,8 +149,8 @@ func request(_ kind: RequestKind, risk: Risk = .medium, prompt: String = "", sum
 
     @Test func aQuestionIsAskedOnce() {
         let stopped = request(.stopped, prompt: "Göndereyim mi?", summary: "Formu doldurdum. Göndereyim mi?", detail: "Formu doldurdum. Göndereyim mi?")
-        #expect(opening(stopped) == "Merhaba. Formu doldurdum. Göndereyim mi?")
-        #expect(opening(request(.call, prompt: "Göndereyim mi?", summary: "Göndereyim mi?")) == "Merhaba. Göndereyim mi?")
+        #expect(opening(stopped) == "Formu doldurdum. Göndereyim mi?")
+        #expect(opening(request(.call, prompt: "Göndereyim mi?", summary: "Göndereyim mi?")) == "Göndereyim mi?")
     }
 
     @Test func remoteScriptsAreNamed() {
@@ -171,16 +171,43 @@ func request(_ kind: RequestKind, risk: Risk = .medium, prompt: String = "", sum
     @Test func questionsAndPlans() {
         let q = [Question(id: "Hangi veritabanı?", choices: [Choice(id: "1", label: "SQLite"), Choice(id: "2", label: "Postgres")]),
                  Question(id: "Hangi testler?", choices: [Choice(id: "1", label: "Birim"), Choice(id: "2", label: "Uçtan uca")], allowsMultiple: true)]
-        #expect(opening(request(.question, questions: q)) == "Merhaba. 2 sorum var. Birinci soru: Hangi veritabanı? Seçenekler: Birinci, SQLite. İkinci, Postgres.")
+        #expect(opening(request(.question, questions: q)) == "2 sorum var. Birinci soru: Hangi veritabanı? Seçenekler: Birinci, SQLite. İkinci, Postgres.")
         #expect(Composer(request: request(.question, questions: q)).question(1).hasSuffix("Birden fazlasını seçebilirsin."))
-        #expect(opening(request(.plan, summary: "Yeni ekranı ekliyorum", detail: "# Plan")) == "Merhaba. Bir plan hazırladım. Yeni ekranı ekliyorum. Planın tamamı sohbette. Planı onaylıyor musun?")
+        #expect(opening(request(.plan, summary: "Yeni ekranı ekliyorum", detail: "# Plan")) == "Bir plan hazırladım. Yeni ekranı ekliyorum. Planın tamamı sohbette. Planı onaylıyor musun?")
         // Without a summary the call still says what it is about.
-        #expect(opening(request(.question, questions: [q[0]])) == "Merhaba. Bir sorum var. Hangi veritabanı? Seçenekler: Birinci, SQLite. İkinci, Postgres.")
-        #expect(opening(request(.plan, detail: "# Plan")) == "Merhaba. Bir plan hazırladım. Planın tamamı sohbette. Planı onaylıyor musun?")
+        #expect(opening(request(.question, questions: [q[0]])) == "Bir sorum var. Hangi veritabanı? Seçenekler: Birinci, SQLite. İkinci, Postgres.")
+        #expect(opening(request(.plan, detail: "# Plan")) == "Bir plan hazırladım. Planın tamamı sohbette. Planı onaylıyor musun?")
     }
 
     @Test func speakable() {
         #expect(Text.speakable("## Başlık\n- `a.swift` bitti\n```\nkod\n```\nBak: https://www.example.com/x/y") == "Başlık. a.swift bitti. Bak: example.com")
         #expect(Text.speakable(String(repeating: "Bir cümle. ", count: 100), limit: 50).count <= 50)
+    }
+
+    @Test func theNameComesFirst() {
+        func said(_ summary: String, _ m: Manner) -> String { Manner.$override.withValue(m) { EraVoice.opening(of: request(.call, prompt: "Göndereyim mi?", summary: summary)) } }
+        let m = Manner(name: "Tayfun")
+        #expect(said("Yeni logo hazır.", m) == "Tayfun, yeni logo hazır. Göndereyim mi?")
+        #expect(said("İki şey kaldı.", m) == "Tayfun, iki şey kaldı. Göndereyim mi?")
+        #expect(said("Ahmet Bey'e formu hazırladım.", m).hasPrefix("Tayfun, Ahmet Bey'e"))
+        #expect(said("CallView bitti.", m).hasPrefix("Tayfun, CallView"))
+        #expect(said("Tayfun, yeni logo hazır.", m) == "Tayfun, yeni logo hazır. Göndereyim mi?")
+        #expect(said("Yeni logo hazır.", Manner(name: "Tayfun", style: .brief)) == "Yeni logo hazır. Göndereyim mi?")
+        #expect(said("Sorunu çözdüm, sana bıraktım.", Manner(name: "Tayfun Bey", style: .formal)) == "Tayfun Bey, sorunu çözdüm, size bıraktım. Göndereyim mi?")
+    }
+
+    @Test func nobodySaysHelloOrGoodbye() {
+        func with<T>(_ m: Manner, _ f: () -> T) -> T { Manner.$override.withValue(m, operation: f) }
+        #expect(with(Manner(name: "Tayfun")) { Manner.pickUp } == "Efendim Tayfun?" && with(Manner()) { Manner.farewell } == "")
+        #expect(with(Manner(name: "Tayfun Bey", style: .formal)) { Manner.pickUp + Manner.farewell } == "Buyurun Tayfun Bey, sizi dinliyorum. İyi günler Tayfun Bey.")
+        for s in Manner.Style.allCases { #expect(!with(Manner(name: "Ada", style: s)) { Manner.pickUp + Manner.farewell }.contains("Merhaba")) }
+    }
+
+    @Test func aFormalQuestionWithoutAnActionIsReadBackToo() {
+        for q in ["Onaylıyor musun?", "Sana uygun mu?", "Ne dersin?"] {
+            Manner.$override.withValue(Manner(style: .formal)) { #expect(Composer.statement(from: Manner.politely(q, isOurs: false)) == nil, "\(q)") }
+        }
+        #expect(Composer.statement(from: "Formu gönderiyor musunuz?") == "Formu gönderiyorsunuz.")
+        #expect(Manner.$override.withValue(Manner(name: "Ada")) { Manner.address("Instagram görselleri hazır.", names: "") } == "Ada, Instagram görselleri hazır.")
     }
 }

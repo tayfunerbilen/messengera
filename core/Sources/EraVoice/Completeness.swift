@@ -63,7 +63,7 @@ enum Completeness {
     private static let ends: Set<String> = [
         "var", "yok", "degil", "degilim", "degilsin", "degiliz", "yanlis", "hazir", "kolay", "zor", "uygun", "iyi", "guzel", "super", "harika", "dogru", "peki", "fazla", "hepsi", "bitti", "lazim", "gerek", "tamam", "olur", "olmaz", "evet", "hayir", "lutfen", "yeter", "yeterli", "musait", "gitsin", "olsun", "kalsin", "dursun", "beklesin", "eminim", "sagol", "tesekkurler",
     ]
-    private static let orders: Set<String> = [
+    static let orders: Set<String> = [
         "yap", "et", "sil", "at", "ac", "al", "ver", "koy", "gec", "bak", "gonder", "ekle", "duzelt", "degistir", "buyut", "kucult", "kaldir", "calistir", "baslat", "basla", "durdur", "iptal", "guncelle", "yukle", "kur",
         "yaz", "tasi", "bitir", "kapat", "birak", "bekle", "dene", "commitle", "pushla", "deployla", "ilet", "sor", "goster", "anlat", "soyle", "oku", "temizle", "arsivle", "sakla", "kaydet", "uygula", "incele",
         "ara", "cikar", "topla", "ayir", "birlestir", "yayinla", "hallet", "dur", "vazgec", "kullan", "olustur", "hazirla",

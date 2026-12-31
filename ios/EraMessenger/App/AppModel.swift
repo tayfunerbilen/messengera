@@ -366,11 +366,12 @@ final class AppModel {
         guard let keys else { return nil }
         return PhoneHello(deviceName: UIDevice.current.name, appVersion: Self.version, bundleId: Bundle.main.bundleIdentifier ?? "",
                           voipToken: hasTokens ? push?.token : nil, alertToken: hasTokens ? alertToken : nil, pushEnvironment: PushEnvironment.current,
-                          tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults), language: .current)
+                          tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults), language: .current, manner: .chosen(defaults))
     }
 
     /// The Mac reads with the new voice from the next sentence on.
     func voiceChanged() { sendHello() }
+    func mannerChanged() { sendHello() }
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 

@@ -8,7 +8,7 @@ public struct CLI: Sendable {
 
     let home: EraHome
     let dependencies: Dependencies
-    private var client: SocketClient { SocketClient(path: home.socket.path) }
+    var client: SocketClient { SocketClient(path: home.socket.path) }
 
     public init(home: EraHome = .current, dependencies: Dependencies) { self.home = home; self.dependencies = dependencies }
 
@@ -211,6 +211,7 @@ public struct CLI: Sendable {
             case "message": try message(rest)
             case "test-call": return try testCall(rest)
             case "logs": try logs(rest)
+            case "dev-look": try devLook(rest)
             case "dev-phone": return try await DevPhone.run(rest)
             default:
                 Terminal.error(tx("Unknown command: \(command). For the commands: era help", tr: "Bilinmeyen komut: \(command). Komutlar için: era help"))
@@ -332,7 +333,7 @@ public struct CLI: Sendable {
         guard phone != nil else { throw EraFailure(tx("No phone is paired. Run this first: era pair", tr: "Eşleşmiş telefon yok. Önce: era pair")) }
         var r = RequestInput(sessionId: Service.localPrefix + "deneme", cwd: tx("Messengera test", tr: "Messengera denemesi"), kind: .call)
         r.title = tx("Test call", tr: "Deneme araması")
-        r.summary = tx("Hi, this is a test call. If you can hear me, everything works.", tr: "Merhaba, bu bir deneme araması. Beni duyabiliyorsan her şey çalışıyor demektir.")
+        r.summary = tx("This is a test call. If you can hear me, everything works.", tr: "Bu bir deneme araması. Beni duyabiliyorsan her şey çalışıyor demektir.")
         r.prompt = tx("How does the design look, do you like it?", tr: "Tasarım nasıl görünüyor, beğendin mi?")
         r.choices = [.init(id: "1", label: tx("I like it", tr: "Beğendim")), .init(id: "2", label: tx("I don't like it", tr: "Beğenmedim"))]
         Terminal.error(tx("Calling \(phone!.name)…", tr: "\(phone!.name) aranıyor…"))

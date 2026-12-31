@@ -266,7 +266,7 @@ import Testing
 
     @Test func theSwitchForTheMac() async throws {
         let b = try await Bench()
-        #expect(await b.link.snapshots.last?.starts == StartSettings(isAutomatic: false))
+        #expect(try await eventually { await b.link.snapshots.last?.starts } == StartSettings(isAutomatic: false))
         b.link.phone(.startSettings(StartSettings(isAutomatic: true)))
         _ = try await eventually { await b.link.sent.contains(.startSettings(StartSettings(isAutomatic: true))) ? true : nil }
         let reply = try await b.service.handle(SocketCommand(cmd: "plugin.starts", args: nil))

@@ -30,6 +30,10 @@ struct Recording {
     var isPausing = false
     /// The conversation works on what there was at a pause.
     var isGuessing = false
+    /// So much of it was listened to before the end, to find out what it is about.
+    var overheard = 0
+    /// Samples between two times. Who pauses is understood then anyway.
+    var overhearing: Int { samples.count - before < 16_000 * 12 ? 8_000 : 32_000 }
     let startedAt: Millis
     var lastAt: Millis
     /// Characters of the text that can have been heard when the user began to speak over it. Holds for the whole recording too, which comes much later.
@@ -154,6 +158,7 @@ extension Service {
         if v.seq == 0 { reschedule() }
 
         let spoken = r.heardChars.flatMap { n in c.lastSay.map { String($0.text.prefix(n)) } }
+        if v.isLast || v.isPause { stopOverhearing() }
         if v.isLast {
             recording?.phase = .over
             hint(v, isReceived: true)
@@ -164,6 +169,7 @@ extension Service {
         }
         if v.isPause {
             recording?.isGuessing = true
+            recording?.overheard = r.samples.count
             guess(v, r.samples, r.parts, conversation, over: spoken)
         } else {
             if hadGuess {
@@ -171,6 +177,7 @@ extension Service {
                 inTurn { await conversation.dropGuess() }
             }
             writeAhead(r, conversation, over: spoken)
+            overhear(r, conversation)
         }
     }
 
@@ -195,6 +202,22 @@ extension Service {
             try? FileManager.default.removeItem(at: file)
             if !since.contains(where: \.isLetter) { await self.endNoise(turn, take, conversation, upTo: now.count, over: spoken) }
         }
+    }
+
+    /// Nobody waits for this. A long talk is written down in parts already.
+    private func overhear(_ r: Recording, _ conversation: any Conversation) {
+        guard overhearing == nil, r.samples.count - max(r.overheard, r.before) >= r.overhearing, !r.isLong, let (file, said) = rest(r.samples, r.parts) else { return }
+        recording?.overheard = r.samples.count
+        overhearing = Task {
+            await conversation.overhear(wav: file, after: said)
+            if !Task.isCancelled { self.overhearing = nil }
+        }
+    }
+
+    /// Now somebody waits, and the recogniser does one thing at a time.
+    private func stopOverhearing() {
+        overhearing?.cancel()
+        overhearing = nil
     }
 
     /// What there is by now of a recording that still goes on.
@@ -264,6 +287,7 @@ extension Service {
 
     /// Whatever is there does not count any more.
     func dropRecording() {
+        stopOverhearing()
         if recording?.isGuessing == true, let conversation = call?.conversation { inTurn { await conversation.dropGuess() } }
         recording = nil
     }

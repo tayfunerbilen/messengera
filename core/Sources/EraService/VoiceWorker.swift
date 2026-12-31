@@ -63,12 +63,12 @@ final class VoiceWorker: SpeechMaker, @unchecked Sendable {
 
     /// Said in most calls. The words of `RequestConversation` and `Calls`; one that is missing here is only a little later.
     static func usual(_ l: Language) -> [String] { l == .tr ? usualTurkish : usualEnglish }
-    private static let usualTurkish = ["Başka bir şey var mı?", "Görüşmek üzere.", "Onayını aldım, devam ediyorum.", "Tamam, bunu yapmıyorum.",
-                                       "Onaylıyor musun?", "Cevabını aldım, devam ediyorum.", "Notunu aldım, ona göre devam ediyorum.", "Merhaba, seni dinliyorum.",
+    private static let usualTurkish = ["Başka bir şey var mı?", "Onayını aldım, devam ediyorum.", "Tamam, bunu yapmıyorum.",
+                                       "Onaylıyor musun?", "Cevabını aldım, devam ediyorum.", "Notunu aldım, ona göre devam ediyorum.", "Efendim, seni dinliyorum.",
                                        "Bir konu daha var.", "Tamam, hepsini aldım.", "Tamam, söylediklerini ilettim.", "Seni duyamadım.", "Söylediğini duyamadım.",
                                        "Bunu tam anlayamadım.", "Ne yapmamı istersin?", "Tamam, ilettim.", "Hemen bakıyorum.", "Hâlâ bakıyorum.", "Cevabını sohbetten de yazabilirsin."]
-    private static let usualEnglish = ["Anything else?", "Talk to you soon.", "Got your approval, I'm going ahead.", "Okay, I won't do that.", "Do you approve?",
-                                       "Got your answer, I'll keep going.", "Got your note, I'll go on from there.", "Hi, I'm listening.", "There's one more thing.",
+    private static let usualEnglish = ["Anything else?", "Got your approval, I'm going ahead.", "Okay, I won't do that.", "Do you approve?",
+                                       "Got your answer, I'll keep going.", "Got your note, I'll go on from there.", "Hey, what's up?", "There's one more thing.",
                                        "Okay, I got all of that.", "Okay, I passed on what you said.", "Okay, I passed it on.", "I didn't hear you.", "I couldn't make that out.",
                                        "I didn't quite get that.", "What would you like me to do?", "Let me check.", "Still looking.", "You can also answer in the chat."]
 

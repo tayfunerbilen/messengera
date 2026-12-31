@@ -84,13 +84,13 @@ private final class Notes: @unchecked Sendable {
         let c = RequestConversation(request: logo, transcriber: Typed(), interpreter: i)
         _ = await c.open()
         await c.guess(wav: wav("Renkler bence çok canlı olmuş."), over: nil, early: notes.early)
-        for _ in 0..<500 where notes.value.count < 2 { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(notes.value.count == 2 && notes.value.last?.hasPrefix("Sevindim.") == true, "\(notes.value)")
+        for _ in 0..<500 where notes.value.count < 3 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(notes.value.count == 3 && notes.value[1].hasPrefix("Sevindim."), "\(notes.value)")
         await i.open()
         let step = await c.hearGuessed()
         #expect(step?.text == notes.value[1])
-        // As long as the model works, the user may go on; then nobody has to wait any longer.
-        #expect(notes.value == ["open", notes.value[1], notes.value[1], "complete"])
+        // As soon as the reply is known the phone need not wait for the rest either.
+        #expect(notes.value[0] == "open" && notes.value[2] == "complete")
     }
 
     @Test func halfASentenceStaysOpen() async {

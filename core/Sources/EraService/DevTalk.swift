@@ -107,6 +107,9 @@ extension DevPhone {
         while lastSay == nil { try await Task.sleep(for: .milliseconds(20)) }
         // People answer when the question is over.
         if !over { while let p = playout, !p.isComplete || p.until > Date() { try await Task.sleep(for: .milliseconds(20)) }; try await Task.sleep(for: .milliseconds(300)) }
+        // Nobody listens while somebody looks.
+        while lastSay?.goesOn == true { try await Task.sleep(for: .milliseconds(20)) }
+        if !over { while let p = playout, !p.isComplete || p.until > Date() { try await Task.sleep(for: .milliseconds(20)) } }
         guard let call = callId, let say = lastSay else { throw EraFailure("no call") }
         let isLive = live && say.listensLive == true
         take = say.turn == takeTurn ? take + 1 : 1

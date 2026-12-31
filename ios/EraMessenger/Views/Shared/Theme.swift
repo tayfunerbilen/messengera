@@ -39,6 +39,8 @@ extension Color {
     // The same in light and dark, because white stands on them.
     static let brand = Color(hex: 0x0866FF)
     static let callGreen = Color(hex: 0x157A3E)
+    /// Behind a call, from the top down.
+    static let callGround = [Color(hex: 0x0A3478), Color(hex: 0x051B42), Color(hex: 0x020610)]
     /// The user is asked something.
     static let asked = Color(hex: 0xE06500)
     static let swipeOrange = Color(hex: 0xB25000)

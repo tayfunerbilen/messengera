@@ -1,7 +1,7 @@
 import EraCore
 import SwiftUI
 
-enum SettingsPage: Hashable { case mac, usage, voice, betterVoice }
+enum SettingsPage: Hashable { case mac, usage, voice, betterVoice, manner }
 
 /// One column, or the list with the chosen page beside it when the window is wide.
 struct SettingsView: View {
@@ -31,6 +31,7 @@ struct SettingsView: View {
             case "mac", "mac-remove", "mac-away": path = [.mac]
             case "voice", "voice-phone": path = [.voice]
             case "usage", "usage-high": path = [.usage]
+            case "manner": path = [.manner]
             case "better-voice": path = [.voice, .betterVoice]
             default: break
             }
@@ -44,6 +45,7 @@ struct SettingsView: View {
         case .usage: UsageView()
         case .voice: VoiceView()
         case .betterVoice: BetterVoiceView()
+        case .manner: MannerView()
         }
     }
 
@@ -56,6 +58,7 @@ private struct SettingsList: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Voices.voiceKey) private var voiceId = ""
     @AppStorage(Voices.macVoicesKey) private var macData: Data?
+    @AppStorage(Manner.styleKey) private var style = Manner.Style.warm
     /// Nil where a page covers the list, and nothing stays chosen.
     let selection: Binding<SettingsPage?>?
 
@@ -68,6 +71,7 @@ private struct SettingsList: View {
             }
             Section {
                 NavigationLink(value: SettingsPage.voice) { SettingsRow(title: String(localized: "Voice"), symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
+                NavigationLink(value: SettingsPage.manner) { SettingsRow(title: String(localized: "Conversation"), symbol: "bubble.left.and.bubble.right", value: style.title) }.listRowBackground(card(.manner))
                 LanguageRow().listRowBackground(card(nil))
             }
             if let settings = model.starts.settings {

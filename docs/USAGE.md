@@ -108,6 +108,8 @@ There is also an optional second speech recogniser for Turkish. It catches some 
 
 Messengera speaks English and Turkish. The app follows the language of your iPhone, and the Mac follows the phone: calls, notifications and messages come in the same language. To use another language only for Messengera, choose it in the app under Settings > Language.
 
+Under Settings > Conversation you say what you want to be called and how Claude talks in calls: friendly, chatty, short and clear, or formal. Without a name it uses the first name of your account on the Mac.
+
 Until a phone is paired, the Mac uses the language of macOS. `ERA_LANGUAGE=en` or `ERA_LANGUAGE=tr` before a command changes that.
 
 Another language is welcome: see [CONTRIBUTING.md](../CONTRIBUTING.md#adding-a-language).

@@ -214,11 +214,13 @@ public struct PhoneHello: Codable, Sendable, Hashable {
     public var voice: String?
     /// Everything that the Mac says and writes for this phone is in this language. Nil: an app from before 2027, which only knew Turkish.
     public var language: Language?
+    /// Nil: an app that cannot ask for it yet.
+    public var manner: Manner?
     public init(deviceName: String, appVersion: String, bundleId: String, voipToken: String?, alertToken: String?,
-                pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil, language: Language? = nil) {
+                pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil, language: Language? = nil, manner: Manner? = nil) {
         self.deviceName = deviceName; self.appVersion = appVersion; self.bundleId = bundleId
         self.voipToken = voipToken; self.alertToken = alertToken; self.pushEnvironment = pushEnvironment
-        self.tapKey = tapKey; self.biometricKey = biometricKey; self.voice = voice; self.language = language
+        self.tapKey = tapKey; self.biometricKey = biometricKey; self.voice = voice; self.language = language; self.manner = manner
     }
 }
 

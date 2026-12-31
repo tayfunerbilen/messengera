@@ -275,7 +275,7 @@ public actor ClaudeInterpreter: Interpreter {
     }
 
     /// The process is new for every call, and so are its rules.
-    static var instructions: String { tx(englishInstructions, tr: turkishInstructions) }
+    static var instructions: String { (Language.current == .tr ? turkishInstructions : englishInstructions) + Manner.rules }
 
     private static let englishInstructions = """
 You are a coding agent's voice on the phone. The agent called its user, a software developer, and you hold the conversation for it: attentive, quick, warm, like a sharp colleague who knows the work. You receive what the agent wrote and what the user just said, as transcribed by Whisper. You work out what the user means and word what is said back. The user may answer, ask things, change the subject, and give several pieces of work in one breath; miss none of it. During the call things can be looked up, but nothing is changed; the agent does the work afterwards from what you write down in "instruction".
@@ -377,6 +377,8 @@ final class ClaudeProcess: @unchecked Sendable {
         let id: Int
         /// Whether the answer is there although the process has not said so yet.
         let isEnough: (@Sendable (String) -> Bool)?
+        /// It uses a tool, so the answer takes longer.
+        let searches: (@Sendable () -> Void)?
         let done: CheckedContinuation<String, Error>
     }
 
@@ -446,8 +448,32 @@ final class ClaudeProcess: @unchecked Sendable {
         throw Failure.ended
     }
 
+    /// The same for a task that may be cancelled at any time. It stops only its own turn, never the one of somebody who came after it.
+    /// `wasSent` tells whether the process has got the message.
+    func cancellableTurn(_ text: String, timeout: TimeInterval, wasSent: @escaping @Sendable () -> Void, searches: (@Sendable () -> Void)? = nil, isEnough: (@Sendable (String) -> Bool)? = nil) async throws -> String {
+        let mine = Ticket()
+        return try await withTaskCancellationHandler {
+            try await turn(text, timeout: timeout, began: { id in
+                wasSent()
+                // It may have been cancelled a moment before there was anything to stop.
+                if self.lock.withLock({ mine.id = id; return mine.isCancelled }) { self.interrupt(id) }
+            }, searches: searches, isEnough: isEnough)
+        } onCancel: {
+            if let id = lock.withLock({ mine.isCancelled = true; return mine.id }) { interrupt(id) }
+        }
+    }
+
+    /// Only touched under the lock.
+    private final class Ticket: @unchecked Sendable { var id: Int?, isCancelled = false }
+
+    private func interrupt(_ id: Int) {
+        guard lock.withLock({ waiting?.id == id }) else { return }
+        finish(id, .failure(Failure.interrupted))
+        askToStop()
+    }
+
     /// `isEnough` sees the answer grow and ends the turn early.
-    func turn(_ text: String, timeout: TimeInterval, isEnough: (@Sendable (String) -> Bool)? = nil) async throws -> String {
+    func turn(_ text: String, timeout: TimeInterval, began: (@Sendable (Int) -> Void)? = nil, searches: (@Sendable () -> Void)? = nil, isEnough: (@Sendable (String) -> Bool)? = nil) async throws -> String {
         try await untilIdle()
         try Task.checkCancellation()
         let line = try JSONSerialization.data(withJSONObject: ["type": "user", "message": ["role": "user", "content": text]]) + Data("\n".utf8)
@@ -456,11 +482,12 @@ final class ClaudeProcess: @unchecked Sendable {
                 guard !hasEnded, waiting == nil else { return nil }
                 turns += 1
                 written = ""
-                waiting = Turn(id: turns, isEnough: isEnough, done: done)
+                waiting = Turn(id: turns, isEnough: isEnough, searches: searches, done: done)
                 return turns
             }
             guard let id else { return done.resume(throwing: Failure.ended) }
             do { try input.fileHandleForWriting.write(contentsOf: line) } catch { return finish(id, .failure(Failure.ended)) }
+            began?(id)
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.finish(id, .failure(Failure.timeout)) }
         }
     }
@@ -511,6 +538,9 @@ final class ClaudeProcess: @unchecked Sendable {
         switch event["type"] as? String {
         // Also when the process tries again after an error.
         case "message_start": lock.withLock { written = "" }
+        case "content_block_start":
+            guard (event["content_block"] as? [String: Any])?["type"] as? String == "tool_use" else { return }
+            lock.withLock { waiting?.id == closed + 1 ? waiting : nil }?.searches?()
         case "content_block_delta":
             guard let more = (event["delta"] as? [String: Any])?["text"] as? String else { return }
             let (text, turn) = lock.withLock { () -> (String, Turn?) in

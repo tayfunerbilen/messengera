@@ -19,7 +19,7 @@ public struct EraConfig: Codable, Sendable, Equatable {
         VoiceConfig(whisperPath: Tools.whisper(configured: whisperPath) ?? "/opt/homebrew/bin/whisper-cli",
                     modelPath: modelPath ?? home.model.path,
                     claudePath: Tools.claude(configured: claudePath) ?? "claude",
-                    claudeModel: claudeModel ?? "opus", earFolder: home.ear)
+                    claudeModel: claudeModel ?? "opus", quickModel: claudeModel ?? "sonnet", earFolder: home.ear)
     }
 }
 

@@ -46,6 +46,8 @@ public actor Service {
     var recording: Recording?
     /// Guessing, dropping and hearing, one after the other.
     var ears: Task<Void, Never>?
+    /// Listens to somebody who still talks. At most one at a time.
+    var overhearing: Task<Void, Never>?
     /// How long the answers took, by the turn of the text that answers.
     var times: [Int: TurnTimes] = [:]
     /// Of the answer that is being worked on.
@@ -400,6 +402,10 @@ public actor Service {
         guard Language.override == nil, call?.phase != .active else { return }
         let chosen = state.phone?.language
         Language.process = chosen ?? .system
+        var manner = state.phone?.hello.manner ?? Manner()
+        // Whoever left the name open is called as on their Mac.
+        if manner.name == nil { manner = Manner(name: deps.ownName, style: manner.style) }
+        Manner.process = manner
         if chosen != home.writtenLanguage { if let chosen { try? SafeFile.write(Data(chosen.rawValue.utf8), to: home.languageFile) } else { try? FileManager.default.removeItem(at: home.languageFile) } }
     }
 

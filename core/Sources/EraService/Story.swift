@@ -14,7 +14,7 @@ enum Story {
     static let longest = 400_000
     private static let farthest = 60 << 20, chunk = 4 << 20
 
-    static func tell(_ session: String, projects: String = NSHomeDirectory() + "/.claude/projects") -> String {
+    static func tell(_ session: String, longest: Int = longest, projects: String = NSHomeDirectory() + "/.claude/projects") -> String {
         // It becomes part of a path.
         guard UUID(uuidString: session) != nil, let path = StepDetails.transcript(of: session, in: projects), let file = FileHandle(forReadingAtPath: path), let size = try? file.seekToEnd() else { return "" }
         defer { try? file.close() }
@@ -33,6 +33,17 @@ enum Story {
             }
         }
         return entries.reversed().joined(separator: "\n")
+    }
+
+    /// Folders that the session has worked in lately, the newest first.
+    static func places(in story: String) -> [String] {
+        var found: [String] = []
+        for line in story.suffix(150_000).split(separator: "\n").reversed() where line.contains("  did ") {
+            guard let m = line.firstMatch(of: /did (?:Edit|Write|MultiEdit): .*?(\/[^|]+)\/[^\/|]+|did Bash: .*?\bcd "?(\/[^\s;&|"']+)/), let p = (m.1 ?? m.2).map(String.init), !found.contains(p) else { continue }
+            found.append(p)
+            if found.count == 12 { break }
+        }
+        return found
     }
 
     /// Nil: nothing that was said or done. Each part is free of secrets by itself: once it is cut, nobody can tell a key by how it begins.
@@ -79,9 +90,29 @@ extension Service {
     /// Where to look when the user asks something during a call about this session.
     func lookPlace(_ id: String) -> LookPlace? {
         guard let s = session(id) else { return nil }
-        return LookPlace(folder: Self.readable(s.cwd), facts: { [weak self] in await self?.facts(id) ?? "" }, story: {
-            await offPool { Story.tell(id) }
+        return LookPlace(folders: { await Self.folders(of: s.cwd, story: $0) }, map: { await ProjectReader.map(of: $0) }, names: { await ProjectReader.names(in: $0) }, open: { await ProjectReader.open($0, in: $1) }, facts: { [weak self] in await self?.facts(id) ?? "" }, story: { n in
+            await offPool { Story.tell(id, longest: n) }
         }, clean: Redactor.redact)
+    }
+
+    /// The whole project, also when the session was started in one of its folders, and the copy of it where the work is done.
+    static func folders(of cwd: String, story: String, home: String = NSHomeDirectory()) async -> [String] {
+        guard let own = readable(cwd, home: home) else { return [] }
+        let root = await Git.root(of: own)
+        let folder = root.flatMap { readable($0, home: home) } ?? own
+        guard root != nil, let first = await Git.beginnings(of: folder) else { return [folder] }
+        var others: Set<String> = []
+        for place in Story.places(in: story) {
+            guard let copy = await Git.root(of: place).flatMap({ readable($0, home: home) }), !others.contains(copy) else { continue }
+            // Whoever is back in their own folder has the newest code there.
+            if copy == folder { break }
+            // Another project is none of this session's business, however often it went there.
+            guard await Git.beginnings(of: copy) == first else { others.insert(copy); continue }
+            // It may only have looked at an older version there.
+            guard await Git.lastChange(in: copy) > Git.lastChange(in: folder) else { others.insert(copy); continue }
+            return [folder, copy]
+        }
+        return [folder]
     }
 
     /// A project, but not the home folder or anything around it: nobody asked to have all of that read.
@@ -106,7 +137,8 @@ extension Service {
             if let log = await Git.latest(in: s.cwd) { out.append("Latest commits:\n\(log)") }
         }
         // The question is often about these, and the answer must not be from yesterday.
-        if usageReadAt.map({ now - $0 < Self.usageLife }) != true { await tellUsage() }
+        // Asking for them takes seconds, so it is done while the call begins.
+        if usageReadAt.map({ now - $0 < Self.callUsageLife }) != true { await tellUsage() }
         for a in usageReport()?.accounts ?? [] {
             let limits = a.limits.map { l in
                 "\(l.id == UsageLimit.session ? "5-hour limit" : l.id.hasPrefix(UsageLimit.weekly) ? "weekly limit\(l.model.map { " for \($0) alone" } ?? "")" : l.id) \(l.percent.formatted())% used\(l.resetsAt.map { ", starts anew \(time(Date(timeIntervalSince1970: Double($0) / 1000)))" } ?? "")"

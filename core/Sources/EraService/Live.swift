@@ -13,6 +13,7 @@ public extension Dependencies {
                                   detail: i.detail, prompt: i.prompt, summary: i.summary, requested: i.requested)
             },
             needsAnswer: { QuestionDetector.needsAnswer($0) })
+        d.ownName = NSFullUserName().split(separator: " ").first.map(String.init)
         d.warmUp = { c in Task { await whisper.prepare(whisperPath: c.whisperPath, modelPath: c.modelPath) } }
         d.coolDown = { await whisper.stop() }
         d.opening = { EraVoice.opening(of: $0) }

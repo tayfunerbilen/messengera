@@ -47,7 +47,7 @@ The bubble of the app icon is alive: its three bars are two eyes and a nose, a v
 
 - **Chats:** the list of contacts, and search. A large picture, a bold name, two lines of preview; all rows have the same height. When Claude is working, the second line says so. From eight chats on, filters appear at the top: All, Unread, Online. Pinned chats come first, then the latest activity. A waiting question puts an orange question mark on the picture, and while Claude works a ring turns at the corner where the dot for online is. Swiping a row offers read, pin, mute and delete. The badge of the tab counts the unread chats.
 - **Calls:** like Recents on the iPhone. A tap on a row calls, the "i" beside it opens the info of the chat, and the button at the top right opens "New call".
-- **Settings:** the Mac, how much of the limits is used, the voice, the switch "Add new chats automatically", and only those permissions that are missing. "Remove Mac" is on the page of the Mac.
+- **Settings:** the Mac, how much of the limits is used, the voice, how Claude talks (the name of the user and one of four styles, each with an example), the switch "Add new chats automatically", and only those permissions that are missing. "Remove Mac" is on the page of the Mac.
 
 ## Chat
 
@@ -73,7 +73,7 @@ At the top, the picture, the name and the status stand in one piece of glass on 
 
 ## Call screen
 
-It follows the call screen of the iPhone and is always dark: duration, name, the mascot, and at the bottom Speaker, Message, Mute and a red End. The voice does the work. The question comes to the screen only when there are options, when the voice did not help or when the Mac asks for an answer on the screen. Photos fill the screen as in a video call.
+It follows the call screen of the iPhone and is always dark, blue at the top and almost black at the bottom, whatever colour the chat has: duration, name, the mascot, and at the bottom Speaker, Message, Mute and a red End. The voice does the work. The question comes to the screen only when there are options, when the voice did not help or when the Mac asks for an answer on the screen. Photos fill the screen as in a video call.
 
 "Message" opens the chat without interrupting the call, and the green "Return to call" bar at the top leads back. When a call cannot be connected, "Cancel" and "Call again" remain.
 

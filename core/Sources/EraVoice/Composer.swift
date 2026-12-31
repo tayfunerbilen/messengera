@@ -9,9 +9,9 @@ struct Composer: Sendable {
 
     // MARK: Opening
 
-    /// Greeting, situation, images, question. Commands and plans stand in the chat and are only described here.
+    /// Situation, images, question. No greeting: whoever picks up wants to know what it is about. Commands and plans stand in the chat and are only described here.
     func opening(greets: Bool = true) -> String {
-        var parts = greets ? [tx("Hi.", tr: "Merhaba.")] : []
+        var parts: [String] = []
         let summary = Text.asSentence(Text.speakable(request.summary, limit: 500))
         switch request.kind {
         case .permission:
@@ -29,7 +29,7 @@ struct Composer: Sendable {
         }
         parts.append(images())
         parts.append(request.kind == .question && !request.questions.isEmpty ? question(0) : question())
-        return join(parts)
+        return greets ? Manner.address(join(parts), names: request.sessionName) : join(parts)
     }
 
     private func images() -> String {
@@ -205,7 +205,7 @@ struct Composer: Sendable {
         let body = Text.withoutFinalMark(question), quoted = tx("You're agreeing to this: “\(body)?”", tr: "“\(body)?” soruma olumlu cevap veriyorsun.")
         if Language.current == .en, Text.language(of: body) != .tr { return English.statement(body, quoted: quoted, bareVerb: bareVerb) }
         let empty: Set<String> = [
-            "onayliyor", "onayla", "onay", "veriyor", "izin", "musun", "misin", "mi", "mu", "devam", "edeyim", "ister", "uygun", "tamam", "bunu", "bu", "sen", "senin", "icin", "sana", "olur", "ne", "dersin",
+            "onayliyor", "onayla", "onay", "veriyor", "izin", "musun", "misin", "mi", "mu", "devam", "edeyim", "ister", "uygun", "tamam", "bunu", "bu", "sen", "senin", "icin", "sana", "olur", "ne", "dersin", "musunuz", "misiniz", "siz", "sizin", "size", "dersiniz",
             "var", "peki", "simdi", "yapayim", "baslayayim", "gondereyim", "kabul", "ediyor", "gecelim", "nasil", "edelim", "yapalim", "ilerleyeyim", "ilerleyelim", "bana", "do", "you", "approve", "ok", "should", "i", "continue", "proceed", "can",
         ]
         guard bareVerb || Text.words(body).contains(where: { !empty.contains($0) }) else { return nil }
@@ -218,7 +218,7 @@ struct Composer: Sendable {
                 return Text.asSentence(String(m.1) + verb)
             }
         }
-        if let m = body.firstMatch(of: /^(.+?)yor musun$/.ignoresCase()) { return Text.asSentence(String(m.1) + "yorsun") }
+        if let m = body.firstMatch(of: /^(.+?)yor musun(uz)?$/.ignoresCase()) { return Text.asSentence("\(m.1)yorsun\(m.2 ?? "")") }
         return quoted
     }
 

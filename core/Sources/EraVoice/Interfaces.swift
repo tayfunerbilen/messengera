@@ -19,6 +19,9 @@ public struct Step: Sendable, Hashable {
     public var toldSoFar: Outcome?
     /// The same words for a request that stays open: they go to the session when it closes.
     public var asideSoFar: String?
+    /// The same two for whoever hangs up before `text` was said: the question that it answers is still theirs.
+    public var unheard: Outcome?
+    public var unheardAside: String?
     /// This step knows nothing about what was told.
     public var keepsTold = false
     /// Work the user asked for besides a decision that has no room for it, such as a permission. It goes to the session as a message.
@@ -83,6 +86,8 @@ public protocol Conversation: Sendable {
     func hear(wav: URL, after said: String, over spoken: String?, early: Early) async -> Step
     /// Writes down a part of a long talk that still goes on. Empty: there were no words in it. Nil: nobody can say what they were.
     func write(part: URL) async -> String?
+    /// The user is still talking: finds out what it is about, so that the answer can come sooner. Removes the file.
+    func overhear(wav: URL, after said: String) async
     /// Looks up what the last step promised, and answers.
     func look() async -> Step
     /// The user may be done: works on what there is of the recording so far. Nothing of it counts, and the conversation stays as it is, until `hearGuessed`.
@@ -110,6 +115,7 @@ public struct Early: Sendable {
 }
 
 public extension Conversation {
+    func overhear(wav: URL, after said: String) async { try? FileManager.default.removeItem(at: wav) }
     func hear(wav: URL, over spoken: String) async -> Step { await hear(wav: wav) }
     func hear(wav: URL, over spoken: String?, early: Early) async -> Step { if let spoken { await hear(wav: wav, over: spoken) } else { await hear(wav: wav) } }
     func guess(wav: URL, over spoken: String?, early: Early) async { try? FileManager.default.removeItem(at: wav) }
@@ -161,10 +167,12 @@ public struct VoiceConfig: Sendable, Hashable {
     public var claudePath: String
     /// Model alias for understanding replies.
     public var claudeModel: String
+    /// For finding things out, and for a talk in which nothing is decided: there speed counts most.
+    public var quickModel: String
     /// Where the second recogniser lives, see `TinyEar`. Optional.
     public var earFolder: URL?
-    public init(whisperPath: String = "/opt/homebrew/bin/whisper-cli", modelPath: String, claudePath: String, claudeModel: String = "opus", earFolder: URL? = nil) {
-        self.whisperPath = whisperPath; self.modelPath = modelPath; self.claudePath = claudePath; self.claudeModel = claudeModel; self.earFolder = earFolder
+    public init(whisperPath: String = "/opt/homebrew/bin/whisper-cli", modelPath: String, claudePath: String, claudeModel: String = "opus", quickModel: String = "sonnet", earFolder: URL? = nil) {
+        self.whisperPath = whisperPath; self.modelPath = modelPath; self.claudePath = claudePath; self.claudeModel = claudeModel; self.quickModel = quickModel; self.earFolder = earFolder
     }
 }
 

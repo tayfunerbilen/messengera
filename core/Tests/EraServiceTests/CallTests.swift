@@ -173,7 +173,7 @@ import Testing
         #expect(first.text == "Form hazır. Göndereyim mi?" && first.expects == .reply)
         let blob = await b.speak(ring, turn: 1)
         let last = try await b.say(2)
-        #expect(last.expects == .nothing && last.text == "Tamam, ilettim. Görüşmek üzere." && last.heard == "evet gönder")
+        #expect(last.expects == .nothing && last.text == "Tamam, ilettim." && last.heard == "evet gönder")
         #expect(try await b.service.wait(r.id, timeoutMs: 0).outcome == Outcome(verdict: .allow, text: "evet gönder", spoken: true))
         #expect(await c.heard == [wav])
         #expect(await b.link.deleted == [blob])
@@ -220,7 +220,7 @@ import Testing
         let stopped = try await c.request(.stopped)
         let other = try await c.answeredCall(FakeConversation(steps: [Step(text: "Tamam.", expects: .nothing, heard: "evet", commit: Outcome(verdict: .allow, spoken: true))]), after: 16)
         await c.speak(other, turn: 1)
-        #expect(try await c.say(2).text == "Neyi onayladığından emin olamadım. Sohbete yazabilirsin. Görüşmek üzere.")
+        #expect(try await c.say(2).text == "Neyi onayladığından emin olamadım. Sohbete yazabilirsin.")
         #expect(await c.status(stopped.id) == .open)
     }
 
@@ -450,7 +450,7 @@ import Testing
         await b.speak(ring, turn: 2)
         _ = try await eventually { await c.heard.count == 2 ? true : nil }
         await b.pass(91)
-        #expect(try await b.say(3).text == "Cevabını şu an işleyemiyorum. Sohbete yazabilirsin. Görüşmek üzere.")
+        #expect(try await b.say(3).text == "Cevabını şu an işleyemiyorum. Sohbete yazabilirsin.")
         #expect(try await b.service.wait(r.id, timeoutMs: 0).outcome?.text == "Testleri çalıştır.")
         await c.release()
     }
@@ -489,7 +489,7 @@ import Testing
         let r = try await b.request()
         let ring = try await b.answeredCall()
         try await b.service.cancel(requestId: r.id, sessionId: nil, reason: .resolvedLocally)
-        #expect(try await b.say(2).text == "Bunu Mac'inde cevaplamışsın. Görüşmek üzere.")
+        #expect(try await b.say(2).text == "Bunu Mac'inde cevaplamışsın.")
         await b.pass(20)
         #expect(try await eventually { await b.link.ends.first } == CallEnd(callId: ring.callId, reason: .answeredOnMac))
     }

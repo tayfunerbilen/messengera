@@ -247,10 +247,10 @@ private enum TurkishTexts {
         "RequestTexts.swift": ["(Kullanıcının kendi sözleri"],
         "ClaudeDesktop.swift": ["ı"],
         "Terminal.swift": ["evet"], "HandedFile.swift": ["dosya-"], "Service.swift": ["yerel:"],
-        "CLI.swift": ["deneme"],
+        "CLI.swift": ["deneme"], "ProjectMap.swift": ["let|var|val"],
     ]
     /// What the voices are called, and what they say.
-    static func isVoice(_ file: String) -> Bool { ["VoiceModel.swift", "VoiceWorker.swift", "VoiceWorkerScript.swift"].contains(file) }
+    static func isVoice(_ file: String) -> Bool { ["VoiceModel.swift", "VoiceWorker.swift", "VoiceWorkerScript.swift", "Manner.swift"].contains(file) }
     static func isAllowed(_ text: String, in file: String) -> Bool { allowed[file]?.contains { text == $0 || $0.count > 2 && text.contains($0) } == true }
 
     private static let looks = try! NSRegularExpression(pattern: #"[çğışöüÇĞİŞÖÜ]|\b(yok|var|evet|dosya|sohbet|mesaj|cevap|soru|komut|servis|telefon|bildirim|anahtar|sesli|hata|sonra|yeniden|yerel|deneme)[a-z]*\b"#, options: [.caseInsensitive])

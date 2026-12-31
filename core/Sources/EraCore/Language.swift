@@ -44,10 +44,11 @@ public enum Language: String, Codable, Sendable, CaseIterable {
 /// A text in the language of this moment: `tx("Okay.", tr: "Tamam.")`. Both stand side by side, so that nobody changes one and forgets the other.
 /// The iPhone app has a string catalog instead; this is for the Mac and for what both share.
 public func tx(_ english: @autoclosure () -> String, tr turkish: @autoclosure () -> String) -> String {
-    Language.current == .tr ? turkish() : english()
+    guard Language.current == .tr else { return english() }
+    return Manner.current.style == .formal ? Manner.politely(turkish()) : turkish()
 }
 
-private final class Locked<T>: @unchecked Sendable {
+final class Locked<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: T
     init(_ v: T) { value = v }

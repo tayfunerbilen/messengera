@@ -830,6 +830,16 @@
         }
       }
     },
+    "Change the language?" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dil değişsin mi?"
+          }
+        }
+      }
+    },
     "Changes" : {
       "localizations" : {
         "tr" : {
@@ -876,6 +886,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sohbetler"
+          }
+        }
+      }
+    },
+    "Chatty" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konuşkan"
           }
         }
       }
@@ -1080,6 +1100,16 @@
         }
       }
     },
+    "Close Messengera" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messengera’yı kapat"
+          }
+        }
+      }
+    },
     "Closed chat" : {
       "localizations" : {
         "tr" : {
@@ -1156,6 +1186,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bağlanıyor…"
+          }
+        }
+      }
+    },
+    "Conversation" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konuşma"
           }
         }
       }
@@ -1720,6 +1760,36 @@
         }
       }
     },
+    "For example Sarah or Dr. Miller. Leave it empty to use your name on the Mac." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Örneğin Ayşe ya da Ahmet Bey. Boş bırakırsan Mac'indeki adını kullanırım."
+          }
+        }
+      }
+    },
+    "Formal" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resmi"
+          }
+        }
+      }
+    },
+    "Friendly" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samimi"
+          }
+        }
+      }
+    },
     "Full %@ at this pace" : {
       "localizations" : {
         "tr" : {
@@ -1766,6 +1836,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yüksek"
+          }
+        }
+      }
+    },
+    "How should I talk?" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nasıl konuşayım?"
           }
         }
       }
@@ -1876,6 +1956,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Az önce"
+          }
+        }
+      }
+    },
+    "Language" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dil"
           }
         }
       }
@@ -2066,6 +2156,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mesajlar"
+          }
+        }
+      }
+    },
+    "Messengera closes. When you open it again, it is in %@." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messengera kapanır. Yeniden açtığında dili %@ olur."
           }
         }
       }
@@ -3158,6 +3258,16 @@
         }
       }
     },
+    "Short and clear" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kısa ve net"
+          }
+        }
+      }
+    },
     "Shows the steps" : {
       "localizations" : {
         "tr" : {
@@ -3434,6 +3544,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Soru değişti. Yeniden okuyup cevapla."
+          }
+        }
+      }
+    },
+    "The recording was too short" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıt çok kısaydı"
           }
         }
       }
@@ -3958,6 +4078,16 @@
         }
       }
     },
+    "What should I call you?" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sana nasıl hitap edeyim?"
+          }
+        }
+      }
+    },
     "What you said didn't reach your Mac. Could you say it again?" : {
       "localizations" : {
         "tr" : {
@@ -4214,6 +4344,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mikrofonun kapalı"
+          }
+        }
+      }
+    },
+    "Your name" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adın"
           }
         }
       }
@@ -4836,52 +4976,42 @@
         }
       }
     },
-    "Language" : {
+    "“New screen is ready. Install it?”" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dil"
+            "value" : "“Yeni ekran hazır. Kurayım mı?”"
           }
         }
       }
     },
-    "Change the language?" : {
+    "“The new screen is ready, and I think it turned out great! What do you think?”" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dil değişsin mi?"
+            "value" : "“Yeni ekran hazır, bence çok da güzel oldu! Sen ne dersin?”"
           }
         }
       }
     },
-    "Close Messengera" : {
+    "“The new screen is ready, want to have a look?”" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Messengera’yı kapat"
+            "value" : "“Yeni ekran hazır, bir bakmak ister misin?”"
           }
         }
       }
     },
-    "Messengera closes. When you open it again, it is in %@." : {
+    "“The new screen is ready. Would you like to review it?”" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Messengera kapanır. Yeniden açtığında dili %@ olur."
-          }
-        }
-      }
-    },
-    "The recording was too short" : {
-      "localizations" : {
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kayıt çok kısaydı"
+            "value" : "“Yeni ekran hazır. İncelemek ister misiniz?”"
           }
         }
       }

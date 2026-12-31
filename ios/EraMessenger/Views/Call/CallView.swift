@@ -69,7 +69,7 @@ private struct CallScreen: View {
     var body: some View {
         let isOverPicture = !scene.pictures.isEmpty && layout.aside == nil
         ZStack(alignment: .topLeading) {
-            CallBackground(color: AvatarColor.of(scene.session, look: model.store.avatars[scene.session]), isSpeaking: scene.stage == .talking(.speaking))
+            CallBackground(isSpeaking: scene.stage == .talking(.speaking))
             if !scene.pictures.isEmpty {
                 GeometryReader { window in
                     CallPictures(pictures: scene.pictures, current: $picture) { if isOverPicture { withAnimation(.fade) { showsControls.toggle() } } }
@@ -150,23 +150,19 @@ private struct CallColumn: View {
 
 private struct CallBackground: View {
     @Environment(AppModel.self) private var model
-    let color: Color
     let isSpeaking: Bool
 
     var body: some View {
-        ZStack {
-            color
-            // White stands on it, and so does the blue of the mascot.
-            LinearGradient(colors: [.black.opacity(0.56), .black.opacity(0.66), .black.opacity(0.86)], startPoint: .top, endPoint: .bottom)
-        }
-        .contentShape(.rect)
-        .onTapGesture { model.calls.interrupt() }
-        .accessibilityElement()
-        .accessibilityHidden(!isSpeaking)
-        .accessibilityLabel("Interrupt")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.calls.interrupt() }
-        .accessibilitySortPriority(-1)
+        // The same in every chat: white stands on it, and so does the blue of the mascot.
+        LinearGradient(colors: Color.callGround, startPoint: .top, endPoint: .bottom)
+            .contentShape(.rect)
+            .onTapGesture { model.calls.interrupt() }
+            .accessibilityElement()
+            .accessibilityHidden(!isSpeaking)
+            .accessibilityLabel("Interrupt")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.calls.interrupt() }
+            .accessibilitySortPriority(-1)
     }
 }
 

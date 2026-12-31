@@ -137,6 +137,62 @@ enum Lexicon {
     /// In an English call Turkish words still mean what they mean: "Evet, silme" must not lose its "no".
     static func isEnglish(_ s: String) -> Bool { Language.current == .en && Text.language(of: s) != .tr }
 
+    /// Cheap and generous: a wrong "yes" only makes somebody look for nothing.
+    static func seemsToAsk(_ s: String) -> Bool {
+        let t = Text.folded(s)
+        return t.contains("?") || Text.matches(t, isEnglish(s) ? "\\b(what|which|why|how|where|when|who|check|look|see if|find|tell me|show|is there|are there)\\b"
+            : "\\b(m[iu](yiz|yuz|sin|sun|yim|yum|ydi|ydu)?|ne|neler|neden|niye|nicin|nasil|nerede|nereye|nereden|hangi\\w*|kac\\w*|kim\\w*|bak\\w*|kontrol|incele\\w*|durum\\w*|goster\\w*|anlat\\w*|soyle\\w*|bul\\w*)\\b")
+    }
+
+    /// Turkish puts what is asked before the verb: "Mesajlar orada ne kadar süre" already says what the question is, a second before its end.
+    static func asksAlready(_ s: String) -> Bool {
+        guard Language.current == .tr, let last = Text.sentences(s).last, case let words = Text.words(Text.folded(last)), words.count >= 4 else { return false }
+        guard let i = words.lastIndex(where: { isAsking($0) }) else { return false }
+        // "ne", "hangi" and "kaç" need the word that follows.
+        return i < words.count - 1 || Text.matches(words[i], "^(m[iu]\\w*|nasil|neden|nerede|nereden|nereye|kim\\w*)$")
+    }
+    private static func isAsking(_ word: String) -> Bool {
+        Text.matches(word, "^(m[iu](yiz|yuz|sin|sun|yim|yum|ydi|ydu)?|ne|neler|neden|niye|nicin|nasil|nere(de|ye|den|si)|hangi\\w*|kac\\w*|kim(in|e|i|ler)?)$")
+    }
+
+    /// The words that somebody began to work on, and what has become of them. True: the end added nothing that changes the question.
+    static func completes(_ whole: String, _ beginning: String) -> Bool {
+        // The last word may have been cut off.
+        let begun = Array(Text.words(Text.folded(beginning)).dropLast()), all = Text.words(Text.folded(whole))
+        guard begun.count >= 3 else { return false }
+        var at = 0, same = 0
+        for w in begun {
+            guard let i = all[at...].firstIndex(of: w), i - at <= 2 else { continue }
+            (at, same) = (i + 1, same + 1)
+        }
+        let rest = all[at...]
+        return same * 5 >= begun.count * 4 && rest.count <= 4 && !rest.dropFirst().contains {
+            isAsking($0) && !$0.hasPrefix("m") || Text.matches($0, "^(ve|ama|yoksa|veya|ya|bir|bide|degil|yok|hic|once|sonra|\\w*(m[iu]yor|maz|mez|mad[iu]|med[iu]|mam[iu]s|mem[iu]s)\\w*)$")
+        }
+    }
+
+    /// A question and nothing else: no order in the form of one ("Could you make it blue?"), no decision, nothing beside it.
+    static func onlyAsks(_ s: String) -> Bool {
+        let t = Text.folded(s), isEnglish = isEnglish(s)
+        guard Text.words(s).count >= 3 else { return false }
+        // Whatever stands beside the question may be work. When in doubt somebody reads it, which costs a second and loses nothing.
+        let begin = isEnglish ? "^((and|so|okay|well|hey|wait|also) )*(what|which|why|how|where|when|who|is|are|does|do|did|has|have)\\b" : "\\b(anlat|soyle|ozetle|hatirlat)\\w*"
+        let isAlone = t.split(whereSeparator: { ",;:.!?…".contains($0) }).map { Text.words(String($0)).joined(separator: " ") }.allSatisfy { part in
+            part.isEmpty || Text.matches(part, begin) || !isEnglish && Text.words(part).contains(where: isAsking)
+                || Text.matches(part, "^(peki|sey|ya|yani|simdi|bu arada|su an|acaba|pardon|bir sey soracagim|(sunu |bir seyi )?merak ettim|so|okay|well|hey|by the way|right now|one question)$")
+        }
+        guard isAlone else { return false }
+        if isEnglish {
+            return Text.matches(t, "\\b(what|which|why|how|where|when|who|is|are|does|do|did|has|have)\\b") && t.contains("?")
+                && !Text.matches(t, "\\b(can|could|would|will|should|shall|let's|please|want|need|yes|no|okay|approve|go ahead|don't|and)\\b")
+        }
+        guard Text.words(t).contains(where: { isAsking($0) }) || Text.matches(t, "\\b(anlat|soyle|ozetle|hatirlat)\\w*") else { return false }
+        let asksForWork = Text.matches(t, "\\b(?!(anlat|soyle|ozetle|hatirlat|bak)\\w*)\\w+[aeiu]r m[iu]s[iu]n|\\b\\w+[ae]l[iu]m\\b|\\b\\w+s[ae][kn]\\b")
+        let orders = Completeness.orders.subtracting(["anlat", "soyle", "bak"])
+        guard !Text.words(t).contains(where: { orders.contains($0) || Text.matches($0, "'l[ae]$") }) else { return false }
+        return !asksForWork && !Text.matches(t, "\\b(evet|hayir|tamam|olur|devam|kabul|aynen|onay\\w*|olsun|lutfen|istiyor\\w*|isterim|lazim|gerek\\w*|bir de|bide|ayrica|sonra|yoksa)\\b") && !WordRisk.isRiskyInstruction(s)
+    }
+
     private static let negative: Set<String> = [
         "hayir", "sakin", "degil", "yok", "olmaz", "istemiyorum", "istemem", "vazgec", "vazgectim", "iptal",
         "dur", "durdur", "bekle", "no", "not", "don't", "dont", "stop", "cancel", "asla", "reddet", "reddediyorum",

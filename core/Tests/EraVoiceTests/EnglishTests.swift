@@ -213,15 +213,15 @@ private func english<T>(_ body: () throws -> T) rethrows -> T { try Language.$ov
     @Test func openings() {
         english {
             func opening(_ r: EraRequest) -> String { Composer(request: r).opening() }
-            #expect(opening(request(.call, prompt: "Should I send the form to Sarah?", summary: "The form is **ready**.", images: 2)) == "Hi. The form is ready. I added 2 photos to the chat. If you talk about one, say its number, like photo 2. Should I send the form to Sarah?")
-            #expect(opening(request(.permission, detail: "git add . && git commit -m x && git push", tool: "Bash")) == "Hi. I'd like to stage the changes, commit and push. Can I do that?")
+            #expect(opening(request(.call, prompt: "Should I send the form to Sarah?", summary: "The form is **ready**.", images: 2)) == "The form is ready. I added 2 photos to the chat. If you talk about one, say its number, like photo 2. Should I send the form to Sarah?")
+            #expect(opening(request(.permission, detail: "git add . && git commit -m x && git push", tool: "Bash")) == "I'd like to stage the changes, commit and push. Can I do that?")
             #expect(opening(request(.permission, summary: "Purpose: Run the call tests.", detail: "swift test", tool: "Bash")).hasSuffix(" That's to run the call tests. Can I do that?"))
             #expect(opening(request(.permission, summary: "Purpose: Syntax check of the page.", detail: "swift test", tool: "Bash")).hasSuffix(" Purpose: Syntax check of the page. Can I do that?"))
-            #expect(opening(request(.plan, summary: "A new screen comes in.")) == "Hi. I've put together a plan. A new screen comes in. The full plan is in the chat. Do you approve the plan?")
-            #expect(opening(request(.call, prompt: "Which color?", choices: [Choice(id: "a", label: "Red"), Choice(id: "b", label: "Blue")])) == "Hi. Which color? The options are: First, Red. Second, Blue.")
-            #expect(EraVoice.opening(of: request(.call, prompt: "Should I send it?")) == "Hi. Should I send it?")
+            #expect(opening(request(.plan, summary: "A new screen comes in.")) == "I've put together a plan. A new screen comes in. The full plan is in the chat. Do you approve the plan?")
+            #expect(opening(request(.call, prompt: "Which color?", choices: [Choice(id: "a", label: "Red"), Choice(id: "b", label: "Blue")])) == "Which color? The options are: First, Red. Second, Blue.")
+            #expect(EraVoice.opening(of: request(.call, prompt: "Should I send it?")) == "Should I send it?")
         }
-        #expect(Language.$override.withValue(.tr) { EraVoice.opening(of: request(.call, prompt: "Göndereyim mi?")) } == "Merhaba. Göndereyim mi?")
+        #expect(Language.$override.withValue(.tr) { EraVoice.opening(of: request(.call, prompt: "Göndereyim mi?")) } == "Göndereyim mi?")
     }
 
     @Test(arguments: [
@@ -297,9 +297,16 @@ private actor Fixed: Interpreter {
 }
 private actor Library: Looker {
     let found: Found?
+    private var looks = 0
     init(_ found: Found?) { self.found = found }
     func prepare() {}
-    func look(_ question: String, said: [String]) throws -> Found { guard let found else { throw Broken() }; return found }
+    /// The first one takes longer than anybody waits without a word.
+    func look(_ question: String, said: [String]) async throws -> Found {
+        looks += 1
+        if looks == 1 { try await Task.sleep(for: .seconds(1)) }
+        guard let found else { throw Broken() }
+        return found
+    }
     func close() {}
 }
 
@@ -455,7 +462,7 @@ private actor Library: Looker {
     @Test func aQuestionnaire() async {
         let r = request(.question, risk: .low, questions: [Question(id: "Which color?", choices: [Choice(id: "a", label: "Red"), Choice(id: "b", label: "Blue")]), Question(id: "How many columns?", choices: [Choice(id: "a", label: "Two"), Choice(id: "b", label: "Three")])])
         let (s, turns) = await call(r, ["The second one.", "Three.", "Yes."])
-        #expect(s[0].text == "Hi. I have 2 questions. First question: Which color? The options are: First, Red. Second, Blue.")
+        #expect(s[0].text == "I have 2 questions. First question: Which color? The options are: First, Red. Second, Blue.")
         #expect(s[1].text == "Okay: Blue. Second question: How many columns? The options are: First, Two. Second, Three.")
         #expect(s[2].text == "First question: Blue. Second question: Three. Do you approve?")
         #expect(s[3].commit?.answers == ["Which color?": ["Blue"], "How many columns?": ["Three"]] && s[3].text == "Okay, I passed on your answers.")
