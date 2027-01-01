@@ -571,7 +571,7 @@ final class AppModel {
     /// By tool use, as long as the app runs.
     private(set) var stepDetails: [String: StepDetail] = [:]
     #if DEBUG
-    func showDemoStep() { for d in [Demo.stepDetail, Demo.stepPicture, Demo.taskDetail] { stepDetails[d.toolUse] = d } }
+    func showDemoStep() { for d in [Demo.stepDetail, Demo.stepPicture] + Demo.taskDetails { stepDetails[d.toolUse] = d } }
     func showDemoGit(_ chat: String, _ path: String) { stepDetails[GitQuery(sessionId: chat, path: path).detailId] = Demo.stepDetail }
     func showDemoPreview(_ data: Data, _ toolUse: String) { previews.keep(data, as: toolUse) }
     #endif

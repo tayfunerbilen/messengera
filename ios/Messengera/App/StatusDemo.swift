@@ -11,7 +11,7 @@ extension Demo {
         "writing": (.writing, nil, nil, 0), "steps": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "steps-few": (.working, tx("Thinking", tr: "Düşünüyor"), nil, 0), "steps-picture": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "steps-detail": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "steps-over": (.working, tx("Thinking", tr: "Düşünüyor"), nil, 0), "working": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırma"), nil, 4), "long": (.working, tx("Its helpers are working", tr: "Yardımcıları çalışıyor"), nil, 65),
         "model": (.waitingForModel, nil, nil, 1), "model-late": (.waitingForModel, nil, nil, 3), "compacting": (.compacting, nil, nil, 0), "question": (.waitingForYou, nil, nil, 0),
         "permission": (.waitingAtMac, nil, .permission, 0), "window": (.waitingAtMac, nil, .window, 0), "limit": (.limited, nil, nil, 0), "limit-unknown": (.limited, nil, nil, 0),
-        "stopped": (.stopped, nil, nil, 0), "background": (.background, nil, nil, 0), "background-detail": (.background, nil, nil, 0), "steps-background": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "idle": (.idle, nil, nil, 0),
+        "stopped": (.stopped, nil, nil, 0), "background": (.background, nil, nil, 0), "background-detail": (.background, nil, nil, 0), "background-workflow": (.background, nil, nil, 0), "background-agent": (.background, nil, nil, 0), "steps-background": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "idle": (.idle, nil, nil, 0),
     ]
     private static let failures: [String: ChatMessage.Failure] = ["off": .off, "expired": .expired, "file": .file, "unclear": .unclear, "large": .tooLarge, "refused": .refused]
 
@@ -94,9 +94,28 @@ extension Demo {
     @MainActor private static var revision: Int64 = 0
     private static var tasks: [SessionTask] {
         [SessionTask(id: "bdemo0001", kind: .run, text: tx("Renders the film with music", tr: "Müzikli videoyu oluşturur"), since: .now - 408_000),
+         SessionTask(id: "wdemo0001", kind: .workflow, text: tx("Checks the app and repairs it", tr: "Uygulamayı denetler ve düzeltir"), since: .now - 1_260_000),
          SessionTask(id: "ademo0001", kind: .agent, text: tx("Try the app with real taps", tr: "Uygulamayı gerçek dokunuşlarla dene"), now: tx("Editing a file menu.ts", tr: "Dosya düzenliyor menu.ts"), since: .now - 95_000)]
     }
-    static let taskDetail = StepDetail(sessionId: id, toolUse: "bdemo0001", parts: [.init(title: tx("Latest output", tr: "Son çıktı"), text: tx("Scene 5 of 9 is ready\nScene 6 of 9 is ready\nDrawing scene 7, 63 %", tr: "9 sahneden 5'i hazır\n9 sahneden 6'sı hazır\n7. sahne çiziliyor, %63"), language: "text"), .init(title: tx("Command", tr: "Komut"), text: "npm run render -- --music", language: "bash")], isRunning: true)
+    /// Which of them opens by itself: `-demo state-background-detail`, `-workflow`, `-agent`.
+    static let taskScreens = ["bdemo0001": "detail", "wdemo0001": "workflow", "ademo0001": "agent"]
+    static var taskDetails: [StepDetail] {
+        let now = Millis.now
+        func helper(_ id: String, _ text: String, _ state: StepDetail.State, _ doing: String? = nil, _ since: Millis, _ until: Millis? = nil) -> StepDetail.Row {
+            .init(id: id, text: text, state: state, now: doing, since: now - since * 60_000, until: until.map { now - $0 * 60_000 })
+        }
+        func step(_ kind: ActivityStep.Kind, _ text: String, _ object: String? = nil, _ since: Millis) -> StepDetail.Row { .init(kind: kind, text: text, object: object, since: now - since * 1000) }
+        let helpers = [helper("ademo0011", tx("Trial with real taps", tr: "Gerçek dokunuşlarla deneme"), .done, nil, 82, 48),
+                       helper("ademo0012", tx("Code review: screens", tr: "Kod denetimi: ekranlar"), .done, nil, 82, 70),
+                       helper("ademo0013", tx("Design review", tr: "Tasarım eleştirisi"), .done, nil, 82, 74),
+                       helper("ademo0014", tx("Repair: core", tr: "Düzeltme: çekirdek"), .stopped, nil, 46, 34),
+                       helper("ademo0001", tx("Repair: screens", tr: "Düzeltme: ekranlar"), .running, tx("Edited: menu.ts", tr: "Düzenledi: menu.ts"), 21),
+                       helper("ademo0015", tx("Repair: core", tr: "Düzeltme: çekirdek"), .running, tx("Run the billing tests", tr: "Fatura testlerini çalıştırır"), 21)]
+        let steps = [step(.read, tx("Read", tr: "Okudu"), "menu.ts", 88), step(.search, tx("Searched files", tr: "Dosyalarda aradı"), "openMenu", 80), step(.run, tx("Run the menu tests", tr: "Menü testlerini çalıştırır"), nil, 52), step(.edit, tx("Edited", tr: "Düzenledi"), "menu.ts", 12)]
+        return [StepDetail(sessionId: id, toolUse: "bdemo0001", parts: [.init(title: tx("Latest output", tr: "Son çıktı"), text: tx("Scene 5 of 9 is ready\nScene 6 of 9 is ready\nDrawing scene 7, 63 %", tr: "9 sahneden 5'i hazır\n9 sahneden 6'sı hazır\n7. sahne çiziliyor, %63"), language: "text"), .init(title: tx("Command", tr: "Komut"), text: "npm run render -- --music", language: "bash")], isRunning: true, state: .running, since: now - 408_000),
+                StepDetail(sessionId: id, toolUse: "wdemo0001", parts: [.init(title: "", text: helpers.map(\.text).joined(separator: "\n"), language: "text", rows: helpers), .init(title: tx("Task", tr: "Görev"), text: tx("Checks the app by tapping and reading, and repairs what it finds", tr: "Uygulamayı dokunarak ve okuyarak denetler, bulunanları düzeltir"), language: "markdown")], isRunning: true, state: .running, since: now - 1_260_000),
+                StepDetail(sessionId: id, toolUse: "ademo0001", parts: [.init(title: tx("What it has done", tr: "Yaptıkları"), text: steps.map(\.text).joined(separator: "\n"), language: "text", rows: steps), .init(title: tx("Its last words", tr: "Son yazdığı"), text: tx("The menu closes too early. I'm repairing it in `menu.ts`.", tr: "Menü erken kapanıyor. `menu.ts` içinde düzeltiyorum."), language: "markdown"), .init(title: tx("Task", tr: "Görev"), text: tx("Open every menu with real taps and repair what does not work.", tr: "Her menüyü gerçek dokunuşlarla aç, çalışmayanı düzelt."), language: "markdown")], isRunning: true, state: .running, since: now - 95_000)]
+    }
     static let stepPicture = StepDetail(sessionId: id, toolUse: "toolu_demo6", parts: [.init(title: tx("~/Projects/billing-api/screen.png", tr: "~/Projeler/fatura-api/ekran.png"), text: "", language: "image",
         picture: Attachment(id: "00000000-0000-4000-e001-000000000001", number: 1, name: tx("screen.png", tr: "ekran.png"), mime: "image/png", size: 1, width: 720, height: 1280))])
     static let stepDetail = StepDetail(sessionId: id, toolUse: "toolu_demo5", parts: [.init(title: tx("~/Projects/billing-api/src/refund.ts", tr: "~/Projeler/fatura-api/src/iade.ts"), text: tx("  export function canRefund(days: number) {\n-   return days < 7\n+   // Required by law: 14 days\n+   return days <= 14\n  }", tr: "  export function iade(gun: number) {\n-   return gun < 7\n+   // Yasal süre 14 gün\n+   return gun <= 14\n  }"), language: "diff")])

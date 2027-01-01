@@ -23,6 +23,11 @@ enum StepDetails {
     static func shown(_ p: StepDetail.Part) -> StepDetail.Part {
         var p = p
         let safe = Redactor.redact(p.text)
+        p.rows = p.rows?.map { row in
+            var row = row
+            row.text = Redactor.redact(row.text); row.object = row.object.map(Redactor.redact); row.now = row.now.map(Redactor.redact)
+            return row
+        }
         p.text = safe.count > maxText ? String(safe.prefix(maxText)) + "\n\n" + tx("[… \(safe.count - maxText) more characters; all of it is on your Mac]", tr: "[… \(safe.count - maxText) karakter daha var; tamamı Mac'te]") : safe
         return p
     }
@@ -80,8 +85,8 @@ enum StepDetails {
             // The first one may have begun before this piece.
             rest = start > 0 && !lines.isEmpty ? Data(lines.removeFirst()) : Data()
             for line in lines.reversed() where line.range(of: mark) != nil {
-                guard let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], let m = j["message"] as? [String: Any], let blocks = m["content"] as? [[String: Any]] else { continue }
-                if take(j, blocks) { return }
+                guard let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                if take(j, (j["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []) { return }
             }
             if isEnough() { return }
         }
@@ -158,8 +163,8 @@ extension Service {
         guard session(q.sessionId)?.info.isEnabled == true else { return }
         // A call is always named like this, a task in the background never.
         guard q.toolUse.hasPrefix("toolu_") else {
-            let isRunning = life[q.sessionId]?.doing?.tasks?.contains { $0.id == q.toolUse } ?? false
-            Task { self.post(.stepDetail(await Self.aside { TaskDetails.find(q, isRunning: isRunning) }), ttl: 60) }
+            let running = (life[q.sessionId]?.doing?.tasks ?? []).map(\.id)
+            Task { self.post(.stepDetail(await Self.aside { TaskDetails.find(q, running: running) }), ttl: 60) }
             return
         }
         Task {

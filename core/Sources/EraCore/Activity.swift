@@ -147,7 +147,32 @@ public struct StepDetail: Codable, Sendable, Hashable {
         public var language: String
         /// A picture that Claude looked at. `text` is empty then.
         public var picture: Attachment?
-        public init(title: String, text: String, language: String, picture: Attachment? = nil) { self.title = title; self.text = text; self.language = language; self.picture = picture }
+        /// The same as `text`, to be drawn as a list: the helpers of a workflow, or the steps of a helper, the oldest first.
+        public var rows: [Row]?
+        public init(title: String, text: String, language: String, picture: Attachment? = nil, rows: [Row]? = nil) { self.title = title; self.text = text; self.language = language; self.picture = picture; self.rows = rows }
+    }
+    /// How far something in the background is.
+    public enum State: String, Codable, Sendable {
+        case running, done, failed
+        /// It ended before it was done.
+        case stopped
+        public init(from decoder: any Decoder) throws { self = State(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .stopped }
+    }
+    public struct Row: Codable, Sendable, Hashable {
+        /// Of a helper: a `StepQuery` with it tells what that one has done.
+        public var id: String?
+        /// Of a step.
+        public var kind: ActivityStep.Kind?
+        public var text: String
+        public var object: String?
+        public var state: State?
+        /// What a helper does at the moment.
+        public var now: String?
+        public var since: Millis?
+        public var until: Millis?
+        public init(id: String? = nil, kind: ActivityStep.Kind? = nil, text: String, object: String? = nil, state: State? = nil, now: String? = nil, since: Millis? = nil, until: Millis? = nil) {
+            self.id = id; self.kind = kind; self.text = text; self.object = object; self.state = state; self.now = now; self.since = since; self.until = until
+        }
     }
     public var sessionId: String
     public var toolUse: String
@@ -155,7 +180,13 @@ public struct StepDetail: Codable, Sendable, Hashable {
     public var parts: [Part]
     /// It has no result yet.
     public var isRunning: Bool?
-    public init(sessionId: String, toolUse: String, parts: [Part], isRunning: Bool? = nil) { self.sessionId = sessionId; self.toolUse = toolUse; self.parts = parts; self.isRunning = isRunning }
+    /// Only of something in the background. Nil: nobody knows how it ended.
+    public var state: State?
+    public var since: Millis?
+    public var until: Millis?
+    public init(sessionId: String, toolUse: String, parts: [Part], isRunning: Bool? = nil, state: State? = nil, since: Millis? = nil, until: Millis? = nil) {
+        self.sessionId = sessionId; self.toolUse = toolUse; self.parts = parts; self.isRunning = isRunning; self.state = state; self.since = since; self.until = until
+    }
 }
 
 /// Why a chat cannot be reached although the Mac can.

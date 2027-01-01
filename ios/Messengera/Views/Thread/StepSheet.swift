@@ -3,49 +3,67 @@ import SwiftUI
 
 /// What stands behind a step: the change, the file, the command and what came out. Asked of the Mac when it opens.
 struct StepSheet: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    let step: ActivityStep
+    let session: String
+
+    var body: some View {
+        NavigationStack {
+            StepPage(step: step, session: session)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
+                // The helpers of a workflow.
+                .navigationDestination(for: ActivityStep.self) { StepPage(step: $0, session: session) }
+        }
+    }
+}
+
+private struct StepPage: View {
+    @Environment(AppModel.self) private var model
     let step: ActivityStep
     let session: String
     @State private var isLate = false
 
+    private var detail: StepDetail? { step.toolUse.flatMap { model.stepDetails[$0] } }
+    /// The name stands in the page then.
+    private var isTold: Bool { step.isTask && (detail?.state != nil || detail?.since != nil) }
+    /// Of a helper in a workflow only the Mac knows.
+    private var isOver: Bool { step.isDone || detail?.state.map { $0 != .running } ?? false }
+
     var body: some View {
-        let detail = step.toolUse.flatMap { model.stepDetails[$0] }
-        NavigationStack {
-            Group {
-                if let detail, !detail.parts.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Space.xl) {
-                            // The other changes of one step are in the same file.
-                            let file = detail.parts.first.map { ($0.title as NSString).pathExtension } ?? ""
-                            ForEach(Array(detail.parts.enumerated()), id: \.offset) { _, part in
-                                if let picture = part.picture { StepPicture(title: part.title, picture: picture, session: session) } else { StepPart(part: part, file: file) }
-                            }
-                            if detail.isRunning == true, !step.isTask { Text("This step is still running.").font(.footnote).foregroundStyle(Color.meta) }
+        Group {
+            if let detail, isTold {
+                ScrollView { TaskContent(title: step.text, detail: detail).padding(Space.xl) }
+            } else if let detail, !detail.parts.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.xl) {
+                        // The other changes of one step are in the same file.
+                        let file = detail.parts.first.map { ($0.title as NSString).pathExtension } ?? ""
+                        ForEach(Array(detail.parts.enumerated()), id: \.offset) { _, part in
+                            if let picture = part.picture { StepPicture(title: part.title, picture: picture, session: session) } else { StepPart(part: part, file: file) }
                         }
-                        .padding(Space.xl)
+                        if detail.isRunning == true, !step.isTask { Text("This step is still running.").font(.footnote).foregroundStyle(Color.meta) }
                     }
-                } else if detail != nil {
-                    ContentUnavailableView { MascotTitle(title: Text("Nothing to show")) } description: { Text("The content of this step wasn't found on your Mac.") }
-                } else if isLate || !model.link.isMacReachable {
-                    ContentUnavailableView {
-                        MascotTitle(title: Text("Your Mac didn't answer"), mood: .sad)
-                    } actions: {
-                        Button("Try again") { ask() }
-                    }
-                } else {
-                    ProgressView()
+                    .padding(Space.xl)
                 }
+            } else if detail != nil {
+                ContentUnavailableView { MascotTitle(title: Text("Nothing to show")) } description: { Text("The content of this step wasn't found on your Mac.") }
+            } else if isLate || !model.link.isMacReachable {
+                ContentUnavailableView {
+                    MascotTitle(title: Text("Your Mac didn't answer"), mood: .sad)
+                } actions: {
+                    Button("Try again") { ask() }
+                }
+            } else {
+                ProgressView()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.canvas)
-            .navigationTitle(step.object ?? step.text)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
-                if let detail, detail.parts.contains(where: { !$0.text.isEmpty }) {
-                    ToolbarItem(placement: .primaryAction) { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.parts.map(\.text).joined(separator: "\n\n") } }
-                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.canvas)
+        .navigationTitle(isTold ? "" : step.object ?? step.text)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let detail, detail.parts.contains(where: { !$0.text.isEmpty }), !detail.parts.contains(where: { $0.rows != nil }) {
+                ToolbarItem(placement: .primaryAction) { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = detail.parts.map(\.text).joined(separator: "\n\n") } }
             }
         }
         .task(id: "\(isLate)\(step.isDone)") {
@@ -55,7 +73,7 @@ struct StepSheet: View {
             try? await Task.sleep(for: .seconds(12))
             if !Task.isCancelled { isLate = true }
         }
-        .task(id: step.isDone) { await follow() }
+        .task(id: isOver) { await follow() }
     }
 
     private func ask() { isLate = false }
@@ -64,7 +82,7 @@ struct StepSheet: View {
     private func follow() async {
         guard step.isTask, let id = step.toolUse else { return }
         // Its last lines come with its end.
-        if step.isDone { return model.askStep(id, in: session) }
+        if isOver { return model.askStep(id, in: session) }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled, model.link.isMacReachable { model.askStep(id, in: session) }
@@ -110,7 +128,7 @@ struct StepParts: View {
     }
 }
 
-private struct StepPart: View {
+struct StepPart: View {
     let part: StepDetail.Part
     /// Its ending.
     let file: String

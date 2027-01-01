@@ -62,6 +62,16 @@
         }
       }
     },
+    "%lld cut off" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld iş yarıda kaldı"
+          }
+        }
+      }
+    },
     "%lld days" : {
       "localizations" : {
         "en" : {
@@ -118,6 +128,16 @@
         }
       }
     },
+    "%lld done" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld iş bitti"
+          }
+        }
+      }
+    },
     "%lld earlier steps" : {
       "localizations" : {
         "en" : {
@@ -142,6 +162,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önceki %lld adım"
+          }
+        }
+      }
+    },
+    "%lld failed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld iş hata verdi"
           }
         }
       }
@@ -1538,6 +1568,16 @@
         }
       }
     },
+    "Cut off" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yarıda kaldı"
+          }
+        }
+      }
+    },
     "Default" : {
       "localizations" : {
         "tr" : {
@@ -1764,6 +1804,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yüz ya da parmak izi kaydın değişmiş. Mac'ini yeniden bağla."
+          }
+        }
+      }
+    },
+    "Failed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hata verdi"
           }
         }
       }
@@ -2614,6 +2664,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Süresi dolmuş"
+          }
+        }
+      }
+    },
+    "No longer running" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Artık çalışmıyor"
           }
         }
       }
@@ -5220,6 +5280,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "aranıyor…"
+          }
+        }
+      }
+    },
+    "Running" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışıyor"
           }
         }
       }

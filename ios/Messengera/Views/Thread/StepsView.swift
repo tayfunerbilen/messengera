@@ -95,10 +95,10 @@ struct StepsView: View {
         .contentShape(.rect)
     }
 
-    static func time(from: Date, to: Date) -> String {
+    static func time(from: Date, to: Date, isExact: Bool = true) -> String {
         let all = max(0, Int(to.timeIntervalSince(from))), (h, m, s) = (all / 3600, all / 60 % 60, all % 60)
         let (hours, minutes, seconds) = (String(localized: "\(h) hr"), String(localized: "\(m) min"), String(localized: "\(s) sec"))
-        return h > 0 ? "\(hours) \(minutes)" : m > 0 ? "\(minutes) \(seconds)" : seconds
+        return h > 0 ? "\(hours) \(minutes)" : m > 0 ? (isExact ? "\(minutes) \(seconds)" : minutes) : seconds
     }
 }
 
@@ -149,7 +149,7 @@ struct TasksView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         #if DEBUG
-        .onAppear { if Demo.screen == "state-background-detail" { thread.shownStep = tasks.first.map { ActivityStep($0) } } }
+        .onAppear { if let screen = Demo.screen, screen.hasPrefix("state-background-") { thread.shownStep = tasks.first { screen.hasSuffix(Demo.taskScreens[$0.id] ?? "-") }.map { ActivityStep($0) } } }
         #endif
     }
 
@@ -217,7 +217,7 @@ private struct StepRow: View {
 
     var body: some View {
         HStack(spacing: Space.m) {
-            Image(systemName: symbol).font(.footnote).foregroundStyle(step.isDone ? Color.meta : .accentText).frame(width: 20).accessibilityHidden(true)
+            Image(systemName: step.kind.symbol).font(.footnote).foregroundStyle(step.isDone ? Color.meta : .accentText).frame(width: 20).accessibilityHidden(true)
             words.font(.footnote).lineLimit(2)
             Spacer(minLength: 0)
             if step.kind == .read, let small = model.preview(step.toolUse) {
@@ -239,8 +239,11 @@ private struct StepRow: View {
         return Text("\(text)  \(Text(verbatim: object).foregroundStyle(Color(.label)))")
     }
 
-    private var symbol: String {
-        switch step.kind {
+}
+
+extension ActivityStep.Kind {
+    var symbol: String {
+        switch self {
         case .read: "doc.text"
         case .edit: "pencil"
         case .run: "terminal"

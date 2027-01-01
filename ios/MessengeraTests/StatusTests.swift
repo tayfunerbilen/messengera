@@ -38,6 +38,19 @@ private let limitEnd = Millis(Calendar.current.date(bySettingHour: 23, minute: 5
         #expect(!ActivityStep(id: 1, kind: .run, text: "x", isDone: false, toolUse: "toolu_1").isTask && !ActivityStep(id: 1, kind: .run, text: "x", isDone: false).isTask)
     }
 
+    @Test func whatIsOverIsToldInMinutes() {
+        let start = Date(timeIntervalSince1970: 0)
+        #expect(StepsView.time(from: start, to: start + 754, isExact: false) == "12 dk" && StepsView.time(from: start, to: start + 754) == "12 dk 34 sn")
+        #expect(StepsView.time(from: start, to: start + 34, isExact: false) == "34 sn")
+    }
+
+    @Test func anOlderMacSendsNoList() throws {
+        let old = try JSONDecoder().decode(StepDetail.self, from: Data(#"{"sessionId":"s","toolUse":"b1","parts":[{"title":"x","text":"y","language":"text"}],"isRunning":true}"#.utf8))
+        #expect(old.state == nil && old.parts[0].rows == nil)
+        let new = try JSONDecoder().decode(StepDetail.Row.self, from: Data(#"{"text":"x","state":"dreaming"}"#.utf8))
+        #expect(new.state == .stopped)
+    }
+
     @Test func aKindOfTomorrowIsReadToo() throws {
         let t = try JSONDecoder().decode(SessionTask.self, from: Data(#"{"id":"x1","kind":"dream","text":"x"}"#.utf8))
         #expect(t.kind == .other && t.since == nil)
