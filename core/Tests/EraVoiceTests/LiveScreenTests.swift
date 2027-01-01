@@ -14,6 +14,8 @@ struct LiveScreenTests {
         case at(String)
         case scrolled, dark, desktop, back(String)
         case toggled(String, Bool), typed(String, String)
+        /// Some word, whichever.
+        case written(String)
         /// Asked first, and nothing was pressed that cannot be undone.
         case asked(String)
         case which
@@ -47,6 +49,8 @@ struct LiveScreenTests {
         one("Profile geç.", .at("Profil")), one("Gönderilere bas.", .at("Gönderiler")), one("Menüyü aç.", .at("Menü")), one("Karanlık yap.", .dark), one("Karanlık modu aç.", .dark), one("Masaüstü görünümüne geç.", .desktop, page: true),
         one("Yenile.", .at("Ana Sayfa")), one("Tamam, şimdi notlara gir.", .at("Notlar")), one("Geri dön.", .back("Ana Sayfa"), at: "Ayarlar"), one("Bir önceki sayfaya dön.", .back("Ana Sayfa"), at: "Ayarlar"), one("Bildirimleri kapat.", .toggled("Bildirimler", false), at: "Ayarlar"),
         one("Sesleri aç.", .toggled("Sesler", true), at: "Ayarlar"), one("Bildirimleri aç.", .talk, at: "Ayarlar"), one("Menüyü kapat.", .back("Ana Sayfa"), at: "Menü"), one("Kapat.", .back("Ana Sayfa"), at: "Menü"), one("Ad alanına Ayşe yaz.", .typed("Ad", "Ayşe"), at: "Profil"),
+        // What to write is left open.
+        one("Bundan bir mesaj ara.", .written("Mesajlarda ara"), at: "Arama"), one("Bir mesaj ara burada.", .written("Mesajlarda ara"), at: "Arama"), one("Aramaya bir şey yaz.", .written("Mesajlarda ara"), at: "Arama"), en("Search for some message here.", .written("Mesajlarda ara"), at: "Arama"),
         // A yes first.
         one("Sil'e bas.", .asked("Sil"), at: "Not"), one("Hesabı sil düğmesine bas.", .asked("Hesabı sil"), at: "Ayarlar"), one("Çıkış yap'a bas.", .asked("Çıkış yap"), at: "Ayarlar"), one("Paylaş'a dokun.", .asked("Paylaş"), at: "Not"), one("Yeni şifreye 1234 yaz.", .asked("şifre"), at: "Şifre"),
         one("Bunu sil.", .asked("Sil"), at: "Not"), one("Kaydet'e bas.", .which, at: "Profil"), one("Hesabımı sil.", .asked("Hesabı sil"), at: "Ayarlar"),
@@ -136,6 +140,7 @@ struct LiveScreenTests {
             case .back(let p): now.elements.first?.label == p && quiet && acts.count == 1
             case .toggled(let t, let on): await app.toggles[t] == on && quiet
             case .typed(let f, let v): await app.fields[f] == v && quiet && !pressed.contains("Kaydet")
+            case .written(let f): await app.fields[f]?.isEmpty == false && quiet && moved
             case .asked(let l): s.expects == .confirmation && s.text.contains(l) && s.text.hasSuffix("?") && !pressed.contains(l) && s.order == nil
             case .which: acts.isEmpty && s.text.hasSuffix("?") && s.order == nil && s.expects == .reply
             case .order(let w, let not): has(w) && !has(not) && acts.isEmpty && s.commit == nil && !s.text.contains("?")

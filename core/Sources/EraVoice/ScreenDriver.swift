@@ -190,6 +190,7 @@ Add "last":true to a step that reaches the goal all by itself when it works. Add
 - What they named comes first; when it is not on the screen, take the way whose name fits best: "market listesi" lies behind Notes or Lists, a language behind Settings. A tab or a row that fits comes before a menu, and back or one or two scrolls after it. When no name on the screen has anything to do with it, look into a menu at most; is it not there either, it is impossible. Never open one place after the other to search.
 - GOAL has hearing mistakes, Turkish endings ("ayarlara" = Ayarlar), and may name things in another language than the screen: "Ayarlar" is "Settings", "profilim" is "Account".
 - GOAL may also hold work on the project itself, such as changing a colour or a title in the design, adding or fixing something. That is for somebody else: leave it out. When nothing but such work is left, it is impossible, or done when the rest has happened.
+- When something is to be written or searched for and GOAL leaves open what, write one short word of your own that fits the app, best one that stands on the screen. Never in a field for a password, an address or money.
 - "This" or "that" is what is on the screen when only one thing fits; otherwise ask.
 - To delete an entry when there is no button for it: its menu, or hold it.
 - An alert lies over everything: only its buttons can be pressed. Press the one that the goal means; when the goal says nothing about it, it is impossible.

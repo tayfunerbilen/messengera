@@ -11,7 +11,7 @@ actor FakeApp: Hands {
     private(set) var pressed: [String] = []
     private(set) var isDark = false, isDesktop = false, offset = 0
     var alert: String?
-    private(set) var fields = ["Ad": "Tayfun", "E-posta": "t@ornek.com"]
+    private(set) var fields = ["Ad": "Tayfun", "E-posta": "t@ornek.com", "Mesajlarda ara": ""]
     private(set) var toggles = ["Bildirimler": true, "Sesler": false]
     private(set) var notes = ["Market listesi", "Toplantı notu", "Tatil planı"]
     private var before: [String] = []
@@ -52,6 +52,7 @@ actor FakeApp: Hands {
         case "Profil":
             add(.field, "Ad", fields["Ad"]); add(.button, "Kaydet"); add(.field, "E-posta", fields["E-posta"]); add(.button, "Kaydet"); add(.button, "")
         case "Şifre": add(.field, "Eski şifre", secret: true); add(.field, "Yeni şifre", secret: true); add(.button, "Kaydet", enabled: false)
+        case "Arama": add(.field, "Mesajlarda ara", fields["Mesajlarda ara"]); add(.button, "Kapat")
         case "Oyun": add(.text, "Puan 0")
         // What tells them apart is only in the picture.
         case "Renkler": for n in ["Birinci", "İkinci", "Üçüncü"] { add(.button, n) }

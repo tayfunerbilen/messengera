@@ -69,6 +69,23 @@ struct ScreenTests {
         #expect(TouchRisk.of(.key("ArrowLeft"), on: Self.screen([], path: "/")) == nil)
     }
 
+    /// Whoever looks at the screen ends the call themselves, however little of their words gets through.
+    @Test func unclearWordsEndNoLook() async {
+        let (c, _) = await Self.begin(FakeApp(), answers: [Interpretation(.unclear), Interpretation(.unclear), Interpretation(.unclear)])
+        let first = await Self.say("Bundan bir şey şey.", c)
+        #expect(first.expects == .reply && first.order == nil && !first.endsCall)
+        let second = await Self.say("Bir şey şey burada.", c)
+        #expect(second.expects == .reply && second.commit == nil && !second.endsCall && second.order == "Bir şey şey burada. \(ApprovalNote.unclear)", "\(second)")
+        // It starts anew, and nothing of it is sent a second time.
+        let third = await Self.say("Öyle bir şey.", c)
+        #expect(third.expects == .reply && third.order == nil && third.commit == nil && !third.endsCall)
+        // Without a picture the session gets the words, and the call is over as before.
+        let (d, _) = await Self.begin(FakeApp(), answers: [Interpretation(.unclear), Interpretation(.unclear)])
+        await d.sees(LiveView(name: "iPhone", isShown: false))
+        _ = await Self.say("Bundan bir şey şey.", d)
+        #expect(await Self.say("Bir şey şey burada.", d).commit?.verdict == .instruct)
+    }
+
     // MARK: Plain wishes
 
     @Test func plainOnes() async {

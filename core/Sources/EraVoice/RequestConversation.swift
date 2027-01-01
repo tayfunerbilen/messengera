@@ -1156,6 +1156,12 @@ public actor RequestConversation: Conversation {
     }
 
     private func passOn(_ text: String, _ done: String) -> Step {
+        // They are looking, and only they end that. The session can make sense of the words meanwhile.
+        if startsNow, view.isShown {
+            stage = .reply
+            failures = 0
+            return say(done, .reply, order: "\(marked([Note(said: [text])])) \(ApprovalNote.unclear)")
+        }
         keepUnconfirmed()
         notes.append(Note(said: [text]))
         var step = commit(told(done))
@@ -1851,6 +1857,11 @@ public actor RequestConversation: Conversation {
 
     /// The voice does not get through. Where the screen has buttons the call stays open for them; otherwise the chat is the place.
     private func giveUp(_ reason: String) -> Step {
+        // They are looking, and only they end that, unless nothing was heard for so long that they may have left.
+        if isChat, view.isShown, memory.quietSince == nil {
+            failures = 0
+            return say("\(reason) \(tx("Could you say it again?", tr: "Bir daha söyler misin?"))", .reply)
+        }
         if isChat {
             keepUnconfirmed()
             if !notes.isEmpty { return commit(told("\(reason) \(tx("I passed on what you've said so far.", tr: "Şimdiye kadar söylediklerini ilettim."))")) }

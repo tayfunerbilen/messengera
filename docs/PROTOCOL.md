@@ -279,7 +279,7 @@ Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 3. Phone speaks the text, then records one utterance of up to 30 minutes and sends it with that turn: piece by piece as `callAudio` when the `callSay` has `listensLive` (see below), otherwise as a blob with `callUtterance`. While it waits it plays a quiet sound; it says no fillers.
 4. Service: transcribes the whole recording (a blob is downloaded and deleted), adds the transcript to the chat (`isSpoken`), interprets it **with the request's full context**, then either
    - answers a follow-up question (`reply`) from the request and the last messages of the session, the answer first. What stands in neither it looks up during the call (see "Looking up"). What cannot be found that way it says it does not know; in a `call`, a `stopped` session or a free call the question goes to the session with everything else the user told, and the call goes on. The interpreter learns how much of the last text the user can have heard,
-   - asks again when unclear (`reply`). After three failures a `stopped` request or a free call ends with a goodbye, because there is nothing to press; the other kinds end with `screenApproval`: "You can answer on the screen." when the request has yes and no or the choices of one question, otherwise "You can write your answer in the chat.",
+   - asks again when unclear (`reply`). After three failures a `stopped` request or a free call ends with a goodbye, because there is nothing to press, unless a live picture is open: then it goes on asking, and the second sentence in a row that makes no sense goes to the session as work, marked as not understood, while the call goes on; the other kinds end with `screenApproval`: "You can answer on the screen." when the request has yes and no or the choices of one question, otherwise "You can write your answer in the chat.",
    - commits a clear answer that needs no read-back (section 4) and says what it recorded (`nothing`),
    - reads back what it understood and asks yes or no (`confirmation`). For anything risky it reads out what the yes would start ("I'll delete the old table. Do you approve?"), once per approval,
    - notes what the user told and lets them go on ("Anything else?", `reply`).
@@ -384,7 +384,7 @@ Afterwards the Mac deletes the blobs; the phone keeps its own copy.
 - While the user talks about a matter of their own, `callSay.requestId` is empty and there are no buttons. Inside the service that part has a request of kind `talk`, which exists only during the call and is never sent or accepted. All that was said goes to the session as one message, `[Said on the phone] …`, when the user is done or hangs up. If the session is closed on the Mac the service says so and delivers it later.
 - Otherwise the answer is `callEnd` with that `callId`: `finished` when the request is not open and the session has calls switched off or is unknown, `busy` while another call is running.
 
-If Whisper or a download fails, the service says so and asks again or points to the buttons. If the interpreter fails, a `stopped` session or a free call gets the words as they are, marked as not understood for certain. It never guesses an approval.
+If Whisper or a download fails, the service says so and asks again or points to the buttons. If the interpreter fails, a `stopped` session or a free call gets the words as they are, marked as not understood for certain, and the call ends unless a live picture is open. It never guesses an approval.
 
 ## 7. The `era` command and service
 
