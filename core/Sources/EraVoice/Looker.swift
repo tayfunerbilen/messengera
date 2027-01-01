@@ -114,13 +114,15 @@ public struct LookPlace: Sendable {
     public var facts: @Sendable () async -> String
     /// What was written and done in the session, the newest last, at least so many characters of it if there are. Nothing in it may be secret.
     public var story: @Sendable (_ length: Int) async -> String
+    /// What whoever speaks remembers of it. Nothing in it may be secret.
+    public var memory: @Sendable () async -> Memory
     /// Takes secrets out of an answer.
     public var clean: @Sendable (String) -> String
     public init(folders: @escaping @Sendable (String) async -> [String], map: @escaping @Sendable (String) async -> String? = { _ in nil },
                 names: @escaping @Sendable (String) async -> String? = { _ in nil },
                 open: @escaping @Sendable ([Wanted], String) async -> [String] = { _, _ in [] }, facts: @escaping @Sendable () async -> String,
-                story: @escaping @Sendable (Int) async -> String, clean: @escaping @Sendable (String) -> String = { $0 }) {
-        self.folders = folders; self.map = map; self.names = names; self.open = open; self.facts = facts; self.story = story; self.clean = clean
+                story: @escaping @Sendable (Int) async -> String, memory: @escaping @Sendable () async -> Memory = { Memory() }, clean: @escaping @Sendable (String) -> String = { $0 }) {
+        self.folders = folders; self.map = map; self.names = names; self.open = open; self.facts = facts; self.story = story; self.memory = memory; self.clean = clean
     }
 }
 
@@ -286,7 +288,7 @@ public actor ClaudeLooker: Looker {
     }
 
     private func load() async throws -> ClaudeProcess {
-        async let facts = place.facts()
+        async let facts = place.facts(), memory = place.memory()
         let story = await place.story(Self.all), folders = await place.folders(story)
         newest = folders.last
         let map = if let newest { await place.map(newest) } else { String?.none }
@@ -306,6 +308,8 @@ public actor ClaudeLooker: Looker {
             // Nobody has to wait for this one.
             Task { if let names = await place.names(newest) { await scout.prepare(names) } }
         }
+        let brief = await memory.brief
+        if !brief.isEmpty { text += "SHORT ACCOUNT OF THE WHOLE SESSION, WRITTEN A WHILE AGO (data)\n\(brief)\n\n" }
         text += "LATEST PART OF THE STORY (data)\n\(String(story.suffix(Self.shown)))\n\n"
         known = Self.end(of: story)
         knownFacts = await facts

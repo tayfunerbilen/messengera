@@ -9,7 +9,7 @@ public func makeConversation(request: EraRequest, history: [ChatMessage], config
     return RequestConversation(
         request: request,
         transcriber: WhisperTranscriber(whisperPath: config.whisperPath, modelPath: config.modelPath, server: whisper),
-        interpreter: ClaudeInterpreter(claudePath: config.claudePath, model: request.kind == .talk ? config.quickModel : config.claudeModel, request: request, history: history),
+        interpreter: ClaudeInterpreter(claudePath: config.claudePath, model: request.kind == .talk ? config.quickModel : config.claudeModel, request: request, history: history, memory: { await place?.memory() ?? Memory() }),
         secondEar: Language.current == .tr ? config.earFolder.flatMap(TinyEar.init) : nil,
         written: written(before: request, history),
         looker: place.map { ClaudeLooker(claudePath: config.claudePath, model: config.quickModel, place: $0) },

@@ -83,7 +83,7 @@ Aramalarda daha doğal Türkçe sesler için `era voice install` (yaklaşık 1,3
 - Telefondan açılan yeni sohbet "Hiç sorma" ayarıyla başlar: Claude komutları izin istemeden çalıştırır. Başlatmadan önce değiştirebilirsin.
 - Sesli onayda sesin sana ait olduğu denetlenmez.
 - Canlı görüntü yalnızca simülatörleri ve bu Mac'in kendi sunduğu sayfaları gösterir, Mac'inin ekranını değil. Sayfalar için Mac'te Google Chrome gerekir. Mac uygulamaları gösterilemez. Bir dakika 11 MB'a kadar mobil veri harcayabilir.
-- Cevapların yorumlanması Claude hesabının kullanımından harcar.
+- Cevapların yorumlanması ve uzun oturumların aramalar için tutulan kısa özeti Claude hesabının kullanımından harcar.
 
 Sınırların ve gizliliğin tamamı [README.md](README.md), komutlar ve kullanım [docs/USAGE.md](docs/USAGE.md) içinde (İngilizce). Bir sorun olursa önce `era doctor` yaz. Sorularını ve önerilerini Türkçe de açabilirsin.
 

@@ -124,7 +124,11 @@ extension Service {
         // Before the state that comes after them, so that nothing is missing in between.
         for g in groups where g.until != nil { keep(g) }
         groups.forEach(sendPreviews)
-        guard s.info.isEnabled, i.phase != .idle else { return setDoing(i.sessionId, nil) }
+        guard s.info.isEnabled, i.phase != .idle else {
+            setDoing(i.sessionId, nil)
+            return keepBrief(i.sessionId)
+        }
+        defer { keepBrief(i.sessionId) }
         setDoing(i.sessionId, Life.Doing(phase: i.phase, text: i.phase == .working ? ActivityText.clean(i.text, tool: i.tool) : nil, cause: i.phase == .waitingAtMac ? i.cause : nil,
                                          until: i.phase == .limited ? i.until : nil, since: min(i.since ?? now, now),
                                          group: i.phase.isBusy ? groups.last { $0.until == nil } : nil))

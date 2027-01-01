@@ -8,7 +8,7 @@ Type `/callme on` in a session, at any point. `/callme off` switches calls off. 
 
 **If you are at the Mac,** answer there. Messengera waits 5 seconds before it rings for a question from Claude, and 15 seconds for permissions, plans and everything else. If you answer in that time, the phone does not ring.
 
-**In a call,** say your answer, ask something, or give a new instruction. Claude can look things up in the project while you wait. What you say besides the decision ("and run the tests too") also goes to the session, even if you hang up. If the session cannot be reached for 7 days, the chat tells you.
+**In a call,** say your answer, ask something, or give a new instruction. Claude knows what you decided and did in the session, and can look things up in the project while you wait. What you say besides the decision ("and run the tests too") also goes to the session, even if you hang up. If the session cannot be reached for 7 days, the chat tells you.
 
 **If you do not answer or hang up,** nothing is approved, and the question waits in the chat. The phone rings again after 2 and after 10 minutes. If you decline a call, that session does not ring for 30 minutes. Questions close after 24 hours.
 

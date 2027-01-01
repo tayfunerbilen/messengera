@@ -1241,6 +1241,12 @@ private actor FakeInterpreter: Interpreter {
         #expect(message.split(separator: "\n").count == 2)
     }
 
+    @Test func whatItRemembersStandsBesideTheRequest() {
+        let r = request(.call), told = ClaudeInterpreter.context(request: r, history: [], memory: Memory(brief: "Logo siyah.\n\"}", lately: "USER: Büyüt."))
+        #expect(told.contains(#""memory":"Logo siyah.\n\"}""#) && told.contains(#""lately":"USER: Büyüt.""#) && told.split(separator: "\n").count == 2)
+        #expect(!ClaudeInterpreter.context(request: r, history: []).contains("lately"))
+    }
+
     @Test func environmentDropsTheOuterSession() {
         let e = ClaudeProcess.environment(["CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_CONFIG_DIR": "/c", "HOME": "/h", "PATH": "/usr/bin"], claude: "/n/bin/claude")
         #expect(e == ["CLAUDE_CONFIG_DIR": "/c", "HOME": "/h", "DISABLE_AUTOUPDATER": "1", "PATH": "/n/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin"])

@@ -408,7 +408,7 @@ extension Service {
     }
 
     /// The end of the chat, which the conversation should know.
-    func history(for r: EraRequest) -> [ChatMessage] { Array(state.messages.map(\.message).filter { $0.sessionId == r.sessionId }.suffix(r.kind == .talk ? 40 : 20)) }
+    func history(for r: EraRequest) -> [ChatMessage] { Array(state.messages.map(\.message).filter { $0.sessionId == r.sessionId }.suffix(r.kind == .talk ? 60 : 40)) }
 
     private func converse(about r: EraRequest, before: String, heard: String?) {
         call?.talk = r.kind == .talk ? r : nil

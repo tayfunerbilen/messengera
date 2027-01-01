@@ -60,6 +60,10 @@ public struct Dependencies: Sendable {
     public var permissionWindow: @Sendable () async -> Bool = { await PermissionWindow.shared.isOpen() }
     /// Writes down a voice message: file, session name, the chat before it.
     public var readVoice: @Sendable (URL, String, [ChatMessage], VoiceConfig) async -> String? = { await VoiceReader(config: $3).read($0, session: $1, context: $2) }
+    /// A new account of a session: the last one, what happened since.
+    public var writeBrief: @Sendable (String, String, VoiceConfig) async -> String? = { await BriefWriter(claudePath: $2.claudePath, model: $2.quickModel).write(old: $0, new: $1) }
+    /// Where Claude Code keeps the records of its sessions.
+    var projects = Story.projects
     /// Nil: the phone reads everything itself.
     public var makeSpeaker: @Sendable (EraHome, EraLog) -> (any SpeechMaker)? = { _, _ in nil }
     /// Loads what listening needs, when the phone rings or a call begins. It rests by itself some minutes after the last call.

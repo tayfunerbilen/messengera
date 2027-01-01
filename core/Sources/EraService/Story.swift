@@ -12,14 +12,27 @@ func offPool<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
 enum Story {
     /// Characters. A question about the work is hardly ever about more than the last days of it.
     static let longest = 400_000
+    static let projects = NSHomeDirectory() + "/.claude/projects"
     private static let farthest = 60 << 20, chunk = 4 << 20
 
-    static func tell(_ session: String, longest: Int = longest, projects: String = NSHomeDirectory() + "/.claude/projects") -> String {
+    /// One thing that was said or done. `at`: when, as Claude Code wrote it; such times sort as text.
+    struct Entry {
+        var at: String?
+        var text: String
+        var isSummary = false
+    }
+
+    static func tell(_ session: String, longest: Int = longest, projects: String = projects) -> String {
+        entries(session, longest: longest, projects: projects).map(\.text).joined(separator: "\n")
+    }
+
+    /// The newest last. `after`: nothing that is as old as this. `isTalkOnly`: without the results of tools.
+    static func entries(_ session: String, longest: Int = longest, after: String? = nil, isTalkOnly: Bool = false, endsAtSummary: Bool = false, projects: String = projects) -> [Entry] {
         // It becomes part of a path.
-        guard UUID(uuidString: session) != nil, let path = StepDetails.transcript(of: session, in: projects), let file = FileHandle(forReadingAtPath: path), let size = try? file.seekToEnd() else { return "" }
+        guard UUID(uuidString: session) != nil, let path = StepDetails.transcript(of: session, in: projects), let file = FileHandle(forReadingAtPath: path), let size = try? file.seekToEnd() else { return [] }
         defer { try? file.close() }
-        var end = size, rest = Data(), entries: [String] = [], length = 0
-        while end > 0, size - end < farthest, length < longest {
+        var end = size, rest = Data(), found: [Entry] = [], length = 0, isDone = false, old = 0
+        while end > 0, size - end < farthest, length < longest, !isDone {
             let start = end > UInt64(chunk) ? end - UInt64(chunk) : 0
             guard (try? file.seek(toOffset: start)) != nil, let data = try? file.read(upToCount: Int(end - start)) else { break }
             var lines = (data + rest).split(separator: 10, omittingEmptySubsequences: true)
@@ -27,12 +40,34 @@ enum Story {
             // The first one may have begun before this piece.
             rest = start > 0 && !lines.isEmpty ? Data(lines.removeFirst()) : Data()
             for line in lines.reversed() {
-                guard length < longest, let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], let entry = entry(j) else { continue }
-                entries.append(entry)
-                length += entry.count + 1
+                guard length < longest, !isDone, let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], let text = entry(j, isTalkOnly: isTalkOnly) else { continue }
+                let at = j["timestamp"] as? String, isSummary = j["isCompactSummary"] as? Bool == true
+                if let after, let at, at <= after {
+                    // After a compaction a few older lines may stand between the new ones.
+                    old += 1
+                    isDone = old > 40
+                    continue
+                }
+                found.append(Entry(at: at, text: text, isSummary: isSummary))
+                length += text.count + 1
+                if endsAtSummary, isSummary { isDone = true }
             }
         }
-        return entries.reversed().joined(separator: "\n")
+        return found.reversed()
+    }
+
+    /// The newest of them, whole, as many as fit. Of a single one that is too long, its end.
+    static func end(of entries: [Entry], _ limit: Int) -> String {
+        var out: [String] = [], length = 0
+        for e in entries.reversed() {
+            guard length + e.text.count <= limit else {
+                if out.isEmpty { out.append("[…] " + e.text.suffix(limit)) }
+                break
+            }
+            out.append(e.text)
+            length += e.text.count + 1
+        }
+        return out.reversed().joined(separator: "\n")
     }
 
     /// Folders that the session has worked in lately, the newest first.
@@ -47,7 +82,7 @@ enum Story {
     }
 
     /// Nil: nothing that was said or done. Each part is free of secrets by itself: once it is cut, nobody can tell a key by how it begins.
-    static func entry(_ j: [String: Any]) -> String? {
+    static func entry(_ j: [String: Any], isTalkOnly: Bool = false) -> String? {
         guard let type = j["type"] as? String, type == "user" || type == "assistant", j["isSidechain"] as? Bool != true, j["isMeta"] as? Bool != true, let content = (j["message"] as? [String: Any])?["content"] else { return nil }
         let time = (j["timestamp"] as? String).flatMap { try? Date($0, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)) }
             .map { $0.formatted(.verbatim("\(day: .twoDigits).\(month: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", locale: Locale(identifier: "tr_TR"), timeZone: .current, calendar: .init(identifier: .gregorian))) + " " } ?? ""
@@ -63,6 +98,7 @@ enum Story {
                 let what = ["description", "file_path", "command", "pattern", "query", "url", "prompt"].compactMap { k in (input[k] as? String).map { short($0, 300) } }.prefix(3).joined(separator: " | ")
                 return "\(time)  did \(b["name"] as? String ?? "?"): \(what)"
             case "tool_result":
+                if isTalkOnly { return nil }
                 let text = b["content"] as? String ?? (b["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
                 // How a test or a build went stands at the end.
                 let all = clean(text)
@@ -90,9 +126,10 @@ extension Service {
     /// Where to look when the user asks something during a call about this session.
     func lookPlace(_ id: String) -> LookPlace? {
         guard let s = session(id) else { return nil }
+        let files = briefs, projects = deps.projects
         return LookPlace(folders: { await Self.folders(of: s.cwd, story: $0) }, map: { await ProjectReader.map(of: $0) }, names: { await ProjectReader.names(in: $0) }, open: { await ProjectReader.open($0, in: $1) }, facts: { [weak self] in await self?.facts(id) ?? "" }, story: { n in
-            await offPool { Story.tell(id, longest: n) }
-        }, clean: Redactor.redact)
+            await offPool { Story.tell(id, longest: n, projects: projects) }
+        }, memory: { await offPool { files.memory(of: id, projects: projects) } }, clean: Redactor.redact)
     }
 
     /// The whole project, also when the session was started in one of its folders, and the copy of it where the work is done.

@@ -35,6 +35,8 @@ public struct EraHome: Sendable, Hashable {
     public var inbox: URL { root.appendingPathComponent("inbox") }
     /// The optional second recogniser.
     public var ear: URL { root.appendingPathComponent("ear") }
+    /// Short accounts of the sessions, for their calls.
+    public var briefs: URL { root.appendingPathComponent("briefs") }
     public var temp: URL { root.appendingPathComponent("tmp") }
     public var binary: URL { root.appendingPathComponent("bin/era") }
     public var model: URL { root.appendingPathComponent("models/ggml-large-v3-turbo.bin") }

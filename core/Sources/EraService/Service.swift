@@ -114,6 +114,9 @@ public actor Service {
     var unfinished: Unfinished?
     /// When the session's latest turn began.
     var workingSince: [String: Millis] = [:]
+    /// The session whose account for calls is being written, and when each is looked at next.
+    var briefing: String?
+    var briefNext: [String: Millis] = [:]
     /// What each session does now, see Presence.swift.
     var life: [String: Life] = [:]
     var window = WindowWatch()
@@ -256,6 +259,7 @@ public actor Service {
         for f in (try? FileManager.default.contentsOfDirectory(atPath: home.files.path)) ?? [] where !used.contains(f) {
             try? FileManager.default.removeItem(at: home.files.appendingPathComponent(f))
         }
+        briefs.keep(only: Set(state.sessions.map(\.info.id)))
         // A session may look at a picture again days later.
         let old = Date(timeIntervalSinceNow: -30 * 86_400)
         for f in (try? FileManager.default.contentsOfDirectory(at: home.inbox, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {

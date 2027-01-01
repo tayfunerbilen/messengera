@@ -109,7 +109,7 @@ The phone speaks with a voice of iOS. For a more natural one that runs on your M
 - **Live pictures show simulators and local pages, not your whole screen.** Pages need Google Chrome on the Mac and open without your sign-ins. Mac apps cannot be shown. A minute can use up to 11 MB of mobile data.
 - **Your Mac has to be awake.** The service keeps it from falling asleep while a session is reachable and the Mac is plugged in. On battery it does so only while something is waiting for you or Claude is working on a message from your phone.
 - **One phone per Mac** at a time.
-- **Calls use your Claude plan.** Each answer is interpreted by Claude Code with your account.
+- **Calls use your Claude plan.** Each answer is interpreted by Claude Code with your account, and while calls are on it keeps a short summary of each long session up to date for them.
 - **The app is not in the App Store.** You sign it yourself, and you have to build it again when its profile expires, usually after a year.
 
 ## Privacy and security
@@ -122,12 +122,12 @@ What leaves your Mac:
 |---|---|---|
 | Your relay | Messages, files, voice and live pictures, encrypted | No. It sees when, how much, from which address, and which side is online. |
 | Apple's push service | The caller and the text of notifications, encrypted | No. Apple sees the push token, the time, an id and the words "New message". |
-| Anthropic | The text of your answer, the question it belongs to and the last messages, so that Claude can interpret it. When you ask something in a call, also the parts of the project that Claude looks up. When you move or change the shown screen by voice, also what stands on it, and for a change a picture of it. | Yes, as with everything you do in Claude Code. |
+| Anthropic | The text of your answer, the question it belongs to, a summary of the session and the last messages, so that Claude can interpret it. While calls are on, also what was said and done in the session, to write that summary. When you ask something in a call, also the parts of the project that Claude looks up. When you move or change the shown screen by voice, also what stands on it, and for a change a picture of it. | Yes, as with everything you do in Claude Code. |
 | Hugging Face and the Python package index | Only downloads of the models and voices | There is nothing of yours in them. |
 
 Your voice is turned into text on your Mac and is not sent to Anthropic. There is no telemetry.
 
-`~/.era` on your Mac holds the settings, keys, the last 400 messages and pictures from your phone (for 30 days). Only your user account can read it. The log holds no message text, passwords or keys.
+`~/.era` on your Mac holds the settings, keys, the last 400 messages, pictures from your phone (for 30 days) and a short summary of each long session, which Claude writes so that it knows the history in a call. Only your user account can read it. The log holds no message text, passwords or keys.
 
 Lost your phone? Run `era unpair` on the Mac. The phone loses its access at once. What Messengera does not protect you from, and how to report a security problem: [SECURITY.md](SECURITY.md).
 
