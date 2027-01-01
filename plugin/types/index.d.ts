@@ -54,6 +54,8 @@ declare module 'claude-code' {
       turn: string | null
       /** A slash command from the phone that waits or runs. `/reload-plugins` ends the copy of this plugin that started it. */
       command: { id: string; name: string } | null
+      /** What goes on in the background, so a reload does not forget it. Not kept for a new process: nothing of it lives on there. */
+      tasks: { id: string; kind: 'run' | 'agent' | 'workflow' | 'watch' | 'other'; text: string; since?: number }[]
       /** What Claude works with, as far as it is known. Not kept for a new process: that one begins with its own. */
       tuning: { model?: string; effort?: string; ultracode?: boolean } | null
       /** The one that the rules named which Claude has read. Missing before version 0.12: Turkish. Kept with the conversation. */

@@ -837,9 +837,9 @@ async function takeUpTurn($: EngineInterface) {
     live.turnStarted()
   } else {
     const running = await runningAgents($)
-    if (running.length === 0 || isTurnRunning) return
+    if (isTurnRunning) return
     live.tasks.helpers(running)
-    live.doing.begin('background')
+    if (!live.tasks.isEmpty) live.doing.begin('background')
   }
 }
 
@@ -1243,7 +1243,8 @@ export const register: Register = on => {
       lookAtBackground: () => void lookAtBackground($),
       takeUpTurn: () => void takeUpTurn($).catch(() => undefined),
     }
-    live.bind(session.after)
+    const { after, keepTasks } = session
+    live.bind(after, tasks => void keepTasks(tasks).catch(() => undefined))
     speak(await languageBefore($, (await $.state.get(TOLD_LANGUAGE)).value))
     await $.command.register({
       name: 'callme',
@@ -1252,6 +1253,9 @@ export const register: Register = on => {
       immediate: true,
     })
     if (await isOn($)) {
+      live.tasks.restore(await session.tasks().catch(() => []))
+      // For a command alone the session counts as idle, so no state of it says that something goes on.
+      if (!live.tasks.isEmpty && !(await session.turn().catch(() => undefined)) && !isTurnRunning) live.doing.begin('background')
       await start($)
       void endCommand(session).catch(() => undefined)
       const { value: stopped } = await $.state.get(STOPPED)

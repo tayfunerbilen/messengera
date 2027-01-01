@@ -33,11 +33,34 @@ export class Tasks {
   private after: After | undefined
   private isWaiting = false
   private toldAt = 0
+  private keep: ((tasks: Task[]) => void) | undefined
+  private kept = ''
 
-  constructor(private readonly changed: () => void = () => undefined, private readonly clock: () => number = Date.now) {}
+  constructor(private readonly tell: () => void = () => undefined, private readonly clock: () => number = Date.now) {}
 
-  bind(after: After) {
+  /** `keep` holds the list for the next copy of this plugin: nobody tells that one what runs already. */
+  bind(after: After, keep?: (tasks: Task[]) => void) {
     this.after = after
+    this.keep = keep
+  }
+
+  /** What the copy before a reload knew. */
+  restore(tasks: readonly Task[]) {
+    for (const task of tasks) if (!this.all.has(task.id)) this.put(task)
+    this.changed()
+  }
+
+  private changed() {
+    this.save()
+    this.tell()
+  }
+
+  private save() {
+    const tasks = [...this.all.values()].map(({ now, ...task }) => task)
+    const text = JSON.stringify(tasks)
+    if (text === this.kept || !this.keep) return
+    this.kept = text
+    this.keep(tasks)
   }
 
   get isEmpty() {
@@ -97,7 +120,7 @@ export class Tasks {
     const tell = () => {
       this.isWaiting = false
       this.toldAt = this.clock()
-      this.changed()
+      this.tell()
     }
     const rest = this.toldAt + PAUSE_MS - this.clock()
     if (rest <= 0 || !this.after) return tell()
@@ -113,6 +136,7 @@ export class Tasks {
 
   clear() {
     this.all.clear()
+    this.save()
   }
 
   private put(task: Task) {

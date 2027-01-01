@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { Doing, type Activity } from '../hooks/activity'
 import { Live } from '../hooks/live'
-import { Tasks } from '../hooks/tasks'
+import { Tasks, type Task } from '../hooks/tasks'
 import './speaking'
 
 const shell = (id: string, description: string, command = 'make') => ({ id, type: 'shell', status: 'running', description, command })
@@ -40,6 +40,26 @@ describe('what goes on in the background', () => {
     tasks.heard('<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>')
     tasks.called('TaskStop', { task_id: 'b2' }, {})
     expect(tasks.list.map(task => task.id)).toEqual(['m1'])
+  })
+
+  test('a reload does not forget what runs', () => {
+    let kept: Task[] = [], writes = 0
+    const keep = (tasks: Task[]) => void ((kept = tasks), (writes += 1))
+    const after = (_: number, run: () => void) => (run(), { cancel: () => undefined })
+    const old = new Tasks(undefined, () => 5)
+    old.bind(after, keep)
+    old.called('Bash', { command: 'make', description: 'Testleri çalıştırır' }, { backgroundTaskId: 'b1' })
+    old.called('Agent', { description: 'İnceler' }, { isAsync: true, agentId: 'a1' })
+    old.does('a1', 'Read', { file_path: '/x/menu.ts' })
+    expect(writes).toBe(2)
+    const next = new Tasks()
+    next.bind(after, keep)
+    next.restore(kept)
+    expect(next.list).toEqual([{ id: 'b1', kind: 'run', text: 'Testleri çalıştırır', since: 5 }, { id: 'a1', kind: 'agent', text: 'İnceler', since: 5 }])
+    next.heard('<task-id>b1</task-id><status>completed</status>')
+    expect(kept.map(task => task.id)).toEqual(['a1'])
+    next.clear()
+    expect(kept).toEqual([])
   })
 
   test('helpers say what they do, and are gone when nobody runs them', () => {

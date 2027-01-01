@@ -3,7 +3,7 @@ import type { TurnStepChunk } from 'claude-code'
 import { activityText, Doing, isDescribed, stepOf, thinking, type Activity, type Step, type StepGroup } from './activity'
 import { newId } from './era'
 import { Reporter, type After } from './reporter'
-import { Tasks } from './tasks'
+import { Tasks, type Task } from './tasks'
 
 /** Without any sign of the model for so long, nothing is being written. */
 const SILENCE_MS = 20_000
@@ -85,9 +85,9 @@ export class Live {
   }
 
   /** Timers belong to the session: those of a hook die with an Esc. */
-  bind(after: After) {
+  bind(after: After, keep?: (tasks: Task[]) => void) {
     this.after = after
-    this.tasks.bind(after)
+    this.tasks.bind(after, keep)
   }
 
   turnStarted() {

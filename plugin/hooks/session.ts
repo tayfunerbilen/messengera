@@ -10,6 +10,7 @@ const QUEUED = { plugin: 'callme', key: 'queued' } as const
 const TURN = { plugin: 'callme', key: 'turn' } as const
 const COMMAND = { plugin: 'callme', key: 'command' } as const
 const TUNING = { plugin: 'callme', key: 'tuning' } as const
+const TASKS = { plugin: 'callme', key: 'tasks' } as const
 const LIMIT = { plugin: 'callme', key: 'limit' } as const
 
 /**
@@ -46,6 +47,9 @@ export function sessionOf($: EngineInterface) {
     keepQueued: (ids: State['queued']) => $.state.set(QUEUED, ids),
     turn: async () => (await $.state.get(TURN)).value ?? undefined,
     keepTurn: (id: State['turn']) => $.state.set(TURN, id),
+    /** Undefined in a new process, where none of them runs any more. */
+    tasks: async () => (await $.state.get(TASKS)).value ?? [],
+    keepTasks: (tasks: State['tasks']) => $.state.set(TASKS, tasks),
     limit: async () => (await $.state.get(LIMIT)).value ?? undefined,
     keepLimit: (limit: State['limit']) => $.state.set(LIMIT, limit, { lasts: 'transcript' }),
   }

@@ -200,3 +200,40 @@ describe('the language of the phone', () => {
     expect(await hears()).toEqual([])
   })
 })
+
+test('after a reload the phone still sees what runs in the background', async ($, on) => {
+  const task = { id: 'b1', kind: 'run', text: 'Testleri çalıştırır', since: 5 }
+  const state: Record<string, unknown> = { isOn: true, tasks: [task] }
+  const told: string[] = []
+  const reply = JSON.stringify({ enabled: true, phonePaired: true, messages: [] })
+  on('state.get', (_, e) => ({ value: { value: state[e.key], version: 1 } }))
+  on('state.set', (_, e) => {
+    state[e.key] = e.value
+    return { value: { isSet: true, version: 1 } }
+  })
+  mock.env(on, { HOME })
+  const clock = mock.clock(on)
+  on('fs.exists', () => ({ value: true }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: [] }))
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', () => ({ value: {} }))
+  on('tool.register', () => ({ value: {} }))
+  on('process.run', (_, e) => {
+    if (e.argv[2] === 'activity') told.push(JSON.stringify(e))
+    return { value: { exitCode: 0, stdout: reply, stderr: '' } }
+  })
+  on('process.spawn', async function* (_, e) {
+    if (e.argv[2] === 'activity') told.push(JSON.stringify(e))
+    if (e.argv[2] === 'inbox') await new Promise(() => undefined)
+    yield { stream: 'stdout' as const, text: reply }
+    return { value: { code: 0, signal: null } }
+  })
+  on('session.start', () => ({ cwd: '/work' }))
+  await $.session.start({ cwd: '/work', isInteractive: false })
+  await clock.advance(5_000)
+  expect(told.at(-1)).toContain('background')
+  expect(told.at(-1)).toContain('Testleri çalıştırır')
+})
