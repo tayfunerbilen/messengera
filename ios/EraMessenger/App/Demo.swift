@@ -105,6 +105,7 @@ enum Demo {
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls
             if screen == "calls-empty" { m.store.update { s in s.removeCalls(Set(s.calls.map(\.id))) } }
+        case _ where screen.hasPrefix("info-project"): m.chat = site
         case "info", "info-tuning", "info-edit", "info-emoji", "info-crop", "info-pins", "info-photos", "info-calls", "info-files", "info-all-files":
             m.chat = site
             if screen != "info-files" { for id in ["m1", "m2", "m4"] { m.setPinned(true, message: id, in: site) } }

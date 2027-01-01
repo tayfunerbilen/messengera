@@ -289,6 +289,11 @@ actor DevPhone {
             guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
             try await send(.gitQuery(GitQuery(sessionId: s, path: c.name)))
             return [:]
+        case "files":
+            // "name" is a path, or nothing for all of them.
+            guard let s = c.sessionId else { throw EraFailure("sessionId is required") }
+            try await send(.fileQuery(FileQuery(sessionId: s, path: c.name)))
+            return [:]
         case "usage":
             try await send(.usageQuery)
             return [:]

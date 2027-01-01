@@ -78,7 +78,7 @@ struct ChatState: Codable, Equatable, Sendable {
         case .receipt(let r):
             if decisions[r.requestId]?.id == r.decisionId { decisions[r.requestId]?.receipt = r }
         case .hello, .callRing, .callSay, .callSpeech, .callHint, .callLive, .callShow, .callRequest, .callAnswer, .callUtterance, .callAudio, .callStats, .callEnd, .decision, .syncRequest, .chatChange, .activity, .chatUrgent,
-             .startOptions, .startState, .startQuery, .start, .startSettings, .openOnMac, .setPermissions, .stepPreview, .stepQuery, .stepDetail, .gitQuery, .gitReport,
+             .startOptions, .startState, .startQuery, .start, .startSettings, .openOnMac, .setPermissions, .stepPreview, .stepQuery, .stepDetail, .gitQuery, .gitReport, .fileQuery, .fileReport,
              .setTuning, .modelQuery, .modelOptions, .usageQuery, .usageReport: break
         }
     }

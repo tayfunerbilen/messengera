@@ -60,6 +60,9 @@ public actor Service {
     var link: (any PhoneLink)?
     /// Being read now, so that the same question is not answered twice at once.
     var readingGit: Set<GitQuery> = []
+    var readingFiles: Set<FileQuery> = []
+    /// What the phone opened, by file and when it was changed.
+    var sentFiles: [String: (at: Millis, file: Attachment)] = [:]
     /// Pictures behind steps that the relay has, so that a second tap does not send them again. By tool use.
     var stepPictures: [String: (at: Millis, pictures: [Attachment])] = [:]
     var channel: SecureChannel?
@@ -379,11 +382,12 @@ public actor Service {
         case .openOnMac(let r): openOnMac(r.sessionId)
         case .stepQuery(let q): tellStep(q)
         case .gitQuery(let q): tellGit(q)
+        case .fileQuery(let q): tellFiles(q)
         case .setTuning(let c): setTuning(c.tuning, of: c.sessionId)
         case .modelQuery: Task { await self.tellModels() }
         case .usageQuery: Task { await self.tellUsage() }
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .modelOptions, .usageReport: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .fileReport, .modelOptions, .usageReport: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         case .callShow(let s): phoneShows(s)

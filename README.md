@@ -29,6 +29,7 @@ Between calls, every session is a chat. You can read what Claude writes, look at
 - **Moves and changes it by voice.** Say "go to the settings" and the shown screen moves. Say "add a search field here" and Claude starts on it, and the new version appears in the same picture. Buttons that delete, pay, send, publish or sign in wait for your yes.
 - **Lets Claude use a simulator with one yes from your phone.** Other cards of the Claude app can only be answered at the Mac. For those your phone rings, and you can tell Claude to go on without them.
 - **Shows each session as a chat**, with text, photos, videos, files and voice messages. You also see what Claude is doing right now, the git changes of the project, and how much of your Claude plan is used.
+- **Shows the files of the project** as a folder tree: code in colours, Markdown to be read, pictures and PDFs. Files that hold passwords or keys stay on the Mac.
 - **Asks for more when more is at stake.** A design comment takes one tap. Deleting data takes Face ID on the screen, or a clear "yes" in a call after you have heard what will happen.
 - **Starts new sessions from the phone** in your projects or in a new folder, with the model, effort and permissions you choose.
 - **Speaks English and Turkish**, in the manner you choose: friendly, chatty, short and clear, or formal.

@@ -335,6 +335,9 @@ public enum Message: Sendable, Hashable {
     case gitQuery(GitQuery)
     /// The answer of the Mac.
     case gitReport(GitReport)
+    case fileQuery(FileQuery)
+    /// The answer of the Mac.
+    case fileReport(FileReport)
     // Both ways
     case startSettings(StartSettings)
     case chat(ChatMessage)
@@ -347,7 +350,7 @@ extension Message: Codable {
     private enum Kind: String, Codable {
         case snapshot, session, request, callRing, callSay, callSpeech, callHint, callLive, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, callShow, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
-        case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport,
+        case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport, fileQuery, fileReport,
              setTuning, modelQuery, modelOptions, usageQuery, usageReport
     }
 
@@ -395,6 +398,8 @@ extension Message: Codable {
         case .stepDetail: self = .stepDetail(try body(StepDetail.self))
         case .gitQuery: self = .gitQuery(try body(GitQuery.self))
         case .gitReport: self = .gitReport(try body(GitReport.self))
+        case .fileQuery: self = .fileQuery(try body(FileQuery.self))
+        case .fileReport: self = .fileReport(try body(FileReport.self))
         case .startSettings: self = .startSettings(try body(StartSettings.self))
         }
     }
@@ -445,6 +450,8 @@ extension Message: Codable {
         case .stepDetail(let b): try put(.stepDetail, b)
         case .gitQuery(let b): try put(.gitQuery, b)
         case .gitReport(let b): try put(.gitReport, b)
+        case .fileQuery(let b): try put(.fileQuery, b)
+        case .fileReport(let b): try put(.fileReport, b)
         case .startSettings(let b): try put(.startSettings, b)
         }
     }

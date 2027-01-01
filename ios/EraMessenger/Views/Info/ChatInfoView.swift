@@ -32,6 +32,7 @@ struct ChatInfoView: View {
                     .infoHeader()
                 }
                 if let git = thread.git { GitSection(git: git, session: session) }
+                Section { NavigationLink { ProjectFilesView(session: session) } label: { InfoLabel(title: "Project files", symbol: "folder") } }
                 TuningSection(thread: thread)
                 KeptSection(thread: thread, onOpen: open)
                 SoundSection(thread: thread)

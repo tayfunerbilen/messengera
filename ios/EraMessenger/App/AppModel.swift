@@ -302,6 +302,10 @@ final class AppModel {
             if stepDetails.count > 20 { stepDetails = [:] }
             stepDetails[d.toolUse] = d
         case .gitReport(let g): store.setGit(g.git, of: g.sessionId)
+        case .fileReport(let r):
+            // The trees are wanted again, the files hardly ever.
+            if fileReports.count > 20 { fileReports = fileReports.filter { $0.key.path == nil } }
+            fileReports[r.query] = r
         case .modelOptions(let o): models = o
         case .usageReport(let u): usage = u
         case .startOptions, .startState, .startSettings:
@@ -574,6 +578,15 @@ final class AppModel {
     func showDemoModels() { models = Demo.models }
     func showDemoUsage(_ u: UsageReport) { usage = u }
     #endif
+    /// What the Mac told about the files of a project, as long as the app runs.
+    private(set) var fileReports: [FileQuery: FileReport] = [:]
+    func forgetFile(_ q: FileQuery) { fileReports[q] = nil }
+    func askFiles(_ q: FileQuery) {
+        #if DEBUG
+        if !isLive { Task { fileReports[q] = await ProjectDemo.answer(q, images: images) }; return }
+        #endif
+        link.send(.fileQuery(q), ttl: 15)
+    }
     func askGit(_ q: GitQuery) { link.send(.gitQuery(q), ttl: 15) }
     func askStep(_ toolUse: String, in session: String) { link.send(.stepQuery(StepQuery(sessionId: session, toolUse: toolUse)), ttl: 15) }
 

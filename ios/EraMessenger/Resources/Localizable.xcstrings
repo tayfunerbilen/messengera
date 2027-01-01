@@ -1300,6 +1300,16 @@
         }
       }
     },
+    "Couldn't load the file" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosya yüklenemedi"
+          }
+        }
+      }
+    },
     "Couldn't make out what you said." : {
       "localizations" : {
         "tr" : {
@@ -1760,12 +1770,42 @@
         }
       }
     },
+    "Files with this name usually hold passwords or keys, so it isn't sent to your phone." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu adı taşıyan dosyalarda genelde şifre veya anahtar olur, bu yüzden telefonuna gönderilmez."
+          }
+        }
+      }
+    },
     "Find" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bul"
+          }
+        }
+      }
+    },
+    "Folder, closed" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klasör, kapalı"
+          }
+        }
+      }
+    },
+    "Folder, open" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klasör, açık"
           }
         }
       }
@@ -1956,6 +1996,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sözünü kes"
+          }
+        }
+      }
+    },
+    "It may have been moved or deleted." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taşınmış veya silinmiş olabilir."
           }
         }
       }
@@ -2440,6 +2490,16 @@
         }
       }
     },
+    "No files yet" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henüz dosya yok"
+          }
+        }
+      }
+    },
     "No internet" : {
       "localizations" : {
         "tr" : {
@@ -2476,6 +2536,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Artık cevap beklemiyor"
+          }
+        }
+      }
+    },
+    "No preview" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önizleme yok"
+          }
+        }
+      }
+    },
+    "No project folder" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proje klasörü yok"
           }
         }
       }
@@ -2760,6 +2840,16 @@
         }
       }
     },
+    "Passwords and keys in this file are hidden." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosyadaki şifreler ve anahtarlar gizlendi."
+          }
+        }
+      }
+    },
     "Paste" : {
       "localizations" : {
         "tr" : {
@@ -2978,6 +3068,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Proje"
+          }
+        }
+      }
+    },
+    "Project files" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proje dosyaları"
           }
         }
       }
@@ -3228,6 +3328,16 @@
         }
       }
     },
+    "Search files" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyalarda ara"
+          }
+        }
+      }
+    },
     "Search messages" : {
       "localizations" : {
         "tr" : {
@@ -3348,6 +3458,26 @@
         }
       }
     },
+    "Show preview" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önizlemeyi göster"
+          }
+        }
+      }
+    },
+    "Show source" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaynağı göster"
+          }
+        }
+      }
+    },
     "Shows the steps" : {
       "localizations" : {
         "tr" : {
@@ -3394,6 +3524,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Standart"
+          }
+        }
+      }
+    },
+    "Stays on your Mac" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac'inde kalıyor"
           }
         }
       }
@@ -3678,6 +3818,16 @@
         }
       }
     },
+    "This chat doesn't work in a project folder of its own, so its files aren't shown." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sohbet kendine ait bir proje klasöründe çalışmıyor, bu yüzden dosyaları gösterilmiyor."
+          }
+        }
+      }
+    },
     "This chat is no longer open." : {
       "localizations" : {
         "tr" : {
@@ -3768,12 +3918,52 @@
         }
       }
     },
+    "This file is empty." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosya boş."
+          }
+        }
+      }
+    },
+    "This file is gone" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosya artık yok"
+          }
+        }
+      }
+    },
+    "This file is too large" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu dosya çok büyük"
+          }
+        }
+      }
+    },
     "This folder no longer exists" : {
       "localizations" : {
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu klasör artık yok"
+          }
+        }
+      }
+    },
+    "This kind of file can't be shown here." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu tür dosyalar burada gösterilemiyor."
           }
         }
       }
@@ -3874,6 +4064,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yeniden dene"
+          }
+        }
+      }
+    },
+    "Try again in a moment." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Birazdan yeniden dene."
           }
         }
       }
@@ -4274,6 +4474,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Onayladın"
+          }
+        }
+      }
+    },
+    "You can open it on your Mac." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac'inde açabilirsin."
           }
         }
       }
