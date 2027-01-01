@@ -13,6 +13,8 @@ struct ActivityStore: Equatable, Sendable {
         var since: Millis?
         /// What is being done now.
         var group: StepGroup?
+        /// What goes on beside the conversation.
+        var tasks: [SessionTask] = []
         var heardAt: Millis
         fileprivate var endsAt: Millis
     }
@@ -52,7 +54,7 @@ struct ActivityStore: Equatable, Sendable {
         guard a.phase != .idle else { return live[a.sessionId] = nil }
         // The two clocks may differ; what counts is how long it lasted when it was sent.
         live[a.sessionId] = Live(phase: a.phase, text: a.text?.trimmed, cause: a.cause, until: a.until, since: min(now, a.since + now - a.at),
-                                 group: a.group, heardAt: now,
+                                 group: a.group, tasks: a.tasks ?? [], heardAt: now,
                                  endsAt: min(now + Self.life(of: a.phase), a.phase == .limited ? a.until ?? .max : .max))
     }
 

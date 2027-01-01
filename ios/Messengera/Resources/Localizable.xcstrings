@@ -392,6 +392,34 @@
         }
       }
     },
+    "%lld tasks in the background" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task in the background"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks in the background"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka planda %lld iş sürüyor"
+          }
+        }
+      }
+    },
     "%lld unread messages" : {
       "localizations" : {
         "en" : {
@@ -1906,6 +1934,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Adımları gizler"
+          }
+        }
+      }
+    },
+    "Hides the tasks" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan işlerini gizler"
           }
         }
       }
@@ -3534,6 +3572,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Adımları gösterir"
+          }
+        }
+      }
+    },
+    "Shows the tasks" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan işlerini gösterir"
           }
         }
       }

@@ -59,6 +59,8 @@ At the top, the picture, the name and the status stand in one piece of glass on 
 
 **The status** says only what is known. The three dots appear only while an answer is being written, and the new bubble takes their place. While Claude is working, one line below the last message says what it does. Until the connection stands and the Mac has told everything again it says "connecting…", and a status without news ends by itself.
 
+**What goes on in the background** has a list of its own below the last message, with the time each task has taken. After a turn it is open and has the mascot, because nothing else says why the ring still turns. While Claude works it is a single closed line without a mascot, below the steps. A tap on a task opens the sheet of the steps: the newest output first, the command below it, and both follow for as long as the sheet is open.
+
 **Ticks:** a clock, the message is still on the phone; one tick, it has left the phone; two ticks, it is on the Mac; two blue ticks, Claude has read it. Below a waiting message stands what it waits for. When Claude is in a long step, "Read it now" asks for confirmation and then interrupts that step. A message that could not be sent says why, and offers "Send again" only when that would help.
 
 **A question** is an ordinary incoming bubble with its buttons right below. Yes and no stand side by side, options one below the other; several questions are ticked like a poll and go out with a single "Send". Once it is answered the buttons disappear and the answer becomes the user's own bubble on the right. To say something else, the user writes in the message field.

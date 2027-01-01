@@ -22,6 +22,8 @@ struct ChatStatus: Equatable, Sendable {
     let since: Millis?
     /// What is being done now. Nil: nothing yet, or an older Mac or plugin does not say it.
     let group: StepGroup?
+    /// What Claude started and does not wait for.
+    let tasks: [SessionTask]
     /// `/callme off`, as far as the phone knows. Also without a connection: otherwise the message field would come and go with it.
     let isOff: Bool
 
@@ -49,6 +51,10 @@ struct ChatStatus: Equatable, Sendable {
         group = switch kind {
         case .writing, .working, .waitingForModel, .compacting, .waitingForYou, .waitingAtMac: live?.group
         default: nil
+        }
+        tasks = switch kind {
+        case .writing, .working, .waitingForModel, .compacting, .waitingForYou, .waitingAtMac, .limited, .stopped, .background: live?.tasks ?? []
+        default: []
         }
     }
 

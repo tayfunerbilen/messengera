@@ -14,14 +14,17 @@ enum StepDetails {
         guard UUID(uuidString: q.sessionId) != nil, q.toolUse.wholeMatch(of: /[A-Za-z0-9_\-]{8,100}/) != nil, let file = transcript(of: q.sessionId, in: projects),
               let (use, result, patch) = entries(q.toolUse, in: file) else { return out }
         let input = use["input"] as? [String: Any] ?? [:], tool = use["name"] as? String ?? ""
-        out.parts = parts(tool, input, result.map(text), isFailed: result?["is_error"] as? Bool ?? false, patch).filter { !$0.text.isEmpty || $0.language != "text" && StepDetails.isPicture($0.title) }.map { p in
-            var p = p
-            let safe = Redactor.redact(p.text)
-            p.text = safe.count > maxText ? String(safe.prefix(maxText)) + "\n\n" + tx("[… \(safe.count - maxText) more characters; all of it is on your Mac]", tr: "[… \(safe.count - maxText) karakter daha var; tamamı Mac'te]") : safe
-            return p
-        }
+        out.parts = parts(tool, input, result.map(text), isFailed: result?["is_error"] as? Bool ?? false, patch).filter { !$0.text.isEmpty || $0.language != "text" && StepDetails.isPicture($0.title) }.map(shown)
         out.isRunning = result == nil
         return out
+    }
+
+    /// Without secrets, and no longer than a phone can show.
+    static func shown(_ p: StepDetail.Part) -> StepDetail.Part {
+        var p = p
+        let safe = Redactor.redact(p.text)
+        p.text = safe.count > maxText ? String(safe.prefix(maxText)) + "\n\n" + tx("[… \(safe.count - maxText) more characters; all of it is on your Mac]", tr: "[… \(safe.count - maxText) karakter daha var; tamamı Mac'te]") : safe
+        return p
     }
 
     /// What Claude itself saw: the file may be gone or another one by now.
@@ -47,30 +50,41 @@ enum StepDetails {
 
     /// From the end to the beginning: the result stands behind the call. Nil: it is not there.
     static func entries(_ id: String, in path: String) -> (use: [String: Any], result: [String: Any]?, patch: [[String: Any]])? {
-        guard let file = FileHandle(forReadingAtPath: path), let size = try? file.seekToEnd() else { return nil }
+        var result: [String: Any]?, use: [String: Any]?, patch: [[String: Any]] = [], pieces = 0
+        search(id, in: path) { j, blocks in
+            use = use ?? blocks.first { $0["type"] as? String == "tool_use" && $0["id"] as? String == id }
+            if let found = blocks.first(where: { $0["type"] as? String == "tool_result" && $0["tool_use_id"] as? String == id }) {
+                result = found
+                patch = (j["toolUseResult"] as? [String: Any])?["structuredPatch"] as? [[String: Any]] ?? []
+            }
+            return use != nil && result != nil
+        } isEnough: {
+            // A call may be written once more behind its result. One that still runs has none.
+            if use != nil { pieces += 1 }
+            return pieces == 2
+        }
+        return use.map { ($0, result, patch) }
+    }
+
+    /// Entries of the conversation in which the word stands, the newest first, until one is taken. `isEnough` is asked after each piece of the file.
+    static func search(_ word: String, in path: String, _ take: (_ entry: [String: Any], _ blocks: [[String: Any]]) -> Bool, isEnough: () -> Bool = { false }) {
+        guard let file = FileHandle(forReadingAtPath: path), let size = try? file.seekToEnd() else { return }
         defer { try? file.close() }
-        let mark = Data(id.utf8)
-        var end = size, rest = Data(), result: [String: Any]?, use: [String: Any]?, patch: [[String: Any]] = [], pieces = 0
+        let mark = Data(word.utf8)
+        var end = size, rest = Data()
         while end > 0, size - end < farthest {
             let start = end > UInt64(chunk) ? end - UInt64(chunk) : 0
-            guard (try? file.seek(toOffset: start)) != nil, let data = try? file.read(upToCount: Int(end - start)) else { return nil }
+            guard (try? file.seek(toOffset: start)) != nil, let data = try? file.read(upToCount: Int(end - start)) else { return }
             var lines = (data + rest).split(separator: 10, omittingEmptySubsequences: true)
             end = start
             // The first one may have begun before this piece.
             rest = start > 0 && !lines.isEmpty ? Data(lines.removeFirst()) : Data()
             for line in lines.reversed() where line.range(of: mark) != nil {
                 guard let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any], let m = j["message"] as? [String: Any], let blocks = m["content"] as? [[String: Any]] else { continue }
-                use = use ?? blocks.first { $0["type"] as? String == "tool_use" && $0["id"] as? String == id }
-                if let found = blocks.first(where: { $0["type"] as? String == "tool_result" && $0["tool_use_id"] as? String == id }) {
-                    result = found
-                    patch = (j["toolUseResult"] as? [String: Any])?["structuredPatch"] as? [[String: Any]] ?? []
-                }
-                if let use, let result { return (use, result, patch) }
+                if take(j, blocks) { return }
             }
-            // A call may be written once more behind its result. One that still runs has none.
-            if use != nil { pieces += 1; if pieces == 2 { break } }
+            if isEnough() { return }
         }
-        return use.map { ($0, result, patch) }
     }
 
     private static func text(_ result: [String: Any]) -> String {
@@ -142,6 +156,12 @@ enum StepDetails {
 extension Service {
     func tellStep(_ q: StepQuery) {
         guard session(q.sessionId)?.info.isEnabled == true else { return }
+        // A call is always named like this, a task in the background never.
+        guard q.toolUse.hasPrefix("toolu_") else {
+            let isRunning = life[q.sessionId]?.doing?.tasks?.contains { $0.id == q.toolUse } ?? false
+            Task { self.post(.stepDetail(await Self.aside { TaskDetails.find(q, isRunning: isRunning) }), ttl: 60) }
+            return
+        }
         Task {
             // The file can be large.
             var (detail, found) = await Self.aside { (StepDetails.find(q), StepDetails.pictures(q)) }

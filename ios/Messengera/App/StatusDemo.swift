@@ -11,7 +11,7 @@ extension Demo {
         "writing": (.writing, nil, nil, 0), "steps": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "steps-few": (.working, tx("Thinking", tr: "Düşünüyor"), nil, 0), "steps-picture": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "steps-detail": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "steps-over": (.working, tx("Thinking", tr: "Düşünüyor"), nil, 0), "working": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırma"), nil, 4), "long": (.working, tx("Its helpers are working", tr: "Yardımcıları çalışıyor"), nil, 65),
         "model": (.waitingForModel, nil, nil, 1), "model-late": (.waitingForModel, nil, nil, 3), "compacting": (.compacting, nil, nil, 0), "question": (.waitingForYou, nil, nil, 0),
         "permission": (.waitingAtMac, nil, .permission, 0), "window": (.waitingAtMac, nil, .window, 0), "limit": (.limited, nil, nil, 0), "limit-unknown": (.limited, nil, nil, 0),
-        "stopped": (.stopped, nil, nil, 0), "background": (.background, nil, nil, 0), "idle": (.idle, nil, nil, 0),
+        "stopped": (.stopped, nil, nil, 0), "background": (.background, nil, nil, 0), "background-detail": (.background, nil, nil, 0), "steps-background": (.working, tx("Right now: Run the billing tests", tr: "Şu an: Fatura testlerini çalıştırır"), nil, 0), "idle": (.idle, nil, nil, 0),
     ]
     private static let failures: [String: ChatMessage.Failure] = ["off": .off, "expired": .expired, "file": .file, "unclear": .unclear, "large": .tooLarge, "refused": .refused]
 
@@ -81,7 +81,7 @@ extension Demo {
             act(id, "idle", in: m)
             m.store.receive(.chat(ChatMessage(sessionId: id, author: .agent, text: tx("Done. Refunds are now possible for 14 days.", tr: "Bitti. İade süresi artık 14 gün."))))
         } }
-        if name.hasPrefix("steps") { m.showDemoStep(); if let d = stepStill { m.showDemoPreview(d, "toolu_demo6") } }
+        if name.hasPrefix("steps") || name.hasPrefix("background") { m.showDemoStep(); if let d = stepStill { m.showDemoPreview(d, "toolu_demo6") } }
     }
 
     @MainActor static func act(_ id: String, _ name: String, in m: AppModel) {
@@ -89,9 +89,14 @@ extension Demo {
         let now = Millis.now
         revision += 1
         m.store.receive(.activity(SessionActivity(sessionId: id, phase: p.phase, text: p.text, cause: p.cause, until: name == "limit" ? now + 5_400_000 : nil, since: now - p.minutes * 60_000 - 1_000, at: now, rev: now + revision,
-                                                        group: name.hasPrefix("steps") ? StepGroup(id: "demo", sessionId: id, since: now - 150_000, steps: name == "steps-few" ? Array(steps.prefix(2)) : steps) : nil)))
+                                                        group: name.hasPrefix("steps") ? StepGroup(id: "demo", sessionId: id, since: now - 150_000, steps: name == "steps-few" ? Array(steps.prefix(2)) : steps) : nil, tasks: name.contains("background") ? tasks : nil)))
     }
     @MainActor private static var revision: Int64 = 0
+    private static var tasks: [SessionTask] {
+        [SessionTask(id: "bdemo0001", kind: .run, text: tx("Renders the film with music", tr: "Müzikli videoyu oluşturur"), since: .now - 408_000),
+         SessionTask(id: "ademo0001", kind: .agent, text: tx("Try the app with real taps", tr: "Uygulamayı gerçek dokunuşlarla dene"), now: tx("Editing a file menu.ts", tr: "Dosya düzenliyor menu.ts"), since: .now - 95_000)]
+    }
+    static let taskDetail = StepDetail(sessionId: id, toolUse: "bdemo0001", parts: [.init(title: tx("Latest output", tr: "Son çıktı"), text: tx("Scene 5 of 9 is ready\nScene 6 of 9 is ready\nDrawing scene 7, 63 %", tr: "9 sahneden 5'i hazır\n9 sahneden 6'sı hazır\n7. sahne çiziliyor, %63"), language: "text"), .init(title: tx("Command", tr: "Komut"), text: "npm run render -- --music", language: "bash")], isRunning: true)
     static let stepPicture = StepDetail(sessionId: id, toolUse: "toolu_demo6", parts: [.init(title: tx("~/Projects/billing-api/screen.png", tr: "~/Projeler/fatura-api/ekran.png"), text: "", language: "image",
         picture: Attachment(id: "00000000-0000-4000-e001-000000000001", number: 1, name: tx("screen.png", tr: "ekran.png"), mime: "image/png", size: 1, width: 720, height: 1280))])
     static let stepDetail = StepDetail(sessionId: id, toolUse: "toolu_demo5", parts: [.init(title: tx("~/Projects/billing-api/src/refund.ts", tr: "~/Projeler/fatura-api/src/iade.ts"), text: tx("  export function canRefund(days: number) {\n-   return days < 7\n+   // Required by law: 14 days\n+   return days <= 14\n  }", tr: "  export function iade(gun: number) {\n-   return gun < 7\n+   // Yasal süre 14 gün\n+   return gun <= 14\n  }"), language: "diff")])

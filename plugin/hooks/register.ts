@@ -171,8 +171,6 @@ let session: (Session & {
 let sessionState: SessionState['status'] = 'idle'
 /** What a window on the Mac waits for, once it has been open for a moment. */
 let macWaits: 'permission' | 'window' | undefined
-/** What goes on after the last turn, for example a build. */
-let inBackground: readonly { type: string }[] = []
 /** How the API ended the last turn. */
 let failure: { kind: string; until?: number } | undefined
 let limit: { until?: number; since: number; isOwed?: boolean } | undefined
@@ -382,7 +380,7 @@ async function stop($: EngineInterface) {
   stopListening()
   live.reporter.stop()
   limit = undefined
-  inBackground = []
+  live.tasks.clear()
   live.doing.end('limited', 'stopped', 'background')
   askedCalls.clear()
   worksInApp.clear()
@@ -819,15 +817,14 @@ function showWaiting() {
   else live.doing.end('waitingAtMac')
 }
 
-const isAgent = (task: { type: string }) => task.type === 'subagent'
-const runningAgents = async ($: EngineInterface) =>
-  (await $.agent.list().catch(() => [])).filter(agent => agent.status === 'running' || agent.status === 'waiting').map(() => ({ type: 'subagent' }))
+const runningAgents = async ($: EngineInterface) => (await $.agent.list().catch(() => [])).filter(agent => agent.status === 'running' || agent.status === 'waiting')
 
 /** The end of a command starts a turn. An agent can also end without one. */
 async function lookAtBackground($: EngineInterface) {
-  if (!inBackground.every(isAgent) || (await runningAgents($)).length > 0) return
-  inBackground = []
-  live.doing.end('background')
+  const running = await runningAgents($)
+  if (isTurnRunning) return
+  live.tasks.helpers(running)
+  if (live.tasks.isEmpty) live.doing.end('background')
 }
 
 /** After a reload in the middle of a turn. */
@@ -838,8 +835,10 @@ async function takeUpTurn($: EngineInterface) {
     isTurnRunning = true
     turnId = value
     live.turnStarted()
-  } else if ((await runningAgents($)).length > 0) {
-    inBackground = [{ type: 'subagent' }]
+  } else {
+    const running = await runningAgents($)
+    if (running.length === 0 || isTurnRunning) return
+    live.tasks.helpers(running)
     live.doing.begin('background')
   }
 }
@@ -849,7 +848,7 @@ function settleIdle() {
   session?.after(1_000, () => {
     if (sessionState !== 'idle') return
     isTurnRunning = false
-    if (inBackground.length > 0 && inBackground.every(isAgent)) session?.lookAtBackground()
+    if (!live.tasks.isEmpty) session?.lookAtBackground()
     if (live.doing.has('working')) void live.turnEnded(held !== '', () => !isTurnRunning)
   })
   lookForOrphans()
@@ -969,7 +968,7 @@ function sayHowItEnded(e: TurnCompleteInput, isOwnAbort: boolean, hasEnd: boolea
   session?.after(1_500, () => {
     if (isTurnRunning || turn !== turnCount) return
     const line = {
-      answer: hasEnd || e.answer.trim() || inBackground.length > 0 ? undefined : finished(),
+      answer: hasEnd || e.answer.trim() || !live.tasks.isEmpty ? undefined : finished(),
       aborted: isOwnAbort ? undefined : stoppedOnMac(),
       refusal: refused(),
       error: failedNote(failure?.kind ?? 'unknown', failure?.until),
@@ -1101,6 +1100,11 @@ const argumentsOf = (e: object): Record<string, unknown> => Object.fromEntries(O
 
 /** The types lose `e` in a hook with this much in it. */
 const agentOf = (e: object) => (e as { agentId?: string }).agentId
+
+function noteTask(call: ToolCall, answer: ToolCallResult): ToolCallResult {
+  live.tasks.called(call.tool, call.input, answer.result)
+  return answer
+}
 
 /** People know a simulator by its name, not by its number. */
 async function withDeviceName($: EngineInterface, card: Card): Promise<Card> {
@@ -1376,8 +1380,9 @@ export const register: Register = on => {
     const call: ToolCall = { id: e.tool_use_id, tool: e.tool, input: argumentsOf(e), isMain, agentId: e.agentId, leave }
     if (tools !== undefined) toolCalls.set(call.id, call)
     if (isMain) live.callBegan(call.id, call.tool)
+    else live.tasks.does(e.agentId!, call.tool, call.input)
     try {
-      return await Promise.race([next(e), left])
+      return await Promise.race([next(e), left]).then(isMain ? answer => noteTask(call, answer) : undefined)
     } finally {
       endRing(call)
       toolCalls.delete(call.id)
@@ -1744,6 +1749,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind === 'task-notification') live.tasks.heard(e.text)
     if (e.isMeta || !['composer', 'bridge', 'sdk'].includes(e.origin.kind)) return next(e)
     for (const call of openCalls.values()) if (call.isMain) call.endHere(TYPED_INSTEAD)
     if (e.origin.kind === 'composer') openAgentDialogsHere()
@@ -1793,7 +1799,6 @@ export const register: Register = on => {
     turnId = e.turnId
     turnCount += 1
     failure = undefined
-    inBackground = []
     live.turnStarted()
     // Before anything of the new turn: the older question must not appear below the newer answer.
     releaseHeld($)
@@ -1866,8 +1871,8 @@ export const register: Register = on => {
     sendWritten($, [])
     if (last) session?.send([{ ...last, isLast: isAnswer }])
     if (isReply && tools !== undefined) sayHowItEnded(e, ownAbort === e.turnId, isRepeated || Boolean(rest))
-    if (!isAnswer && tools !== undefined) inBackground = await runningAgents($)
-    if (inBackground.length > 0) live.doing.begin('background')
+    if (!isAnswer && tools !== undefined) live.tasks.helpers(await runningAgents($))
+    if (!live.tasks.isEmpty) live.doing.begin('background')
     void live.turnEnded(held !== '', () => !isTurnRunning)
     if (isAnswer && (await isOn($))) {
       const ended: EndedTurn = { turn: turnCount, answer: e.answer, isAsked: isRepeated, ...(isReply && { held }), ...(last && { last }) }
@@ -1884,8 +1889,9 @@ export const register: Register = on => {
   })
 
   on('classic.Stop', async ($, e, next) => {
-    inBackground = (e.background_tasks ?? []).filter(task => task.status === 'running')
-    if (inBackground.length > 0 && !isTurnRunning) live.doing.begin('background')
+    live.tasks.listed(e.background_tasks ?? [])
+    if (live.tasks.isEmpty) live.doing.end('background')
+    else if (!isTurnRunning) live.doing.begin('background')
     return next(e)
   })
 

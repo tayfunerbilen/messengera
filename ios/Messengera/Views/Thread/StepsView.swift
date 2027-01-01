@@ -117,6 +117,100 @@ struct WorkLine: View {
     }
 }
 
+/// What goes on beside the conversation: a build, a film that is drawn, helpers. After the turn nothing else says why Claude still works.
+struct TasksView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// What the user did with it.
+    @State private var choice: Bool?
+    let tasks: [SessionTask]
+    let thread: ThreadModel
+
+    private var isAlone: Bool { thread.status.kind == .background }
+    private var isOpen: Bool { choice ?? isAlone }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            Button { withAnimation(Motion.settle(reduceMotion)) { choice = !isOpen } } label: { header }
+                .buttonStyle(.plain)
+                .accessibilityHint(isOpen ? "Hides the tasks" : "Shows the tasks")
+            if isOpen {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(tasks) { task in
+                        Button { thread.shownStep = ActivityStep(task) } label: { TaskRow(task: task) }
+                            .buttonStyle(.plain)
+                            .overlay(alignment: .top) { if task.id != tasks.first?.id { Color.hairline.frame(height: 0.5) } }
+                            .transition(.opacity)
+                    }
+                }
+                .background(Color.card)
+                .clipShape(.rect(cornerRadius: 14, style: .continuous))
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if DEBUG
+        .onAppear { if Demo.screen == "state-background-detail" { thread.shownStep = tasks.first.map { ActivityStep($0) } } }
+        #endif
+    }
+
+    private var header: some View {
+        HStack(spacing: Space.m) {
+            // One of them on the screen is enough.
+            if isAlone { Mascot(mood: .working, size: MascotSize.line) } else { Image(systemName: "square.stack.3d.up").font(.footnote).foregroundStyle(Color.meta).accessibilityHidden(true) }
+            Text("\(tasks.count) tasks in the background").font(.footnote.weight(.medium)).foregroundStyle(Color(.label)).lineLimit(1).contentTransition(.numericText())
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Color.meta)
+                .rotationEffect(.degrees(isOpen ? 0 : -90)).accessibilityHidden(true)
+        }
+        .padding(.horizontal, Space.s)
+        .frame(minHeight: 32)
+        .contentShape(.rect)
+    }
+}
+
+private struct TaskRow: View {
+    let task: SessionTask
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            Image(systemName: symbol).font(.footnote).foregroundStyle(Color.accentText).frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: task.text).font(.footnote).foregroundStyle(Color(.label)).lineLimit(2)
+                if let now = task.now { Text(verbatim: now).font(.caption).foregroundStyle(Color.meta).lineLimit(1).contentTransition(.opacity) }
+            }
+            Spacer(minLength: 0)
+            if let since = task.since {
+                TimelineView(.periodic(from: since.date, by: 1)) { c in
+                    Text(verbatim: StepsView.time(from: since.date, to: c.date)).font(.caption.monospacedDigit()).foregroundStyle(Color.meta)
+                }
+                .fixedSize()
+                .accessibilityHidden(true)
+            }
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Color.meta).accessibilityHidden(true)
+        }
+        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
+        .frame(minHeight: 38)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch task.kind {
+        case .run: "terminal"
+        case .agent: "person"
+        case .workflow: "person.2"
+        case .watch: "eye"
+        case .other: "gearshape"
+        }
+    }
+}
+
+extension ActivityStep {
+    /// So that what stands behind it opens like a step.
+    init(_ task: SessionTask) { self.init(id: 0, kind: .other, text: task.text, isDone: false, toolUse: task.id) }
+    /// A call is always named like this, a task in the background never.
+    var isTask: Bool { toolUse.map { !$0.hasPrefix("toolu_") } ?? false }
+}
+
 private struct StepRow: View {
     @Environment(AppModel.self) private var model
     let step: ActivityStep

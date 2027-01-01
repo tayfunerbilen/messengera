@@ -197,6 +197,8 @@ final class ThreadModel: Identifiable {
     fileprivate(set) var line: String?
     /// The steps that go on now; the line is their title then.
     fileprivate(set) var group: StepGroup?
+    /// What goes on beside the conversation.
+    fileprivate(set) var tasks: [SessionTask] = []
     /// The newest steps, whether they go on or not.
     fileprivate(set) var newestGroup: String?
     /// The user looks at what stands behind it.
@@ -552,6 +554,7 @@ final class ChatStore {
         if t.foot.line != t.line { t.line = t.foot.line }
         if t.foot.waiting != t.waiting { t.waiting = t.foot.waiting }
         if t.group != t.status.group { t.group = t.status.group }
+        if t.tasks != t.status.tasks { t.tasks = t.status.tasks }
         return next
     }
 

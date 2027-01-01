@@ -55,6 +55,8 @@ If Claude is waiting for your answer, the change you ask for becomes that answer
 
 **What you write** reaches the session as your message. If Claude is working, it reads it at its next step. Two blue ticks mean that Claude has read it.
 
+**What runs in the background** stands below the last message for as long as it goes on: a build, a film that is being made, helpers. You see what it is and how long it has been running, and a tap shows its latest output, or what a helper has done so far.
+
 **Photos, videos and voice messages** work as well. A video is shrunk to 14 MB (15 minutes at most), and Claude sees it as a series of frames. Files that Claude sends open in the chat.
 
 **A new chat from the phone:** tap "+", choose a project, and write or say the first message. You see the folders in which you have already used Claude Code, and you can make a new one. If you have several Claude accounts open, you also choose one.

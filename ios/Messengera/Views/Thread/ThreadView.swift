@@ -29,7 +29,12 @@ private struct ShownStep: ViewModifier {
     }
 
     /// It may have ended meanwhile.
-    private func now(_ step: ActivityStep) -> ActivityStep { thread.group?.steps.first { $0.toolUse == step.toolUse } ?? step }
+    private func now(_ step: ActivityStep) -> ActivityStep {
+        guard step.isTask else { return thread.group?.steps.first { $0.toolUse == step.toolUse } ?? step }
+        var step = step
+        step.isDone = !thread.tasks.contains { $0.id == step.toolUse }
+        return step
+    }
 }
 
 /// The composer below the messages, and the large microphone over both. Inside the bar it would blur the messages behind it.

@@ -178,7 +178,7 @@ A `chat` is inserted or replaced by its id, and stands where its `createdAt` put
   - A text of more than 60 kB comes as `file` instead of `text`. The Mac only reads.
 - **`chatUrgent`** `{sessionId, messageId}`, phone to Mac, ttl 120 s: read this waiting message before the present step is over. It approves nothing, and it is ignored unless the message waits.
 
-**What a session does now** is the message `activity` `{sessionId, phase, text?, cause?, until?, since, at, rev, group?}`, Mac to phone, ttl 60 s:
+**What a session does now** is the message `activity` `{sessionId, phase, text?, cause?, until?, since, at, rev, group?, tasks?}`, Mac to phone, ttl 60 s:
 
 | `phase` | Meaning |
 |---|---|
@@ -202,6 +202,7 @@ A `chat` is inserted or replaced by its id, and stands where its `createdAt` put
 **What Claude has done** stays in the chat as groups of steps. A `StepGroup` is `{id, sessionId, after?, since, until?, steps}`: everything between two texts of Claude. `after` is the message above it. A step is `{id, kind, text, object?, isDone, toolUse?}` with `kind` `read`, `edit`, `run`, `search`, `web`, `agent`, `plan` or `other` (also for an unknown one). The Mac takes the last 60 steps of a group, and what `Redactor` would change is left out.
 - `activity.group` is the group that still goes on. One that is over comes as the message `steps`, Mac to phone, and the phone keeps it.
 - `stepQuery` `{sessionId, toolUse}`, phone to Mac, ttl 15 s: the user tapped a step. The answer is `stepDetail` `{sessionId, toolUse, parts, isRunning?}`, ttl 60 s. A part is `{title, text, language, picture?}`. The Mac looks it up in the record that Claude Code keeps, blacks out secrets and cuts a text after 40,000 characters. Empty `parts`: it was not found.
+- `activity.tasks` is what Claude started and does not wait for, in every phase but `idle`, 20 at most: `{id, kind, text, now?, since?}` with `kind` `run`, `agent`, `workflow`, `watch` or `other`. `now` is what a helper is doing. A `stepQuery` with the `id` of a task in place of `toolUse` (a call always begins with `toolu_`, a task never does) is answered with the last 200 lines of its output and its command, with the last 40 steps of a helper, or with the helpers of a workflow and who of them is done. The phone asks again every 4 s while the user looks.
 - `stepPreview` `{sessionId, toolUse, data}`, Mac to phone, once: a small JPEG of a picture that Claude has read.
 
 **Whether a session can be reached:** `SessionInfo.absence?` `{reason, since}`; missing while it can, or when the Mac is older.
@@ -429,7 +430,7 @@ Plugin commands read one JSON object from stdin and print one JSON object. Exit 
 | Command | Input | Output |
 |---|---|---|
 | `era plugin session` (answers `{enabled, phonePaired, language}`) | `{sessionId, cwd, name?, enabled, online, working?, endReason?}`. `endReason` comes with `online: false`: `closed` cancels all open requests of the session, `reload` changes nothing as long as the plugin is back within 15 s. `working` is for a service that does not know `activity`: a turn is running | `{enabled, phonePaired}` |
-| `era plugin activity` | `{sessionId, cwd, phase, text?, tool?, cause?, until?, since, groups?}` as in section 5; `groups` are the groups of steps, `steps` with `stepsSince` the same from a plugin before 0.10; `tool` names the tool behind `text`. Changes nothing but the activity. To be sent on a change, at most every 1.5 s, until the service has taken it, and again every 60 s while not `idle`: after 150 s without it the state ends. A `text` that `Redactor` would change is replaced by a general one for the tool | `{}`; an error for an unknown session, and from a service that does not know the command |
+| `era plugin activity` | `{sessionId, cwd, phase, text?, tool?, cause?, until?, since, groups?, tasks?}` as in section 5; `groups` are the groups of steps, `steps` with `stepsSince` the same from a plugin before 0.10; `tool` names the tool behind `text`. Changes nothing but the activity. To be sent on a change, at most every 1.5 s, until the service has taken it, and again every 60 s while not `idle`: after 150 s without it the state ends. A `text` that `Redactor` would change is replaced by a general one for the tool | `{}`; an error for an unknown session, and from a service that does not know the command |
 | `era plugin request` | `{sessionId, cwd, kind, title?, summary?, prompt?, detail?, newDetail?, toolName?, toolInput?, choices?, questions?, images?: [path], risk?, yesLabel?, requestId?, live?}`. `live`: the call is about something to look at live. The picture starts once the user has answered; an error when the session has named no simulator that runs and no page that answers. `requestId`: chosen by the caller; the same one again makes no second request | `{requestId}` |
 | `era plugin wait` | `{requestId, timeoutMs}` (at most 540000) | `{status:"waiting"}` or `{status:"decided", outcome}` or `{status:"expired"|"cancelled"|"resolvedLocally"}` |
 | `era plugin cancel` | `{requestId}` or `{sessionId}`, plus `reason: "resolvedLocally"|"cancelled"`, `by?: "chat"` (a chat message from the phone was the answer) | `{}` |

@@ -26,6 +26,7 @@ struct Life: Sendable {
         var until: Millis?
         var since: Millis
         var group: StepGroup?
+        var tasks: [SessionTask]?
     }
     /// Nil: idle, or nothing is known.
     var doing: Doing?
@@ -85,6 +86,7 @@ struct ActivityInput: Decodable {
     var until, since: Millis?
     var pid: Int32?
     var groups: [Group]?
+    var tasks: [SessionTask]?
     /// Plugins before 0.10 tell all steps of the turn as one.
     var steps: [ActivityStep]?
     var stepsSince: Millis?
@@ -131,7 +133,7 @@ extension Service {
         defer { keepBrief(i.sessionId) }
         setDoing(i.sessionId, Life.Doing(phase: i.phase, text: i.phase == .working ? ActivityText.clean(i.text, tool: i.tool) : nil, cause: i.phase == .waitingAtMac ? i.cause : nil,
                                          until: i.phase == .limited ? i.until : nil, since: min(i.since ?? now, now),
-                                         group: i.phase.isBusy ? groups.last { $0.until == nil } : nil))
+                                         group: i.phase.isBusy ? groups.last { $0.until == nil } : nil, tasks: ActivityText.clean(i.tasks, now: now)))
     }
 
     /// An older plugin has one list for a whole turn. What goes on now belongs below everything that Claude has written in it so far.
@@ -189,7 +191,7 @@ extension Service {
 
     /// The window of macOS stands above what the plugin knows, but not above a question the user can answer on the phone.
     func shown(_ id: String) -> Life.Doing {
-        if isHeldByWindow(id) { return Life.Doing(phase: .waitingAtMac, cause: .permission, since: window.firstSeenAt ?? now) }
+        if isHeldByWindow(id) { return Life.Doing(phase: .waitingAtMac, cause: .permission, since: window.firstSeenAt ?? now, tasks: life[id]?.doing?.tasks) }
         return life[id]?.doing ?? Life.Doing(phase: .idle, since: life[id]?.changedAt ?? now)
     }
 
@@ -208,7 +210,7 @@ extension Service {
 
     private func activity(_ id: String, _ d: Life.Doing) -> SessionActivity {
         lastRev = max(lastRev + 1, now)
-        return SessionActivity(sessionId: id, phase: d.phase, text: d.text, cause: d.cause, until: d.until, since: d.since, at: now, rev: lastRev, group: d.group)
+        return SessionActivity(sessionId: id, phase: d.phase, text: d.text, cause: d.cause, until: d.until, since: d.since, at: now, rev: lastRev, group: d.group, tasks: d.tasks)
     }
 
     /// The session as the phone gets it. What passes must not wait at the relay for a phone that is away.

@@ -20,6 +20,30 @@ private func status(_ s: SessionInfo? = session(), _ a: SessionActivity? = nil, 
 /// Half past ten in the morning of the day after.
 private let limitEnd = Millis(Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: now.date)!.timeIntervalSince1970 * 1000)
 
+@Suite struct TasksBesideTheChatTests {
+    private func told(_ phase: SessionActivity.Phase, _ session: SessionInfo = session()) -> [String] {
+        var a = activity(phase)
+        a.tasks = [SessionTask(id: "b1", kind: .run, text: "Video oluşturur", since: now)]
+        return status(session, a).tasks.map(\.text)
+    }
+
+    @Test func standThereForAsLongAsTheyGoOn() {
+        #expect(told(.background) == ["Video oluşturur"] && told(.working) == ["Video oluşturur"] && told(.waitingForYou) == ["Video oluşturur"])
+        #expect(told(.idle).isEmpty && told(.background, session(online: false, .closed)).isEmpty)
+        #expect(status(session(), activity(.background)).tasks.isEmpty)
+    }
+
+    @Test func openLikeAStepButAreNone() {
+        #expect(ActivityStep(SessionTask(id: "b1", kind: .run, text: "x")).isTask)
+        #expect(!ActivityStep(id: 1, kind: .run, text: "x", isDone: false, toolUse: "toolu_1").isTask && !ActivityStep(id: 1, kind: .run, text: "x", isDone: false).isTask)
+    }
+
+    @Test func aKindOfTomorrowIsReadToo() throws {
+        let t = try JSONDecoder().decode(SessionTask.self, from: Data(#"{"id":"x1","kind":"dream","text":"x"}"#.utf8))
+        #expect(t.kind == .other && t.since == nil)
+    }
+}
+
 /// SPEC 3.1 and 3.2, row by row.
 @Suite struct ChatStatusTests {
     struct Row: Sendable, CustomTestStringConvertible {

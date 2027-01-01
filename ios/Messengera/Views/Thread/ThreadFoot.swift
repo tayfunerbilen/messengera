@@ -12,13 +12,15 @@ struct ThreadFoot: View {
             if let line = thread.line, thread.group == nil {
                 Group { if case .working = thread.status.kind { WorkLine(text: ChatStatus.withoutNow(line)) } else { FootText(text: line).id(line) } }.transition(.opacity).padding(.top, Space.l)
             }
+            if !thread.tasks.isEmpty { TasksView(tasks: thread.tasks, thread: thread).transition(.opacity).padding(.top, Space.l) }
             if let waiting = thread.waiting {
-                WaitingRow(waiting: waiting, session: thread.id).transition(.opacity).padding(.top, thread.line == nil ? Space.l : Space.s)
+                WaitingRow(waiting: waiting, session: thread.id).transition(.opacity).padding(.top, thread.line == nil || !thread.tasks.isEmpty ? Space.l : Space.s)
             }
         }
         .animation(Motion.settle(reduceMotion), value: thread.showsDots)
         .animation(reduceMotion ? nil : .fade, value: thread.line)
         .animation(reduceMotion ? nil : .fade, value: thread.waiting)
+        .animation(Motion.settle(reduceMotion), value: thread.tasks.map(\.id))
     }
 }
 

@@ -21,7 +21,7 @@ struct StepSheet: View {
                             ForEach(Array(detail.parts.enumerated()), id: \.offset) { _, part in
                                 if let picture = part.picture { StepPicture(title: part.title, picture: picture, session: session) } else { StepPart(part: part, file: file) }
                             }
-                            if detail.isRunning == true { Text("This step is still running.").font(.footnote).foregroundStyle(Color.meta) }
+                            if detail.isRunning == true, !step.isTask { Text("This step is still running.").font(.footnote).foregroundStyle(Color.meta) }
                         }
                         .padding(Space.xl)
                     }
@@ -55,9 +55,21 @@ struct StepSheet: View {
             try? await Task.sleep(for: .seconds(12))
             if !Task.isCancelled { isLate = true }
         }
+        .task(id: step.isDone) { await follow() }
     }
 
     private func ask() { isLate = false }
+
+    /// What goes on in the background is followed for as long as somebody looks.
+    private func follow() async {
+        guard step.isTask, let id = step.toolUse else { return }
+        // Its last lines come with its end.
+        if step.isDone { return model.askStep(id, in: session) }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled, model.link.isMacReachable { model.askStep(id, in: session) }
+        }
+    }
 }
 
 /// What Claude looked at. A tap opens it on the whole screen.

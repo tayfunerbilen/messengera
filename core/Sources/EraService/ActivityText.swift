@@ -21,12 +21,24 @@ enum ActivityText {
         guard let steps, !steps.isEmpty else { return nil }
         return steps.suffix(60).map { step in
             var s = step
-            func safe(_ t: String) -> String? { Redactor.redact(t) == t ? RequestTexts.cut(t, maxLength) : nil }
             s.text = safe(s.text) ?? general("")
             s.object = s.object.flatMap(safe)
             return s
         }
     }
+
+    static func clean(_ tasks: [SessionTask]?, now: Millis) -> [SessionTask]? {
+        guard let tasks, !tasks.isEmpty else { return nil }
+        return tasks.suffix(20).map { task in
+            var t = task
+            t.text = safe(t.text) ?? tx("Background task", tr: "Arka plan işi")
+            t.now = t.now.flatMap(safe)
+            t.since = t.since.map { min($0, now) }
+            return t
+        }
+    }
+
+    private static func safe(_ t: String) -> String? { Redactor.redact(t) == t ? RequestTexts.cut(t, maxLength) : nil }
 
     /// As the voice of a call says it. Nil: it would tell nothing.
     static func spoken(_ text: String?) -> String? {

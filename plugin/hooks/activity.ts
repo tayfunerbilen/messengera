@@ -1,4 +1,5 @@
 import { language, tx } from './language'
+import type { Task } from './tasks'
 
 /** What the session does now. Only `writing` shows the three dots on the phone. */
 export type Phase =
@@ -30,7 +31,7 @@ export type Step = { id: number; kind: 'read' | 'edit' | 'run' | 'search' | 'web
 /** What was done between two texts of Claude. `after`: the bubble above it; without one its time tells the place. No `until`: it still goes on. */
 export type StepGroup = { id: string; after?: string; since: number; until?: number; steps: readonly Step[] }
 
-export type Activity = Details & { phase: Phase; since: number; groups?: readonly StepGroup[] }
+export type Activity = Details & { phase: Phase; since: number; groups?: readonly StepGroup[]; tasks?: readonly Task[] }
 
 /** Of several that fit, the first one is shown. */
 const RANK: readonly Phase[] = ['waitingForYou', 'waitingAtMac', 'compacting', 'writing', 'waitingForModel', 'working', 'limited', 'stopped', 'background']
@@ -193,7 +194,7 @@ const STEPS: readonly [tool: RegExp, kind: Step['kind'], now: string, done: stri
 /** The phone shows a call and the files that were sent in ways of their own. */
 const isOwn = (tool: string) => tool.startsWith('mcp__callme__') && !SIMULATOR.test(tool)
 
-function clean(value: unknown): string | undefined {
+export function clean(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const line = value.replace(/\s+/g, ' ').trim()
   if (!line || KEY.test(line.replace(/[-_.]/g, ' '))) return undefined

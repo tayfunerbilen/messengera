@@ -3,7 +3,7 @@ import type { TurnStepChunk } from 'claude-code'
 import { activityText, Doing, isDescribed, stepOf, thinking, type Activity, type Step, type StepGroup } from './activity'
 import { newId } from './era'
 import { Reporter, type After } from './reporter'
-
+import { Tasks } from './tasks'
 
 /** Without any sign of the model for so long, nothing is being written. */
 const SILENCE_MS = 20_000
@@ -22,6 +22,7 @@ type Tracked = { step: Step; tool: string; input: unknown }
 export class Live {
   readonly doing: Doing
   readonly reporter: Reporter
+  readonly tasks: Tasks
   private after: After | undefined
   isInStep = false
   private lastSign = 0
@@ -47,13 +48,15 @@ export class Live {
     read: (doing: Doing) => Activity = doing => doing.now(),
   ) {
     this.doing = new Doing(() => this.lookSoon(), clock)
+    this.tasks = new Tasks(() => this.lookSoon(), clock)
     this.reporter = new Reporter(() => this.withSteps(read(this.doing)), send, clock)
   }
 
   private withSteps(activity: Activity): Activity {
     const open = this.group && { ...this.group, steps: this.steps.map(({ step }) => step) }
     const groups = open ? [...this.closed, open] : this.closed
-    return groups.length > 0 ? { ...activity, groups } : activity
+    const { list } = this.tasks
+    return { ...activity, ...(groups.length > 0 && { groups }), ...(list.length > 0 && activity.phase !== 'idle' && { tasks: list }) }
   }
 
   /** Words went to the phone: what comes now belongs below them. */
@@ -84,6 +87,7 @@ export class Live {
   /** Timers belong to the session: those of a hook die with an Esc. */
   bind(after: After) {
     this.after = after
+    this.tasks.bind(after)
   }
 
   turnStarted() {

@@ -58,11 +58,32 @@ public struct SessionActivity: Codable, Sendable, Hashable {
 
     /// What is being done now, since Claude's last words. Nil: nothing yet, or an older plugin does not say it.
     public var group: StepGroup?
+    /// What Claude started and does not wait for, in every phase but `idle`. Nil: nothing, or an older plugin does not say it.
+    public var tasks: [SessionTask]?
 
-    public init(sessionId: String, phase: Phase, text: String? = nil, cause: Cause? = nil, until: Millis? = nil, since: Millis, at: Millis = .now, rev: Int64, group: StepGroup? = nil) {
-        self.group = group
+    public init(sessionId: String, phase: Phase, text: String? = nil, cause: Cause? = nil, until: Millis? = nil, since: Millis, at: Millis = .now, rev: Int64, group: StepGroup? = nil, tasks: [SessionTask]? = nil) {
+        self.group = group; self.tasks = tasks
         self.sessionId = sessionId; self.phase = phase; self.text = text; self.cause = cause
         self.until = until; self.since = since; self.at = at; self.rev = rev
+    }
+}
+
+/// A command, a helper or a whole workflow that goes on beside the conversation. Only for the chat itself, as a step is.
+public struct SessionTask: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: String, Codable, Sendable {
+        case run, agent, workflow, watch, other
+        public init(from decoder: any Decoder) throws { self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other }
+    }
+    /// A `stepQuery` takes it in the place of `toolUse`.
+    public var id: String
+    public var kind: Kind
+    public var text: String
+    /// What a helper is doing.
+    public var now: String?
+    /// Nil: it began before the plugin looked.
+    public var since: Millis?
+    public init(id: String, kind: Kind, text: String, now: String? = nil, since: Millis? = nil) {
+        self.id = id; self.kind = kind; self.text = text; self.now = now; self.since = since
     }
 }
 
