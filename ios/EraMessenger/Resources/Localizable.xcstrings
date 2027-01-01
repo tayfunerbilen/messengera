@@ -1190,6 +1190,16 @@
         }
       }
     },
+    "Contents" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İçindekiler"
+          }
+        }
+      }
+    },
     "Conversation" : {
       "localizations" : {
         "tr" : {
@@ -2496,6 +2506,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yok"
+          }
+        }
+      }
+    },
+    "Not done" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamamlanmadı"
           }
         }
       }

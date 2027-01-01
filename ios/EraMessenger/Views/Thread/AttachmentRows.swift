@@ -97,6 +97,7 @@ struct FileRow: View {
     var footer: BubbleFooter?
     @State private var fetch = FileFetch()
     @State private var opened: URL?
+    @State private var document: MarkdownDocument?
 
     var body: some View {
         Button { Task { await tapped() } } label: {
@@ -114,7 +115,8 @@ struct FileRow: View {
         .buttonStyle(.plain)
         .task { _ = try? await fetch.load(file, from: model.images) }
         .quickLookPreview($opened)
-        .onChange(of: model.chatRequests) { opened = nil }
+        .sheet(item: $document) { MarkdownSheet(document: $0) }
+        .onChange(of: model.chatRequests) { opened = nil; document = nil }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("File, \(file.title)"))
         .accessibilityValue(Text(verbatim: line))
@@ -139,7 +141,8 @@ struct FileRow: View {
     }
 
     private func tapped() async {
-        guard fetch.failure == nil || fetch.failure == .offline, (try? await fetch.load(file, from: model.images)) != nil else { return }
-        opened = try? await model.images.file(file)
+        guard fetch.failure == nil || fetch.failure == .offline, let data = try? await fetch.load(file, from: model.images) else { return }
+        document = await MarkdownDocument.read(file, data)
+        if document == nil { opened = try? await model.images.file(file) }
     }
 }

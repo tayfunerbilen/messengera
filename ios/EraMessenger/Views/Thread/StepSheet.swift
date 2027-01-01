@@ -102,17 +102,23 @@ private struct StepPart: View {
     let part: StepDetail.Part
     /// Its ending.
     let file: String
+    @State private var blocks: [MarkdownBlock]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             if !part.title.isEmpty { Text(verbatim: part.title).font(.footnote).foregroundStyle(Color.meta).textSelection(.enabled) }
-            code
-                .font(.command)
-                .textSelection(.enabled)
-                .padding(.vertical, Space.l)
-                .background(Color.card)
-                .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            if let blocks { MarkdownText(blocks: blocks).padding(.top, Space.m) } else { source }
         }
+        .task(id: part) { if MarkdownBlock.isMarkdown(part.language) { blocks = await MarkdownBlock.read(part.text) } }
+    }
+
+    private var source: some View {
+        code
+            .font(.command)
+            .textSelection(.enabled)
+            .padding(.vertical, Space.l)
+            .background(Color.card)
+            .clipShape(.rect(cornerRadius: 14, style: .continuous))
     }
 
     @ViewBuilder private var code: some View {

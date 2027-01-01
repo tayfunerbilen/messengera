@@ -65,7 +65,7 @@ At the top, the picture, the name and the status stand in one piece of glass on 
 
 - **A video** stands in the grid with a play symbol and its length, opens in the same full screen as the photos and starts at once. While it plays, the controls withdraw after three seconds; they come back with a tap or when it stops. The controls are our own, because those of the system bring a second close button. It has sound in silent mode too, and it stops when the user goes to another page, closes it or gets a call. When the phone is turned on its side, photo and video turn as well; after closing, the chat is upright again.
 - **A sound** plays like a voice message, with the name of the file above it. It goes on when the phone is locked or another app is opened, and it can be paused from the lock screen; a voice message stops. It has a speed of its own that begins at 1x, because a speed chosen for speech spoils music.
-- **A document** has a row with a symbol, name, kind and size; a tap opens the preview of the system.
+- **A document** has a row with a symbol, name, kind and size; a tap opens the preview of the system. A Markdown file opens in a reading view of our own, because the system shows only its marks: headings, lists, tables that fit the screen, and code with its colours. A long one has a menu with its headings. Pictures in it are shown as their words and never fetched. The step "Read" or "Write" of such a file looks the same.
 - While a file is loading, a spinner stands in the place of the symbol. A tap on a file that did not load tries again; one that has expired is pale and says "Expired".
 - Saving and sharing are in the menu that opens on hold, and for photos and videos also in full screen: "Save to Photos", "Save to Files".
 

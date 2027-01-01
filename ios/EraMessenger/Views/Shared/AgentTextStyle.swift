@@ -20,7 +20,7 @@ extension AgentText {
     /// What the user wrote themselves: only the addresses can be tapped.
     static func linked(_ text: String) -> AttributedString { coloured(addresses(text)) }
 
-    private static func coloured(_ text: AttributedString) -> AttributedString {
+    static func coloured(_ text: AttributedString) -> AttributedString {
         var out = text
         for run in text.runs {
             if run.link != nil {

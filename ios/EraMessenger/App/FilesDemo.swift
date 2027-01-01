@@ -3,7 +3,7 @@ import AVFoundation
 import EraCore
 import UIKit
 
-/// What Claude hands over: files-video, files-tall, files-short, files-sound, files-document, files-mix, files-many, files-states, files-question, files-list, viewer-video,
+/// What Claude hands over: files-video, files-tall, files-short, files-sound, files-document, files-markdown, files-mix, files-many, files-states, files-question, files-list, viewer-video,
 /// info-files, info-all-files.
 extension Demo {
     private static let place = "s-video", minute: Millis = 60_000
@@ -52,6 +52,8 @@ extension Demo {
         case "files-document":
             say("", [paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf"))], ago: 6)
             say(tx("The budget sheet and the contract.", tr: "Bütçe tablosu ve sözleşme."), [paper(2, tx("budget-2027.xlsx", tr: "butce-2027.xlsx"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 48_210), paper(3, tx("production-contract-final-signed-copy.docx", tr: "yapim-sozlesmesi-son-hali-imzali-kopya.docx"), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", size: 312_000)], ago: 2)
+        case "files-markdown":
+            say(tx("The plan is ready.", tr: "Plan hazır."), [paper(UserDefaults.standard.string(forKey: "demoFile") == nil ? 9 : 8, "plan.md", "text/markdown", size: 2_100)], ago: 2)
         case "files-mix":
             say(tx("It's all here: two stills, the video, the music and the script. If you like the music, I'll turn it down a little and add it to the video.", tr: "Hepsi burada: iki kare, film, müzik ve senaryo. Müziği beğenirsen sesi biraz kısıp filme ekleyeceğim."),
                 [photo(1), clip(1), photo(3), sound(1, tx("intro-music.mp3", tr: "acilis-muzigi.mp3"), seconds: 74), paper(1, tx("video-script.pdf", tr: "tanitim-senaryosu.pdf"))], ago: 2)
@@ -97,6 +99,9 @@ extension Demo {
         if id.hasPrefix(song) { return try sound(seconds: 74) }
         if id.hasPrefix("00000000-0000-4000-e001") { return still(of: 2, size: CGSize(width: 720, height: 1280)).jpegData(compressionQuality: 0.8) }
         if id.hasPrefix("00000000-0000-4000-e000") { return still(of: 0, size: CGSize(width: 1280, height: 720)).jpegData(compressionQuality: 0.8) }
+        // `-demoFile <path>`: a file of this Mac instead of the sample.
+        if id == document + "8" { return UserDefaults.standard.string(forKey: "demoFile").flatMap { FileManager.default.contents(atPath: $0) } }
+        if id == document + "9" { return Data(markdown.utf8) }
         if id.hasPrefix(document) {
             return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 595, height: 842)).pdfData { c in
                 c.beginPage()
@@ -108,6 +113,68 @@ extension Demo {
         if ["1", "4", "7"].contains(id.suffix(1)) { throw RelayError.http(404) }
         if id.hasSuffix("3") { try await Task.sleep(for: .seconds(600)) }
         throw RelayError.offline
+    }
+
+    private static var markdown: String {
+        tx("""
+        # Launch plan
+
+        The video goes online **on Friday**. Everything marked *open* still needs an answer.
+        See [the steps](#steps) or [the website](https://example.com).
+
+        ## Steps
+
+        1. **Cut the intro.** It is two seconds too long.
+           - Keep the sun
+           - Leave out the `fade-in`
+        2. Turn the music down.
+
+        - [x] Script
+        - [ ] Press release
+
+        ## Who does what
+
+        | Task | Who | Days |
+        |---|:-:|--:|
+        | Cut and colours | Ada | 2 |
+        | Music, quieter under the voice and without the long ending | Can | 1 |
+        | Subtitles |  | 3 |
+
+        > If Friday is too early, Monday works as well.
+
+        ```swift
+        let launch = Launch(day: .friday, isPublic: true) // everybody sees it from nine in the morning
+        ```
+        """, tr: """
+        # Yayın planı
+
+        Film **cuma günü** yayına giriyor. *Açık* yazan her şey hâlâ cevap bekliyor.
+        [Adımlara](#adımlar) ya da [siteye](https://example.com) bak.
+
+        ## Adımlar
+
+        1. **Açılışı kısalt.** İki saniye fazla uzun.
+           - Güneş kalsın
+           - `fade-in` çıksın
+        2. Müziği kıs.
+
+        - [x] Senaryo
+        - [ ] Basın metni
+
+        ## Kim ne yapıyor
+
+        | İş | Kim | Gün |
+        |---|:-:|--:|
+        | Kurgu ve renk | Ada | 2 |
+        | Müzik, konuşmanın altında daha kısık ve uzun bitiş olmadan | Can | 1 |
+        | Altyazı |  | 3 |
+
+        > Cuma erken gelirse pazartesi de olur.
+
+        ```swift
+        let launch = Launch(day: .friday, isPublic: true) // sabah dokuzdan itibaren herkes görür
+        ```
+        """)
     }
 
     static var stepStill: Data? { still(of: 2, size: CGSize(width: 108, height: 108)).jpegData(compressionQuality: 0.6) }
