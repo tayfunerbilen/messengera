@@ -38,11 +38,7 @@ enum When {
             let time = then.formatted(clock)
             return calendar.isDate(then, inSameDayAs: today) ? String(localized: "at \(time)") : String(localized: "on \(day) at \(time)")
         }
-        let (h, min) = (calendar.component(.hour, from: then), calendar.component(.minute, from: then))
-        // The ending follows the number that is said last.
-        let last = min == 0 ? h : min
-        let ones = ["da", "de", "de", "te", "te", "te", "da", "de", "de", "da"], tens = ["da", "da", "de", "da", "ta", "de"]
-        let time = String(format: "%02d.%02d'", h, min) + (last % 10 == 0 ? tens[last / 10] : ones[last % 10])
+        let time = TurkishTime.at(then, calendar: calendar)
         return calendar.isDate(then, inSameDayAs: today) ? time : "\(day) \(time)"
     }
 }

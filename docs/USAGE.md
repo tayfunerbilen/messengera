@@ -65,6 +65,12 @@ The session runs in the background on your Mac, and you can open it later in the
 
 **A new chat begins with "Never ask":** Claude then runs commands and deletes files without asking. You can choose another setting before you start, and the app remembers it.
 
+## Widgets
+
+Hold an empty place on the home screen of the iPhone, tap Edit, then Add Widget, and look for Messengera. The small widget shows how much of your Claude limit is left, the medium one also the chats that wait for you or are at work. On the lock screen there is a ring for the limit and a line with the number of chats. Open Messengera once after you have added a widget, so that your Mac knows of it.
+
+To choose between the limit of five hours and the weekly one, or another Claude account, hold the widget and tap Edit Widget. When the app is closed iOS brings widgets up to date only now and then, so a chat that has just finished may still look busy for some minutes.
+
 ## From your own scripts
 
 ```sh

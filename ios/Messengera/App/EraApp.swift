@@ -20,7 +20,7 @@ struct EraApp: App {
                 .environment(delegate.model)
                 .environment(\.locale, Language.formats)
                 .onOpenURL { url in
-                    if let code = try? PairingCode(url: url) { delegate.model.offeredPairing = code }
+                    if let code = try? PairingCode(url: url) { delegate.model.offeredPairing = code } else if let link = WidgetLink(url) { delegate.model.open(link) }
                 }
                 .onContinueUserActivity("INStartCallIntent", perform: call)
                 // The video button on the system's screen of a call still sends the older one.
@@ -79,6 +79,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
         model.received(alertToken: token)
+    }
+
+    /// A silent push: only the widgets want to know.
+    func application(_ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        guard let glance = PushPayload.glance(info, pairing: Pairing.load()) else { return .noData }
+        return AppGroup.keep(glance) ? .newData : .noData
     }
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {

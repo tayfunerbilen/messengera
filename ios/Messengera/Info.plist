@@ -68,6 +68,7 @@
 	<array>
 		<string>voip</string>
 		<string>audio</string>
+		<string>remote-notification</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

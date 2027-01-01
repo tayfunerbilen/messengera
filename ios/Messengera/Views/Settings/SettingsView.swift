@@ -25,6 +25,11 @@ struct SettingsView: View {
             }
         }
         .onChange(of: model.tabTaps) { if model.tab == .settings { path = [] } }
+        .onChange(of: model.settingsPage, initial: true) {
+            guard let page = model.settingsPage else { return }
+            model.settingsPage = nil
+            path = [page]
+        }
         #if DEBUG
         .onAppear {
             switch Demo.screen {

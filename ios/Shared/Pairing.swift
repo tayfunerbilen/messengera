@@ -48,9 +48,11 @@ enum AppGroup {
 enum PushPayload {
     static func ring(_ payload: [AnyHashable: Any], pairing: Pairing?) -> CallRing? { open(CallRing.self, payload, "voip", pairing) }
     static func alert(_ payload: [AnyHashable: Any], pairing: Pairing?) -> AlertContent? { open(AlertContent.self, payload, "alert", pairing) }
+    /// By itself, or beside an alert.
+    static func glance(_ payload: [AnyHashable: Any], pairing: Pairing?) -> Glance? { open(Glance.self, payload, "glance", pairing, field: "glance") ?? open(Glance.self, payload, "glance", pairing) }
 
-    private static func open<T: Decodable>(_ type: T.Type, _ payload: [AnyHashable: Any], _ kind: String, _ pairing: Pairing?) -> T? {
-        guard let box = payload["era"] as? String, let pairing else { return nil }
+    private static func open<T: Decodable>(_ type: T.Type, _ payload: [AnyHashable: Any], _ kind: String, _ pairing: Pairing?, field: String = "era") -> T? {
+        guard let box = payload[field] as? String, let pairing else { return nil }
         return try? pairing.config.channel(role: .phone).openPush(type, box, kind: kind)
     }
 }

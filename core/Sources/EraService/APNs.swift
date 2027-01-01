@@ -3,7 +3,7 @@ import EraCore
 import Foundation
 
 public struct Push: Sendable, Equatable {
-    public enum Kind: String, Sendable { case voip, alert }
+    public enum Kind: String, Sendable { case voip, alert, background }
     public var kind: Kind
     public var token: String
     public var bundleId: String
@@ -90,10 +90,10 @@ public actor APNsClient: PushSender {
         r.setValue("bearer \(bearer)", forHTTPHeaderField: "authorization")
         r.setValue(p.kind == .voip ? "\(p.bundleId).voip" : p.bundleId, forHTTPHeaderField: "apns-topic")
         r.setValue(p.kind.rawValue, forHTTPHeaderField: "apns-push-type")
-        r.setValue("10", forHTTPHeaderField: "apns-priority")
+        r.setValue(p.kind == .background ? "5" : "10", forHTTPHeaderField: "apns-priority")
         // A late ring is worse than none, so Apple must not store it.
         r.setValue(p.kind == .voip ? "0" : String(p.expiresAt / 1000), forHTTPHeaderField: "apns-expiration")
-        if p.kind == .alert, let id = p.collapseId { r.setValue(id, forHTTPHeaderField: "apns-collapse-id") }
+        if p.kind != .voip, let id = p.collapseId { r.setValue(id, forHTTPHeaderField: "apns-collapse-id") }
         return r
     }
 
@@ -140,11 +140,14 @@ enum PushPayload {
         var mutableContent: Int?
         var sound: String?
         var interruptionLevel: String?
+        var contentAvailable: Int?
         enum CodingKeys: String, CodingKey {
-            case alert, sound, mutableContent = "mutable-content", interruptionLevel = "interruption-level"
+            case alert, sound, contentAvailable = "content-available", mutableContent = "mutable-content", interruptionLevel = "interruption-level"
         }
     }
-    private struct Payload: Encodable { var aps: APS; var era: String }
+    private struct Payload: Encodable { var aps: APS; var era: String; var glance: String? }
+    /// Apple takes no more.
+    static let maxBytes = 4096
 
     static func voip(_ ring: CallRing, channel: SecureChannel) throws -> Data {
         try EraJSON.encode(Payload(aps: APS(), era: channel.sealPush(ring, kind: "voip")))
@@ -153,8 +156,18 @@ enum PushPayload {
     enum Urgency: String { case urgent = "time-sensitive", normal = "active", quiet = "passive" }
 
     /// Nothing about the session is readable for Apple; the extension groups by session after decrypting.
-    static func alert(_ a: AlertContent, urgency: Urgency = .urgent, channel: SecureChannel) throws -> Data {
-        try EraJSON.encode(Payload(aps: APS(alert: .init(), mutableContent: 1, sound: urgency == .quiet ? nil : "default", interruptionLevel: urgency.rawValue),
-                                   era: channel.sealPush(a, kind: "alert")))
+    /// `glance`: for the widgets, when there is room for it.
+    static func alert(_ a: AlertContent, urgency: Urgency = .urgent, glance: Glance? = nil, channel: SecureChannel) throws -> Data {
+        var p = try Payload(aps: APS(alert: .init(), mutableContent: 1, sound: urgency == .quiet ? nil : "default", interruptionLevel: urgency.rawValue), era: channel.sealPush(a, kind: "alert"))
+        let small = try EraJSON.encode(p)
+        guard let glance else { return small }
+        p.glance = try channel.sealPush(glance, kind: "glance")
+        let whole = try EraJSON.encode(p)
+        return whole.count <= maxBytes ? whole : small
+    }
+
+    /// Nothing of it is seen or heard.
+    static func glance(_ g: Glance, channel: SecureChannel) throws -> Data {
+        try EraJSON.encode(Payload(aps: APS(contentAvailable: 1), era: channel.sealPush(g, kind: "glance")))
     }
 }

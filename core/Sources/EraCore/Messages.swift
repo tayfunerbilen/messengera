@@ -224,6 +224,8 @@ public struct PhoneHello: Codable, Sendable, Hashable {
     public var showsLive: Bool?
     /// It knows `callWork`.
     public var showsWork: Bool?
+    /// The user has a widget, which wants to know how things stand.
+    public var showsGlance: Bool?
     public init(deviceName: String, appVersion: String, bundleId: String, voipToken: String?, alertToken: String?,
                 pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil, language: Language? = nil, manner: Manner? = nil) {
         self.deviceName = deviceName; self.appVersion = appVersion; self.bundleId = bundleId
@@ -329,6 +331,8 @@ public enum Message: Sendable, Hashable {
     case usageQuery
     /// From the Mac: the answer, and again when something changes while the user looks.
     case usageReport(UsageReport)
+    /// From the Mac, for the widgets.
+    case glance(Glance)
     /// Which models are there? Answered with `modelOptions`.
     case modelQuery
     /// The answer of the Mac.
@@ -358,7 +362,7 @@ extension Message: Codable {
         case snapshot, session, request, callRing, callSay, callSpeech, callHint, callLive, callWork, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, callShow, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
         case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport, fileQuery, fileReport,
-             setTuning, modelQuery, modelOptions, usageQuery, usageReport
+             setTuning, modelQuery, modelOptions, usageQuery, usageReport, glance
     }
 
     public init(from decoder: Decoder) throws {
@@ -399,6 +403,7 @@ extension Message: Codable {
         case .modelQuery: self = .modelQuery
         case .usageQuery: self = .usageQuery
         case .usageReport: self = .usageReport(try body(UsageReport.self))
+        case .glance: self = .glance(try body(Glance.self))
         case .modelOptions: self = .modelOptions(try body(ModelOptions.self))
         case .steps: self = .steps(try body(StepGroup.self))
         case .stepPreview: self = .stepPreview(try body(StepPreview.self))
@@ -452,6 +457,7 @@ extension Message: Codable {
         case .modelQuery: try c.encode(Kind.modelQuery, forKey: .type)
         case .usageQuery: try c.encode(Kind.usageQuery, forKey: .type)
         case .usageReport(let b): try put(.usageReport, b)
+        case .glance(let b): try put(.glance, b)
         case .modelOptions(let b): try put(.modelOptions, b)
         case .steps(let b): try put(.steps, b)
         case .stepPreview(let b): try put(.stepPreview, b)

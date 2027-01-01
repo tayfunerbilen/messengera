@@ -4,6 +4,7 @@ import Intents
 import Observation
 import UIKit
 import UserNotifications
+import WidgetKit
 
 enum Tab: String, Codable { case chats, calls, settings }
 
@@ -87,6 +88,7 @@ final class AppModel {
     /// As the Mac named them last. Kept, so that the choices are there at once.
     private(set) var models: ModelOptions? { didSet { if models != oldValue { defaults.set(try? JSONEncoder().encode(models), forKey: Self.modelsKey) } } }
 
+    @ObservationIgnored private var hasWidget: Bool { get { defaults.bool(forKey: "hasWidget") } set { defaults.set(newValue, forKey: "hasWidget") } }
     private static let alertTokenKey = "push.alertToken", placeKey = "place", modelsKey = "models", usageKey = "usage"
 
     var isPaired: Bool { pairing != nil }
@@ -226,6 +228,7 @@ final class AppModel {
         Biometry.refresh()
         guard isLive else { return }
         Task { await permissions.refresh() }
+        Task { await lookForWidgets() }
         phoneUnlocked()
         guard isPaired else { return }
         registerForAlerts()
@@ -308,6 +311,7 @@ final class AppModel {
             fileReports[r.query] = r
         case .modelOptions(let o): models = o
         case .usageReport(let u): usage = u
+        case .glance(let g): AppGroup.keep(g)
         case .startOptions, .startState, .startSettings:
             starts.receive(m)
             if case .startOptions(let o) = m, let new = o.models { models = new }
@@ -373,7 +377,16 @@ final class AppModel {
                           tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults), language: .current, manner: .chosen(defaults))
         h.showsLive = true
         h.showsWork = true
+        h.showsGlance = hasWidget
         return h
+    }
+
+    /// Without a widget the Mac needs to send nothing for it.
+    private func lookForWidgets() async {
+        let has = await withCheckedContinuation { c in WidgetCenter.shared.getCurrentConfigurations { c.resume(returning: (try? $0.get().isEmpty) == false) } }
+        guard has != hasWidget else { return }
+        hasWidget = has
+        sendHello()
     }
 
     /// The Mac reads with the new voice from the next sentence on.
@@ -920,6 +933,21 @@ final class AppModel {
         if new == tab { tabTaps += 1 } else { tab = new }
     }
 
+    /// A tap on a widget.
+    func open(_ link: WidgetLink) {
+        loadPairing()
+        switch link {
+        // Any app can open such an address, so only what is there already.
+        case .chat(let id): if store.rows.contains(where: { $0.id == id }) { show(id) }
+        case .usage:
+            if calls.call == nil { closeEndedCall() } else { isCallShown = false }
+            tab = .settings
+            settingsPage = .usage
+        }
+    }
+    /// The page of the settings that is wanted, until it has opened.
+    var settingsPage: SettingsPage?
+
     func open(session: String, at message: String? = nil) {
         guard !session.isEmpty else { return }
         tab = .chats
@@ -1045,6 +1073,7 @@ final class AppModel {
         starts.reset()
         defaults.removeObject(forKey: Self.placeKey)
         AppGroup.unreadChats = []
+        AppGroup.forgetGlance()
         updateBadge()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         UIApplication.shared.shortcutItems = []

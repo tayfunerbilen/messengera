@@ -17,7 +17,7 @@ settings:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: 1.4.0
-    CURRENT_PROJECT_VERSION: 32
+    CURRENT_PROJECT_VERSION: 33
     SUPPORTS_MACCATALYST: NO
     # The texts in the code are the English ones; `Tools/strings.py` keeps the catalogs complete.
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -35,6 +35,7 @@ targets:
       - package: EraCore
         product: EraCore
       - target: MessengeraNotifications
+      - target: MessengeraWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID)
@@ -64,7 +65,7 @@ targets:
         NSMicrophoneUsageDescription: The microphone picks up what you say in calls and voice messages. It's encrypted and sent to your Mac.
         NSPhotoLibraryAddUsageDescription: Saves photos and videos from your chats to Photos.
         NSUserActivityTypes: [INStartCallIntent, INStartVideoCallIntent, INSendMessageIntent]
-        UIBackgroundModes: [voip, audio]
+        UIBackgroundModes: [voip, audio, remote-notification]
         UILaunchScreen:
           UIColorName: LaunchBackground
         # Only for wide windows; `AppDelegate` keeps the others upright.
@@ -112,11 +113,44 @@ targets:
         com.apple.security.application-groups: [group.$(APP_ID)]
         keychain-access-groups:
           - $(AppIdentifierPrefix)$(APP_ID).shared
+  MessengeraWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - MessengeraWidgets
+      - Shared
+      - path: Messengera/Resources/Assets.xcassets
+    dependencies:
+      - package: EraCore
+        product: EraCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: MessengeraWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Messengera
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, tr]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        EraKeychainGroup: $(AppIdentifierPrefix)$(APP_ID).shared
+        EraAppGroup: group.$(APP_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: MessengeraWidgets/MessengeraWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(APP_ID)]
   MessengeraTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - MessengeraTests
+      - MessengeraWidgets/Entry.swift
     dependencies:
       - target: Messengera
       - package: EraCore

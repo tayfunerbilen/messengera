@@ -13,7 +13,9 @@ final class NotificationService: UNNotificationServiceExtension {
         ready = content
         content.title = "Messengera"
         content.body = String(localized: "New message", table: "Shared", bundle: Language.current.texts)
-        guard let alert = PushPayload.alert(content.userInfo, pairing: Pairing.load()) else { return deliver() }
+        let pairing = Pairing.load()
+        if let glance = PushPayload.glance(content.userInfo, pairing: pairing) { AppGroup.keep(glance) }
+        guard let alert = PushPayload.alert(content.userInfo, pairing: pairing) else { return deliver() }
         content.show(alert)
         AppGroup.unreadChats.insert(alert.sessionId)
         content.badge = AppGroup.unreadChats.count as NSNumber

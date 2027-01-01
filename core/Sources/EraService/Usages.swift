@@ -65,6 +65,12 @@ extension Service {
         if let known = usageReport() { post(.usageReport(known), ttl: Self.startLife) }
         if usageReadAt.map({ now - $0 < Self.usageLife }) == true || isReadingUsage { return }
         guard let claude = Tools.claude(configured: config.claudePath) else { return post(.usageReport(usageReport() ?? UsageReport(accounts: [])), ttl: Self.startLife) }
+        await readUsage(claude)
+        post(.usageReport(usageReport() ?? UsageReport(accounts: [])), ttl: Self.startLife)
+    }
+
+    func readUsage(_ claude: String? = nil) async {
+        guard !isReadingUsage, let claude = claude ?? Tools.claude(configured: config.claudePath) else { return }
         isReadingUsage = true
         defer { isReadingUsage = false }
         if let read = await deps.starter.usage(claude: claude) {
@@ -75,7 +81,6 @@ extension Service {
             state.usage = [read] + all
             changed()
         } else { log.write("claude did not say how much was used") }
-        post(.usageReport(usageReport() ?? UsageReport(accounts: [])), ttl: Self.startLife)
     }
 
     func usageReport() -> UsageReport? {

@@ -171,10 +171,6 @@ extension UsageLimit {
         return id == Self.weekly ? String(localized: "Weekly limit") : id == Self.session ? String(localized: "5-hour limit") : id.replacingOccurrences(of: "_", with: " ")
     }
 
-    /// The window has begun anew since it was told.
-    func isOver(at now: Millis) -> Bool { resetsAt.map { $0 <= now } ?? false }
-    func percent(at now: Millis) -> Double { isOver(at: now) ? 0 : percent }
-
     /// How much of the time is over, from 0 to 1.
     func passed(at now: Millis) -> Double? {
         guard let resetsAt, let length, !isOver(at: now) else { return nil }

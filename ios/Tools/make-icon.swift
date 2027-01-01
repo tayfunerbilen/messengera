@@ -1,7 +1,7 @@
 // Draws the mascot of the app at rest: as the two layers of AppIcon.icon (look at it with Icon Composer), as the CallKit glyph, and with its background as the icon of the plugin. Run from ios/: swift Tools/make-icon.swift
 import AppKit
 
-/// The same numbers as in Views/Shared/Mascot.swift, on a canvas of side 1024 where y counts from the top: a circle that runs out into one soft corner.
+/// The same numbers as in Shared/MascotDrawing.swift, on a canvas of side 1024 where y counts from the top: a circle that runs out into one soft corner.
 func bubble() -> CGPath {
     let c = CGPoint(x: 512, y: 512), r: CGFloat = 314, k: CGFloat = 150
     let p = CGMutablePath()

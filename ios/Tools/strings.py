@@ -8,16 +8,19 @@ import json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ios = Path(__file__).resolve().parent.parent
-catalogs = [ios / p for p in ("Messengera/Resources/Localizable.xcstrings", "Messengera/Resources/AppShortcuts.xcstrings", "Shared/Shared.xcstrings")]
+# The widgets look texts up in a bundle of their own.
+groups = [(("Messengera", "MessengeraNotifications"), ("Messengera/Resources/Localizable.xcstrings", "Messengera/Resources/AppShortcuts.xcstrings", "Shared/Shared.xcstrings")),
+          (("MessengeraWidgets",), ("MessengeraWidgets/Localizable.xcstrings",))]
 manual = ios / "Messengera/Resources/InfoPlist.xcstrings"
 check = "--check" in sys.argv
 folders = [a for a in sys.argv[1:] if not a.startswith("--")]
 if len(folders) != 1: sys.exit(__doc__)
 
 # Only what the compiler took from files that still exist: a build folder also keeps the texts of deleted ones.
-found = [f for target in ("Messengera", "MessengeraNotifications") for f in Path(folders[0]).rglob(f"{target}.build/**/*.stringsdata")]
-found = [f for f in found if Path(json.loads(f.read_text())["source"]).exists()]
-if not found: sys.exit("No texts found. Is this the derived data of a build?")
+def texts(targets):
+    # The project has a folder of that kind too, and it holds those of all targets.
+    found = [f for f in Path(folders[0]).rglob("*.stringsdata") if next(p.stem for p in f.parents if p.suffix == ".build") in targets]
+    return [f for f in found if Path(json.loads(f.read_text())["source"]).exists()] or sys.exit("No texts found. Is this the derived data of a build?")
 
 
 def strings(p): return json.loads(p.read_text())["strings"]
@@ -31,22 +34,24 @@ def values(unit):
 
 
 problems = []
-with tempfile.TemporaryDirectory() as t:
-    copies = [Path(t) / c.name for c in catalogs]
-    for c, copy in zip(catalogs, copies): shutil.copy(c, copy)
-    subprocess.run(["xcrun", "xcstringstool", "sync", *map(str, copies), *(a for f in found for a in ("--stringsdata", str(f)))], check=True)
-    for c, copy in zip(catalogs, copies):
-        old, new = strings(c), strings(copy)
-        problems += [f"{c.name}: not in the catalog: {k!r}" for k in new.keys() - old.keys()] if check else []
-        # What is translated is marked as stale, the rest is dropped.
-        problems += [f"{c.name}: no longer used: {k!r}" for k in old if k not in new or new[k].get("extractionState") == "stale"]
-        if not check: shutil.copy(copy, c)
+for targets, paths in groups:
+    catalogs, found = [ios / p for p in paths], texts(targets)
+    with tempfile.TemporaryDirectory() as t:
+        copies = [Path(t) / c.name for c in catalogs]
+        for c, copy in zip(catalogs, copies): shutil.copy(c, copy)
+        subprocess.run(["xcrun", "xcstringstool", "sync", *map(str, copies), *(a for f in found for a in ("--stringsdata", str(f)))], check=True)
+        for c, copy in zip(catalogs, copies):
+            old, new = strings(c), strings(copy)
+            problems += [f"{c.relative_to(ios)}: not in the catalog: {k!r}" for k in new.keys() - old.keys()] if check else []
+            # What is translated is marked as stale, the rest is dropped.
+            problems += [f"{c.relative_to(ios)}: no longer used: {k!r}" for k in old if k not in new or new[k].get("extractionState") == "stale"]
+            if not check: shutil.copy(copy, c)
 
-for c in [*catalogs, manual]:
+for c in [*(ios / p for _, paths in groups for p in paths), manual]:
     for k, s in strings(c).items():
         if s.get("shouldTranslate") is False: continue
         tr = values(s.get("localizations", {}).get("tr", {}))
-        if not tr or any(v["state"] != "translated" or not (v.get("value") or v.get("values")) for v in tr): problems.append(f"{c.name}: no Turkish: {k!r}")
+        if not tr or any(v["state"] != "translated" or not (v.get("value") or v.get("values")) for v in tr): problems.append(f"{c.relative_to(ios)}: no Turkish: {k!r}")
 
 print("\n".join(sorted(problems)) or "Every text is in use and translated.")
 sys.exit(bool(problems))

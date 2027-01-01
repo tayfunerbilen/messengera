@@ -137,6 +137,9 @@ public actor Service {
     /// When the phone asked last, and when Claude Code answered last.
     var usageAskedAt, usageReadAt: Millis?
     var isReadingUsage = false
+    /// What the widgets of the phone know, see Glances.swift.
+    var glanceNews = GlanceNews()
+    var glanceUsageAt: Millis?
     var modelReading: Task<ModelOptions?, Never>?
     /// Requests that are being made, by the id that the caller gave them.
     private var making: [String: (task: Task<String, any Error>, callers: Int)] = [:]
@@ -277,6 +280,7 @@ public actor Service {
         save()
         followView()
         tellWork()
+        tellGlance()
         deps.keepAwake(mustStayAwake())
         reschedule()
     }
@@ -394,7 +398,7 @@ public actor Service {
         case .modelQuery: Task { await self.tellModels() }
         case .usageQuery: Task { await self.tellUsage() }
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .callWork, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .fileReport, .modelOptions, .usageReport: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .callWork, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .fileReport, .modelOptions, .usageReport, .glance: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         case .callShow(let s): phoneShows(s)
@@ -1441,7 +1445,8 @@ public actor Service {
         let kind = kind == .yesno && !isComplete ? .decide : kind
         let content = AlertContent(title: RequestTexts.cut(Redactor.redact(title), 80, bytes: 300), body: shown, sessionId: sessionId, requestId: r?.id, kind: kind, isComplete: isComplete,
                                    actionHash: kind == .yesno ? r?.actionHash : nil, yesTitle: kind == .yesno ? r.map(AlertText.yesTitle) : nil)
-        push(.alert, token: token, collapseId: collapseId, expiresAt: now + Self.requestLife) { try PushPayload.alert(content, urgency: urgency, channel: $0) }
+        let glance = glanceForAlert()
+        push(.alert, token: token, collapseId: collapseId, expiresAt: now + Self.requestLife) { try PushPayload.alert(content, urgency: urgency, glance: glance, channel: $0) }
     }
 
     func push(_ ring: CallRing) {
@@ -1451,7 +1456,7 @@ public actor Service {
         push(.voip, token: token, collapseId: nil, expiresAt: ring.expiresAt) { [r] in try PushPayload.voip(r, channel: $0) }
     }
 
-    private func push(_ kind: Push.Kind, token: String, collapseId: String?, expiresAt: Millis, payload: (SecureChannel) throws -> Data) {
+    func push(_ kind: Push.Kind, token: String, collapseId: String?, expiresAt: Millis, payload: (SecureChannel) throws -> Data) {
         guard let channel, let p = state.phone, let data = try? payload(channel) else { return }
         let push = Push(kind: kind, token: token, bundleId: p.hello.bundleId, environment: p.workingEnvironment ?? p.hello.pushEnvironment,
                         payload: data, expiresAt: expiresAt, collapseId: collapseId)
@@ -1488,13 +1493,15 @@ public actor Service {
             log.write("\(p.kind.rawValue) push token is no longer valid")
             pushProblems[p.kind] = tx("The phone's push address is no longer valid. Open Messengera on the phone once.", tr: "Telefonun bildirim adresi geçersiz; Messengera'yı telefonda bir kez aç.")
             if p.kind == .voip, state.phone?.hello.voipToken == p.token { state.phone?.hello.voipToken = nil }
-            if p.kind == .alert, state.phone?.hello.alertToken == p.token { state.phone?.hello.alertToken = nil }
+            if p.kind != .voip, state.phone?.hello.alertToken == p.token { state.phone?.hello.alertToken = nil }
         case .failed(let why), .unreachable(let why):
             if case .unreachable = result, p.kind == .alert, let id = p.collapseId, state.phone != nil, p.rounds < Self.maxPushRounds {
                 unsentAlerts[id] = p
                 unsentAlerts[id]?.rounds += 1
             }
             log.write("\(p.kind.rawValue) push failed: \(why)")
+            // A widget that is a little older is nothing to tell the user about.
+            if p.kind == .background { return }
             pushProblems[p.kind] = p.kind == .voip ? tx("The call couldn't be pushed to the phone (\(why)).", tr: "Arama bildirimi gönderilemedi (\(why)).")
                 : tx("The notification couldn't be sent (\(why)).", tr: "Bildirim gönderilemedi (\(why)).")
         }

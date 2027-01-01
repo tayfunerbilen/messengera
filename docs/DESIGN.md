@@ -41,7 +41,7 @@ The bubble of the app icon is alive: its three bars are two eyes and a nose, a v
 - It shows what is really going on, and its mood says the same as the words beside it: ringing, talking with the voice that is heard, listening, writing (the three dots, only while an answer is being written), working (it reads line by line), happy when a call has ended well, sad when the Mac cannot be reached. Without news it looks around and blinks.
 - It is on the call screen, below the last message while Claude writes or works, on empty screens and when the Mac is paired. It is not in lists, where many would move at once, and not on buttons.
 - With Reduce Motion it holds still in a pose of its mood. VoiceOver reads the words beside it.
-- The moods are in `ios/Messengera/State/MascotPose.swift`, the drawing in `ios/Messengera/Views/Shared/Mascot.swift`. At rest it is the icon that `ios/Tools/make-icon.swift` draws.
+- The moods are in `ios/Shared/MascotPose.swift`, the drawing in `ios/Shared/MascotDrawing.swift`. At rest it is the icon that `ios/Tools/make-icon.swift` draws.
 
 ## Tabs
 
@@ -86,6 +86,16 @@ What Claude builds can be there live. The voice opens and closes it, in the same
 "Message" opens the chat without interrupting the call, and the green "Return to call" bar at the top leads back. When a call cannot be connected, "Cancel" and "Call again" remain.
 
 A tap on a notification or on "Message" always leads to the chat itself; a page that was open above it closes.
+
+## Widgets
+
+One ground, the mascot, one colour. A widget is read in a second, and anybody who holds the phone can read it: it names a chat, whether it waits and for how long it has been at work, never what the work is.
+
+- **Small:** how much of a limit is left, a thin bar, and when it begins anew. Holding the widget offers the other limit and the other accounts.
+- **Medium:** the same at the left, at the right up to three chats: first those that wait for the user, then those at work, whose time runs on by itself. A tap on a chat opens it, a tap elsewhere the page "Usage".
+- **Lock screen:** a ring with what is left, or how many chats are at work and how many wait. No names there.
+- The mascot holds still: iOS does not let a widget move.
+- iOS decides how often a widget is brought up to date, so it may be some minutes behind. It never shows a limit past its end, and work without news for 90 minutes is no longer shown.
 
 ## iPhone Duo
 
