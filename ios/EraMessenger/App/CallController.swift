@@ -91,8 +91,8 @@ final class CallController {
     }
 
     /// The user calls, about the request in `ring` or to say something. `isHopeless`: it will not be answered, and that is shown after a moment.
-    func dial(_ ring: CallRing, talks: Bool, isHopeless: Bool = false) {
-        run(.dial(ring, talks: talks, isHopeless: isHopeless))
+    func dial(_ ring: CallRing, talks: Bool, isHopeless: Bool = false, isVideo: Bool = false) {
+        run(.dial(ring, talks: talks, isHopeless: isHopeless, isVideo: isVideo))
         if link.isMacReachable { macReached() }
     }
 

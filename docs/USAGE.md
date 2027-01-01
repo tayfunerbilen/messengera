@@ -12,7 +12,9 @@ Type `/callme on` in a session, at any point. `/callme off` switches calls off. 
 
 **If you do not answer or hang up,** nothing is approved, and the question waits in the chat. The phone rings again after 2 and after 10 minutes. If you decline a call, that session does not ring for 30 minutes. Questions close after 24 hours.
 
-**You can call too.** Tap the phone button in the chat. If a question is waiting, it comes first. Then you say what you want.
+**You can call too.** Tap the phone button in the chat, or the camera button beside it to see at once what the session is building. If a question is waiting, it comes first. Then you say what you want.
+
+**In a noisy place** the phone goes by the voice that is close to it. It learns in the call how loud you are, and takes a television, traffic or people farther away for none of your words. Somebody who talks right beside you as loudly as you do cannot be told apart. iOS can filter your voice as well: during a call, open Control Center and choose Voice Isolation as the microphone mode.
 
 <img src="images/live.png" width="240" align="right" alt="A call that shows the app Claude is building, live">
 

@@ -239,6 +239,52 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         #expect(!c.events.contains { if case .silence = $0.event { true } else { false } })
     }
 
+    /// Another voice in the room, quieter than the user: it begins no answer, and does not keep one open.
+    @Test func aTelevisionIsNotTheUser() throws {
+        let c = TestCall(detector: SpeechDetector()), voice = try TestCall.sentence(TestCall.answer), long = Double(voice.count) / 16_000
+        let other = try TestCall.sentence(TestCall.question, "female-02").map { Int16(Double($0) * 0.25) }
+        func mix(_ at: Double, _ s: [Int16]) { let i = Int(at * 16_000); for k in s.indices { c.mic[i + k] = Int16(clamping: Int(c.mic[i + k]) + Int(s[k])) } }
+        // It talks all the time. First nobody listens, then twice somebody answers.
+        c.mic = (0..<Int(40 * 16_000)).map { other[$0 % other.count] }
+        let first = 5.0, second = first + long + 9
+        mix(first, voice)
+        mix(second, voice)
+        c.at(2) { c.sound.listen(noSpeechSeconds: 30, live: TestCall.turn) }
+        c.run(until: first + long + 5)
+        let u = try #require(c.utterance)
+        #expect(u.at > first + long && u.at < first + long + 3, "\(u.at - first - long)")
+        #expect(abs(Double(u.ms) / 1000 - long) < 1.6, "nothing of the television: \(u.ms) for \(long)")
+        c.sound.listen(noSpeechSeconds: 30, live: TestCall.turn)
+        c.run(until: second)
+        #expect(c.events.count { if case .speechStarted = $0.event { true } else { false } } == 1)
+        c.run(until: second + long + 3)
+        #expect(c.events.count { if case .utterance = $0.event { true } else { false } } == 2)
+    }
+
+    /// Nor does it stop Claude in the middle of a sentence.
+    @Test func whoeverIsFarAwayDoesNotInterrupt() throws {
+        let c = TestCall(detector: SpeechDetector()), voice = try TestCall.sentence(TestCall.answer), long = Double(voice.count) / 16_000
+        let other = try TestCall.sentence(TestCall.question, "female-02").map { Int16(Double($0) * 0.22) }, s = try TestCall.sound(TestCall.question), feed = SpeechFeed()
+        c.mic = TestCall.room(0.5) + voice + TestCall.room(1.5) + (0..<Int(12 * 16_000)).map { other[$0 % other.count] }
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.run(until: 0.5 + long + 4)
+        #expect(c.utterance != nil)
+        s.pieces.enumerated().forEach { feed.add(CallSpeech(callId: "c", turn: 2, audio: $1, isLast: $0 == s.pieces.count - 1)) }
+        c.sound.speak(id: 2, TestCall.question, from: feed, hears: true, turn: CallTurn(callId: "c", turn: 2), live: CallTurn(callId: "c", turn: 2))
+        c.run(until: 0.5 + long + 12)
+        #expect(c.cutIn == nil && c.finished != nil)
+    }
+
+    /// Who speaks more quietly than before is asked once, and heard then.
+    @Test func aQuieterAnswerIsHeardInAQuietRoom() throws {
+        let c = TestCall(detector: SpeechDetector()), voice = try TestCall.sentence(TestCall.answer), long = Double(voice.count) / 16_000
+        c.mic = TestCall.room(0.5) + voice + TestCall.room(3) + voice.map { Int16(Double($0) * 0.18) }
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.at(0.5 + long + 2.5) { c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn) }
+        c.run(until: 2 * long + 7)
+        #expect(c.events.count { if case .utterance = $0.event { true } else { false } } == 2)
+    }
+
     @Test func aRecordingNobodyWantsIsCancelledAndTheNextOneCountsOn() throws {
         let c = TestCall(), voice = try TestCall.sentence(TestCall.answer)
         c.mic = TestCall.room(0.5) + voice + TestCall.room(1) + voice

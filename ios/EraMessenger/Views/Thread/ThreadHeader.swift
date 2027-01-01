@@ -2,7 +2,7 @@ import EraCore
 import SwiftUI
 
 extension View {
-    /// The header of a chat: who it is on the left, the call on the right, and the messages run beneath both.
+    /// The header of a chat: who it is on the left, the calls on the right, and the messages run beneath both.
     func threadHeader(_ thread: ThreadModel, onInfo: @escaping () -> Void) -> some View { modifier(ThreadHeader(thread: thread, onInfo: onInfo)) }
 }
 
@@ -17,7 +17,7 @@ private struct ThreadHeader: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { g in
                 // A folded iPhone Duo has the way back in the strip at its side.
                 let hasBack = g.safeAreaInsets.leading == g.safeAreaInsets.trailing
-                return max(120, g.size.width - (hasBack ? 152 : 88))
+                return max(120, g.size.width - (hasBack ? 204 : 140))
             } action: { room = $0 }
             .navigationTitle(Text(verbatim: thread.name))
             .navigationBarTitleDisplayMode(.inline)
@@ -31,13 +31,13 @@ private struct ThreadHeader: ViewModifier {
         if #available(iOS 27, *) {
             title.sharedBackgroundVisibility(.hidden)
             // Never in a menu, however long the name is.
-            ToolbarItem(placement: .topBarPinnedTrailing) { CallButton(thread: thread) }.sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .topBarPinnedTrailing) { CallButtons(thread: thread) }.sharedBackgroundVisibility(.hidden)
         } else if #available(iOS 26, *) {
             title.sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .topBarTrailing) { CallButton(thread: thread) }.sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .topBarTrailing) { CallButtons(thread: thread) }.sharedBackgroundVisibility(.hidden)
         } else {
             title
-            ToolbarItem(placement: .topBarTrailing) { CallButton(thread: thread) }
+            ToolbarItem(placement: .topBarTrailing) { CallButtons(thread: thread) }
         }
     }
 }
@@ -115,16 +115,23 @@ private struct ThreadTitle: View {
     }
 }
 
-private struct CallButton: View {
+private struct CallButtons: View {
     @Environment(AppModel.self) private var model
     let thread: ThreadModel
 
     var body: some View {
-        // During a call it leads back to it, whichever chat is open.
-        Button { model.call(thread.id) } label: { ComposerSymbol(name: "phone").foregroundStyle(Color.accentColor) }
+        HStack(spacing: Space.s) {
+            button("Video call", "video", isVideo: true)
+            button("Call", "phone", isVideo: false)
+        }
+    }
+
+    /// During a call it leads back to it, whichever chat is open.
+    private func button(_ title: LocalizedStringKey, _ symbol: String, isVideo: Bool) -> some View {
+        Button { model.call(thread.id, isVideo: isVideo) } label: { ComposerSymbol(name: symbol).foregroundStyle(Color.accentColor) }
             .buttonStyle(.plain)
             .disabled(!thread.canCall && model.calls.call == nil)
-            .accessibilityLabel("Call")
-            .accessibilityShowsLargeContentViewer { Label("Call", systemImage: "phone") }
+            .accessibilityLabel(title)
+            .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
     }
 }

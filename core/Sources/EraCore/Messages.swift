@@ -160,7 +160,11 @@ public struct CallStats: Codable, Sendable, Hashable {
     public var falseHolds: Int
     /// The phone could tell voices from noise while it said the text. False: only by how loud they were. Nil: it did not listen, or is an older one.
     public var tellsVoices: Bool?
-    public init(callId: String, turn: Int, waitMs: Int? = nil, silenceMs: Int? = nil, gaps: Int = 0, gapMs: Int = 0, holds: Int = 0, falseHolds: Int = 0, tellsVoices: Bool? = nil) {
+    /// How loud the microphone had the user before this text, and the loudest of everything else. Decibels.
+    public var voiceDb: Int?
+    public var aroundDb: Int?
+    public init(callId: String, turn: Int, waitMs: Int? = nil, silenceMs: Int? = nil, gaps: Int = 0, gapMs: Int = 0, holds: Int = 0, falseHolds: Int = 0, tellsVoices: Bool? = nil, voiceDb: Int? = nil, aroundDb: Int? = nil) {
+        self.voiceDb = voiceDb; self.aroundDb = aroundDb
         self.tellsVoices = tellsVoices
         self.callId = callId; self.turn = turn; self.waitMs = waitMs; self.silenceMs = silenceMs
         self.gaps = gaps; self.gapMs = gapMs; self.holds = holds; self.falseHolds = falseHolds

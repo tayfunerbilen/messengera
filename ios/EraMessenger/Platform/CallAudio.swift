@@ -84,6 +84,7 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
     private var bringUp = 0
     private var isSettling = false
     private var lastRoute = ""
+    private var route: AudioRoute?
     private var micFormat: AVAudioFormat?
     private let sound: CallSound
     private var ticker: DispatchSourceTimer?
@@ -159,7 +160,11 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
         return AVAudioSession.sharedInstance().availableInputs?.contains { $0.portType != .builtInMic } == true
     }
 
-    private func emitRoute() { emit(.route(Self.currentRoute(), hasOthers: Self.hasOthers())) }
+    private func emitRoute() {
+        let now = Self.currentRoute()
+        if now != route { route = now; sound.moved() }
+        emit(.route(now, hasOthers: Self.hasOthers()))
+    }
 
     // MARK: Engine
 

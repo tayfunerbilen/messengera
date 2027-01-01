@@ -523,6 +523,8 @@ extension Service {
             parts += [ms("transcription", t.listenMs), ms("understanding", t.thinkMs), ms("answer after", t.sayMs), ms("first sound after", t.soundMs)]
         }
         if let s { parts.append("gaps \(s.gaps) (\(s.gapMs) ms), holds \(s.holds), false \(s.falseHolds)\(s.tellsVoices == false ? ", voices by loudness" : "")") }
+        // Without this nobody could say why the noise of a room was taken for the user, or the user for noise.
+        if let voice = s?.voiceDb { parts.append("voice \(voice) dB" + (s?.aroundDb.map { ", around \($0) dB" } ?? "")) }
         if !parts.isEmpty { log.write("turn \(turn): " + parts.compactMap { $0 }.joined(separator: ", ")) }
     }
 }

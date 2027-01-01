@@ -12,6 +12,8 @@ struct Endpointer: Sendable {
         var attention: Double?
         /// Loudness alone is not enough, a `SpeechDetector` must have heard a voice as well.
         var needsDetector = false
+        /// So long after the last sound it may still turn out to have been a voice.
+        var doubt = 0.35
         /// As loud as this is only somebody who speaks into the phone.
         var close = -90.0
         /// Voiced time needed to count as speech, so that a cough or a tap is not sent. "Evet" has about 0.25 s.
@@ -32,6 +34,9 @@ struct Endpointer: Sendable {
         /// The same with a `SpeechDetector`: a door or a cough changes nothing at all, however loud it is, not even for a moment.
         /// As it knows a voice, less of it is enough. The phone's own is a voice too: a quiet one has to go on after the phone has lowered its own.
         static let overSpeechDetected = Config(attention: 0.1, needsDetector: true, close: -33, minimumSpeech: 0.2, noSpeech: .infinity, startMargin: 14, absoluteFloor: -42)
+
+        /// An answer with a `SpeechDetector`: nothing but a voice begins it. A short word is over before the detector has judged it.
+        static func detected(noSpeech: Double) -> Config { Config(needsDetector: true, doubt: 0.6, noSpeech: noSpeech) }
 
         /// The Mac listens along and says whether the words sound finished.
         var live: Config {
@@ -57,6 +62,7 @@ struct Endpointer: Sendable {
     private(set) var config: Config
     private(set) var time = 0.0
     private(set) var noise: Double
+    private(set) var nearness: Nearness
     private(set) var isInSpeech = false
     private var speechStart = 0.0
     private var lastVoice = 0.0
@@ -65,8 +71,11 @@ struct Endpointer: Sendable {
     private var mean = 0.0
     private var variance = 0.0
     private var hasSyllables = false
-    /// The detector heard a voice in this sound.
+    /// The detector heard a voice in this sound, and until when.
     private var isDetected = false
+    private var lastDetected = 0.0
+    /// When something was as loud as the user, and since when.
+    private var lastNear = 0.0, nearSince = 0.0
     private var hasStarted = false
     private var isDone = false
     private(set) var isPaused = false
@@ -81,8 +90,9 @@ struct Endpointer: Sendable {
     /// How often it was no speech after all.
     private var alarms = 0
 
-    init(_ config: Config = Config()) {
+    init(_ config: Config = Config(), nearness: Nearness = Nearness()) {
         self.config = config
+        self.nearness = nearness
         noise = -60
         patience = config.trailingSilence
         floor = config.absoluteFloor
@@ -97,8 +107,10 @@ struct Endpointer: Sendable {
         time += duration
 
         let margin = isInSpeech ? config.stopMargin : config.startMargin
-        let isVoice = level > max(noise + margin, floor)
+        // However loud the room is: as loud as the user is always enough.
+        let isVoice = level > max(min(noise + margin, (nearness.voice ?? 0) - nearness.reach), floor) && isUser(level)
         trackNoise(level, duration, isVoice: isVoice)
+        if hasStarted, isVoice { nearness.hear(user: level, for: duration) }
         // After one cough somebody may still speak quietly. A second alarm is most likely the phone's own voice, which comes again with every loud syllable.
         floor = max(config.absoluteFloor, floor - (alarms < 2 ? 16 : 2) * duration)
 
@@ -106,8 +118,12 @@ struct Endpointer: Sendable {
         if isVoice {
             if !isInSpeech { isInSpeech = true; speechStart = time - duration; voiced = 0; hasSyllables = false; isDetected = false; hasStarted = false; near = 0; loudest = level }
             voiced += duration
-            if isAttentive { insisting += duration }
-            if level >= config.close { near += duration }
+            if isAttentive, level >= nearness.beginning { insisting += duration }
+            if level >= max(config.close, nearness.beginning) {
+                if near == 0 || time - lastNear > 0.6 { near = 0; nearSince = time }
+                near += duration
+                lastNear = time
+            }
             loudest = max(loudest, level)
             if variance >= 6 { hasSyllables = true }
             if isPaused {
@@ -117,7 +133,7 @@ struct Endpointer: Sendable {
             } else {
                 lastVoice = time
             }
-            if !isAttentive, !hasSpeech, hasSyllables, isDetected || !config.needsDetector, let a = config.attention, voiced >= a - Self.epsilon {
+            if !isAttentive, !hasSpeech, hasSyllables, level >= nearness.beginning, isDetected || !config.needsDetector, let a = config.attention, voiced >= a - Self.epsilon {
                 isAttentive = true
                 insisting = 0
                 result = .attention
@@ -125,10 +141,10 @@ struct Endpointer: Sendable {
         } else if isInSpeech {
             again = 0
             if hasSpeech {
-                if !isPaused { patience = config.trailingSilence + unhurried.unknown }
+                if !isPaused { patience = config.trailingSilence + unhurried.unknown + masked }
                 if quiet >= patience - Self.epsilon { return finish() }
                 if let p = config.pause, hasStarted, !isPaused, quiet >= p - Self.epsilon { isPaused = true; result = .paused }
-            } else if quiet >= 0.35 - Self.epsilon {
+            } else if quiet >= config.doubt - Self.epsilon {
                 isInSpeech = false
                 if isAttentive {
                     isAttentive = false
@@ -142,8 +158,12 @@ struct Endpointer: Sendable {
         if hasSpeech, !hasStarted {
             hasStarted = true
             isAttentive = false
+            lastDetected = time
+            lastNear = time
             // Steps or music may have gone on for long before somebody spoke.
             if config.needsDetector { speechStart = max(speechStart, time - 1.2) }
+            // And a television may talk until the moment they begin.
+            if nearness.isNoisy { speechStart = max(speechStart, min(nearSince, time) - 0.1) }
             result = .speechStarted
         }
         if time - began >= config.maximum, isInSpeech || config.noSpeech.isFinite { return hasSpeech ? finish() : quit() }
@@ -156,11 +176,21 @@ struct Endpointer: Sendable {
         // Mostly about what was before this sound.
         guard isInSpeech, end >= speechStart + 0.1 else { return }
         isDetected = true
+        lastDetected = max(lastDetected, end)
+    }
+
+    /// After the beginning of an answer: whether this is still the one who began it.
+    private mutating func isUser(_ level: Double) -> Bool {
+        guard hasStarted else { return true }
+        if nearness.isUser(level) { lastNear = time }
+        // Traffic and music can be as loud as they are. The detector looks at half a second at a time and is a little late.
+        return time - lastNear < Nearness.breath && (!config.needsDetector || time - lastDetected < 1.5)
     }
 
     /// The detector is gone. What was heard until now stays: somebody may be in the middle of a sentence.
     mutating func goOnWithoutDetector() {
         config.needsDetector = false
+        guard config.attention != nil else { return }
         config.attention = Config.overSpeech.attention
         config.minimumSpeech = Config.overSpeech.minimumSpeech
     }
@@ -169,7 +199,7 @@ struct Endpointer: Sendable {
     mutating func hint(isComplete: Bool) -> Result? {
         guard isPaused, !isDone else { return nil }
         // The interpreter is hardly ever ready earlier, so this costs nobody time.
-        patience = isComplete ? 0.5 + unhurried.complete : 1.5 + unhurried.open
+        patience = (isComplete ? 0.5 + unhurried.complete : 1.5 + unhurried.open) + masked
         return again == 0 && quiet >= patience - Self.epsilon ? finish() : nil
     }
 
@@ -179,6 +209,9 @@ struct Endpointer: Sendable {
     private var unhurried: (complete: Double, open: Double, unknown: Double) {
         spoken < 6 ? (0, 0.7, 0) : spoken < 15 ? (0.7, 1.2, 1) : spoken < 45 ? (1.2, 2, 1.8) : (2, 3.5, 3)
     }
+
+    /// The quiet end of a word is lost in the noise, so the rest after it seems longer than it is.
+    private var masked: Double { nearness.isNoisy ? 0.4 : 0 }
 
     /// What was said until now is the answer.
     mutating func stop() -> Result { hasSpeech ? finish() : quit() }
@@ -198,7 +231,7 @@ struct Endpointer: Sendable {
     private var hasSpeech: Bool {
         guard isInSpeech, !hasStarted else { return isInSpeech }
         guard voiced >= config.minimumSpeech - Self.epsilon, hasSyllables else { return false }
-        return !config.needsDetector || isDetected && (near >= Self.enough || insisting >= Self.insistence)
+        return near >= Self.enough && (isDetected || !config.needsDetector) || isDetected && insisting >= Self.insistence
     }
     /// The voice of the phone is lower after 0.06 s, and what is left of it needs up to 0.1 s to the microphone.
     private static let insistence = 0.18 - epsilon
@@ -257,12 +290,14 @@ struct UtteranceRecorder {
 
     private var samples: [Int16] = []
     private var used = 0
+    /// Where the last words before this pause ended.
+    private var rest: Int?
     private var endpointer: Endpointer
     private(set) var take: LiveTake?
     private static let frame = Wav.rate / 50
 
-    init(_ config: Endpointer.Config = .init(), take: LiveTake? = nil) {
-        endpointer = Endpointer(take == nil ? config : config.live)
+    init(_ config: Endpointer.Config = .init(), take: LiveTake? = nil, nearness: Nearness = Nearness()) {
+        endpointer = Endpointer(take == nil ? config : config.live, nearness: nearness)
         self.take = take
     }
 
@@ -282,13 +317,29 @@ struct UtteranceRecorder {
                 out.append(.speechStarted)
                 take?.begin(at: Int(endpointer.start * Double(Wav.rate)) / Self.frame * Self.frame)
                 send(&out)
-            case .paused: send(&out, isPause: true)
-            case .resumed: send(&out)
+            case .paused:
+                rest = used
+                send(&out, isPause: true)
+            case .resumed:
+                hush(until: used - Wav.rate / 5)
+                send(&out)
             case nil: if let take, take.hasBegun, !endpointer.isPaused, used - take.sent >= LiveTake.length { send(&out) }
             case let r?: return out + [output(r)]
             }
         }
         return out
+    }
+
+    /// What others say while the user thinks is not for the Mac. Quieter, not gone: silence without any sound makes recognisers invent words.
+    private mutating func hush(until end: Int) {
+        defer { rest = nil }
+        guard endpointer.nearness.isNoisy, let rest else { return }
+        let from = rest + Wav.rate / 5, fade = Wav.rate / 50
+        guard end - from > 2 * fade else { return }
+        for i in from..<end {
+            let edge = min(1, Double(min(i - from, end - i)) / Double(fade))
+            samples[i] = Int16(Double(samples[i]) * (1 - 0.94 * edge))
+        }
     }
 
     private mutating func send(_ out: inout [Output], isPause: Bool = false) {
@@ -307,6 +358,8 @@ struct UtteranceRecorder {
     /// Nobody wants the recording any more. Returns what the Mac must be told.
     mutating func cancel() -> CallVoice? { take?.cancel() }
 
+    /// What is known now about the loudness of the user.
+    var nearness: Nearness { endpointer.nearness }
     var isUndecided: Bool { endpointer.isUndecided }
     /// Somebody speaks, or has just stopped.
     var isInSpeech: Bool { endpointer.isInSpeech }

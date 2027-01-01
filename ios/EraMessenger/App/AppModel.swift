@@ -815,14 +815,19 @@ final class AppModel {
     // MARK: Calls
 
     /// Calls a session. What waits for an answer there comes up first; then the user may give it work. `request` when the user tapped the entry of a certain call.
-    /// During a call it leads back to that one.
-    func call(_ session: String, about request: String? = nil) {
-        guard calls.call == nil else { return isCallShown = calls.call?.phase != .ringing }
+    /// During a call it leads back to that one. `isVideo`: they want to see what the chat is building.
+    func call(_ session: String, about request: String? = nil, isVideo: Bool = false) {
+        guard calls.call == nil else {
+            isCallShown = calls.call?.phase != .ringing
+            // Whoever has switched the picture off wants it back.
+            if isVideo, calls.call?.live != nil { calls.showLive(true) }
+            return
+        }
         switch permissions.microphone {
         case .granted: break
         case .denied: return needsMicrophone = true
         case .unknown:
-            Task { if await permissions.askMicrophone() { call(session, about: request) } }
+            Task { if await permissions.askMicrophone() { call(session, about: request, isVideo: isVideo) } }
             return
         }
         let r = store.openRequest(in: session, preferred: request), canTalk = store.state.canCall(session)
@@ -832,23 +837,21 @@ final class AppModel {
         // Known beforehand; without a connection of its own the phone cannot know, so it tries.
         let isHopeless = r == nil && !canTalk || [.refused, .noNetwork, .macOffline].contains(link.problem)
         calls.dial(CallRing(callId: UUID().uuidString.lowercased(), requestId: r?.id ?? "", sessionId: session, callerName: store.thread(session).name,
-                            hasImages: r?.attachments.contains { $0.kind == .image } ?? false, expiresAt: .max), talks: canTalk, isHopeless: isHopeless)
+                            hasImages: isVideo || r?.attachments.contains { $0.kind == .image } ?? false, expiresAt: .max), talks: canTalk, isHopeless: isHopeless, isVideo: isVideo)
         followCall()
     }
 
     /// Tapped outside of the app: an entry in the phone's Recents, or the video button on the system's screen of a call.
     func call(tapped session: String?, isVideo: Bool) {
-        if calls.call == nil { return session.map { call($0) } ?? () }
-        isCallShown = calls.call?.phase != .ringing
-        // Whoever has switched the picture off wants it back.
-        if isVideo, calls.call?.live != nil { calls.showLive(true) }
+        // During a call it does not matter which one.
+        if let session = session ?? calls.call?.ring.sessionId { call(session, isVideo: isVideo) }
     }
 
     /// "Call again" on the screen of a call that was not answered.
     func callAgain() {
-        guard let ring = calls.ended?.ring else { return }
+        guard let ended = calls.ended else { return }
         closeEndedCall()
-        call(ring.sessionId, about: ring.requestId)
+        call(ended.ring.sessionId, about: ended.ring.requestId, isVideo: ended.isVideo)
     }
 
     /// Takes the screen of a call away that is over.

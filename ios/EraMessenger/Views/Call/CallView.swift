@@ -61,7 +61,7 @@ struct CallScene: Equatable {
             note = CallNote(call: call, card: card)
             // It rang with a picture, and the question has none: then it is a live one.
             let rung = model.store.card(ring.requestId)
-            offersLive = call.live != nil || ring.hasImages && (ring.requestId.isEmpty || rung?.request.attachments.contains { $0.kind == .image } == false)
+            offersLive = call.live != nil || call.isVideo || ring.hasImages && (ring.requestId.isEmpty || rung?.request.attachments.contains { $0.kind == .image } == false)
             hasLive = offersLive && model.calls.live != nil
             pictures = hasLive ? [] : card?.request.attachments.filter { $0.kind == .image } ?? []
         } else if !isUnreachable {

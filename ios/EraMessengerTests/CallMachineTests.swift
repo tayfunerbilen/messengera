@@ -392,6 +392,23 @@ import Testing
 
     var request: Effect { .send(.callRequest(CallRequest(callId: ring.callId, sessionId: ring.sessionId, requestId: ring.requestId))) }
 
+    /// Called to see something: the wish goes out with the first sentence, when there is a call at the Mac.
+    @Test func aVideoCallAsksForThePicture() {
+        var m = CallMachine()
+        let ring = CallRing(callId: "v", requestId: "", sessionId: "s", callerName: "S", hasImages: true, expiresAt: .max)
+        _ = m.handle(.dial(ring, talks: true, isVideo: true), now: 1000)
+        let asks = { (fx: [CallMachine.Effect]) in fx.contains(.send(.callShow(CallShow(callId: "v", isWanted: true)))) }
+        #expect(!asks(m.handle(.dialed, now: 1100)) && m.active?.wantsLive == true)
+        _ = m.handle(.audioActivated, now: 1200)
+        #expect(asks(m.handle(.say(CallSay(callId: "v", requestId: "", turn: 1, text: "Efendim?", expects: .reply)), now: 2000)))
+        // The Mac offers the picture before it has read the wish.
+        _ = m.handle(.live(CallLive(callId: "v", number: 1, state: .off)), now: 2100)
+        #expect(m.active?.wantsLive == true)
+        _ = m.handle(.live(CallLive(callId: "v", number: 2, state: .on, stream: "x")), now: 2600)
+        #expect(m.active?.isLive == true)
+        #expect(!asks(m.handle(.say(CallSay(callId: "v", requestId: "", turn: 2, text: "Bak.", expects: .reply)), now: 3000)))
+    }
+
     @Test func aCallToTheMacConnectsWithTheFirstSentence() {
         var m = CallMachine()
         let id = CallMachine.uuid(for: ring.callId)

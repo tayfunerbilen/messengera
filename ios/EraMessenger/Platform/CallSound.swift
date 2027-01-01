@@ -58,9 +58,8 @@ final class CallSound: @unchecked Sendable {
     /// When the user's last voice was heard, and how long it took to see that it was the last. Until the answer to it is heard.
     private var answered: (at: Double, silence: Double)?
     private var levelAt = -1.0
-    /// Where the detector began to listen to a long answer, and the end of the last voice in it. In samples that it was given.
-    private var watchedFrom: Int?
-    private var voiceEnd = 0
+    /// How loud the user is, and how loud everything else. Kept from one answer to the next.
+    private var nearness = Nearness()
     private let detector: (any SpeechDetecting)?
     /// Samples the detector was given: in all, when the recorder began, and those it has judged.
     private var given = 0, givenBefore = 0, judged = -1
@@ -206,6 +205,8 @@ final class CallSound: @unchecked Sendable {
             if let answered, stats != nil {
                 stats?.waitMs = Int((now - answered.at) * 1000)
                 stats?.silenceMs = Int(answered.silence * 1000)
+                stats?.voiceDb = nearness.voice.map { Int($0) }
+                stats?.aroundDb = nearness.around.map { Int($0) }
                 self.answered = nil
             }
         }
@@ -286,11 +287,15 @@ final class CallSound: @unchecked Sendable {
     func listen(noSpeechSeconds: Double, live: CallTurn?) {
         cancelRecording()
         answered = nil
-        recorder = UtteranceRecorder(.init(noSpeech: noSpeechSeconds), take: take(live, interrupts: nil))
+        recorder = UtteranceRecorder(isDetectorAwake ? .detected(noSpeech: noSpeechSeconds) : .init(noSpeech: noSpeechSeconds), take: take(live, interrupts: nil), nearness: nearness)
+        givenBefore = given
     }
 
+    /// The sound goes another way now, so the phone is at the ear no more, or is again.
+    func moved() { nearness = Nearness() }
+
     private func listenOverSpeech(_ live: CallTurn?) {
-        recorder = UtteranceRecorder(isDetectorAwake ? .overSpeechDetected : .overSpeech, take: take(live, interrupts: true))
+        recorder = UtteranceRecorder(isDetectorAwake ? .overSpeechDetected : .overSpeech, take: take(live, interrupts: true), nearness: nearness)
         // One text without it tells more than ten with it.
         if stats != nil, stats?.tellsVoices != false { stats?.tellsVoices = isDetectorAwake }
         givenBefore = given
@@ -307,25 +312,11 @@ final class CallSound: @unchecked Sendable {
         detector.add(samples)
     }
 
-    /// The noise of a street can be as loud as a voice, and would keep the recording going when they have long finished.
-    private func endNoise() {
-        guard !isOverSpeech || isOnHold, let r = recorder, r.spoken >= Self.watched else { return watchedFrom = nil }
-        if watchedFrom == nil { watchedFrom = given; voiceEnd = given }
-        guard isDetectorAwake, judged - voiceEnd >= Self.voiceless, let o = recorder?.stop() else { return }
-        watchedFrom = nil
-        heard(o)
-    }
-    /// Seconds of an answer after which the detector listens too.
-    private static let watched = 45.0
-    /// Samples. Longer than anybody stops to think while something else is as loud as they are.
-    private static let voiceless = Wav.rate * 20
-
     private func judged(_ isVoice: Bool, until end: Int) {
         judged = max(judged, end)
-        if isVoice { voiceEnd = max(voiceEnd, end) }
         if isOverSpeech, !isOnHold, let r = recorder, !r.needsDetector, !r.isUndecided, isDetectorAwake { return listenOverSpeech(listensLive) }
         // Half a second is judged at a time, and it may still be full of the user's last answer.
-        guard isVoice, isOverSpeech, !isOnHold, end - givenBefore >= Wav.rate * 3 / 10 else { return }
+        guard isVoice, end - givenBefore >= Wav.rate * 3 / 10 else { return }
         recorder?.detected(until: end - givenBefore)
     }
 
@@ -374,28 +365,31 @@ final class CallSound: @unchecked Sendable {
     /// Before anything was said nobody is hurried.
     func hearNothing(_ count: Int) {
         guard count > 0, recorder?.isInSpeech == true else { return }
+        // The detector gets nothing for this time.
+        givenBefore -= count
         recorder?.addSilence(count).forEach(heard)
     }
 
     func hear(_ samples: [Int16]) {
-        guard recorder != nil, !samples.isEmpty else { return }
+        guard !samples.isEmpty else { return }
+        guard recorder != nil else {
+            // The user waits for an answer. Whatever is loud now is not them.
+            if text == nil { nearness.hear(around: UtteranceRecorder.level(samples[...]), for: Double(samples.count) / Double(Wav.rate)) }
+            return
+        }
         let now = clock()
         if !isOverSpeech || isOnHold, now - levelAt >= 0.05 {
             levelAt = now
             // -55 dB is a quiet room, -15 dB a close voice.
             onEvent(.level(Float(min(1, max(0, (UtteranceRecorder.level(samples[...]) + 55) / 40)))))
         }
-        if isOverSpeech, !isOnHold {
-            give(samples)
-            if recorder?.needsDetector == true, !isDetectorAwake {
-                Log.call.error("the voice detector went silent")
-                recorder?.goOnWithoutDetector()
-                if stats != nil { stats?.tellsVoices = false }
-            }
+        give(samples)
+        if recorder?.needsDetector == true, !isDetectorAwake {
+            Log.call.error("the voice detector went silent")
+            recorder?.goOnWithoutDetector()
+            if stats != nil { stats?.tellsVoices = false }
         }
-        if watchedFrom != nil { give(samples) }
         recorder?.add(samples).forEach(heard)
-        endNoise()
     }
 
     private func heard(_ o: UtteranceRecorder.Output) {
@@ -417,11 +411,13 @@ final class CallSound: @unchecked Sendable {
         case .utterance(let d, let ms, let last):
             let quiet = recorder?.quiet ?? 0
             answered = (clock() - quiet, quiet)
+            if let recorder { nearness = recorder.nearness }
             recorder = nil
             isOverSpeech = false
             onEvent(.utterance(d, durationMs: ms, last: last.map(withHeard)))
         case .silence:
             if isOverSpeech, !isOnHold { return listenOverSpeech(listensLive) }
+            nearness.doubt()
             recorder = nil
             isOverSpeech = false
             onEvent(.silence)

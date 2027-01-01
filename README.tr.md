@@ -87,4 +87,6 @@ Aramalarda daha doğal Türkçe sesler için `era voice install` (yaklaşık 1,3
 
 Sınırların ve gizliliğin tamamı [README.md](README.md), komutlar ve kullanım [docs/USAGE.md](docs/USAGE.md) içinde (İngilizce). Bir sorun olursa önce `era doctor` yaz. Sorularını ve önerilerini Türkçe de açabilirsin.
 
+Messengera bağımsız bir projedir. Anthropic ya da Apple tarafından yapılmadı ve onaylanmadı.
+
 Lisans: [MIT](LICENSE)

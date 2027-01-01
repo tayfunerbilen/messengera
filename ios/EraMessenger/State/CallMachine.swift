@@ -58,6 +58,8 @@ struct CallMachine: Equatable, Sendable {
         var liveWish: Bool?
         /// What became of the work that the user gave in this call.
         fileprivate(set) var work: CallWork?
+        /// The user called to see something.
+        fileprivate(set) var isVideo = false
         /// There was a live picture at some time.
         fileprivate(set) var wasLive = false
 
@@ -103,6 +105,8 @@ struct CallMachine: Equatable, Sendable {
         var notice: String?
         /// Something was shown live.
         var wasLive = false
+        /// The user called to see something.
+        var isVideo = false
     }
 
     enum Event: Equatable, Sendable {
@@ -110,7 +114,7 @@ struct CallMachine: Equatable, Sendable {
         case ring(CallRing, mustReport: Bool?)
         /// The user calls. The phone makes up the ring itself; its request is empty when nothing is open. `talks`: they want to say something of their own.
         /// `isHopeless`: the Mac is away or the chat takes no calls; the call only looks as if it was tried.
-        case dial(CallRing, talks: Bool, isHopeless: Bool = false)
+        case dial(CallRing, talks: Bool, isHopeless: Bool = false, isVideo: Bool = false)
         /// There is a connection to the Mac.
         case macReached
         /// CallKit accepted our call.
@@ -219,7 +223,7 @@ struct CallMachine: Equatable, Sendable {
     mutating func handle(_ event: Event, now: Millis = .now) -> [Effect] {
         switch event {
         case .ring(let r, let must): return ring(r, must, now)
-        case .dial(let r, let talks, let isHopeless): return dial(r, talks, isHopeless, now)
+        case .dial(let r, let talks, let isHopeless, let isVideo): return dial(r, talks, isHopeless, isVideo, now)
         case .unreadablePush(let must): return must ? [.reportAndEnd(UUID(), nil)] : []
         case .macEnded(let e): return macEnded(e, now)
         default: break
@@ -257,10 +261,11 @@ struct CallMachine: Equatable, Sendable {
         return [.report(id, r), .connect, .schedule(.ring, seconds: max(Self.shortestRing, Double(r.expiresAt - now) / 1000))]
     }
 
-    private mutating func dial(_ r: CallRing, _ talks: Bool, _ isHopeless: Bool, _ now: Millis) -> [Effect] {
+    private mutating func dial(_ r: CallRing, _ talks: Bool, _ isHopeless: Bool, _ isVideo: Bool, _ now: Millis) -> [Effect] {
         guard active == nil else { return [] }
         let id = Self.uuid(for: r.callId)
         active = Active(ring: r, uuid: id, phase: .connecting, isOutgoing: true, talks: talks, startedAt: now)
+        active?.isVideo = isVideo
         return isHopeless ? [.schedule(.hopeless, seconds: Self.hopelessWait)] : [.startInCallKit(id, r), .connect, .schedule(.firstSay, seconds: Self.dialWait)]
     }
 
@@ -311,7 +316,7 @@ struct CallMachine: Equatable, Sendable {
         if tellMac { fx.append(.send(.callEnd(CallEnd(callId: a.ring.callId, reason: reason)))) }
         if let kit { fx.append(.endInCallKit(a.uuid, kit)) }
         fx.append(.ended(Summary(ring: a.ring, reason: reason, wasAnswered: a.isAnswered, isOutgoing: a.isOutgoing, startedAt: a.startedAt,
-                                 seconds: a.connectedAt.map { Int(max(0, now - $0) / 1000) }, notice: notice, wasLive: a.wasLive)))
+                                 seconds: a.connectedAt.map { Int(max(0, now - $0) / 1000) }, notice: notice, wasLive: a.wasLive, isVideo: a.isVideo)))
         return fx
     }
 
@@ -324,6 +329,7 @@ struct CallMachine: Equatable, Sendable {
         case .dialed:
             guard a.isOutgoing, !a.isAnswered else { return [] }
             a.answeredAt = now
+            if a.isVideo { a.liveWish = true }
             return [.connect, .send(.callRequest(CallRequest(callId: a.ring.callId, sessionId: a.ring.sessionId, requestId: a.talks || a.ring.requestId.isEmpty ? nil : a.ring.requestId))),
                     .schedule(.audio, seconds: Self.audioWait), .schedule(.firstSay, seconds: Self.dialWait)]
 
@@ -411,7 +417,9 @@ struct CallMachine: Equatable, Sendable {
             a.endsAfterSpeech = false
             // The Mac is there, so whoever watches may be silent as long as before.
             if a.isLive { a.silences = 0 }
-            let quiet: [Effect] = (isFirst && a.isOutgoing ? [.connectedInCallKit(a.uuid)] : []) + [.cancel(.firstSay), .cancel(.thinking), .cancel(.reply), .cancel(.giveUp), .cancel(.farewell)]
+            // The Mac knows nothing of a call with a picture before there is a call.
+            let picture: [Effect] = isFirst && a.isVideo && a.liveWish == true ? [.send(.callShow(CallShow(callId: a.ring.callId, isWanted: true))), .schedule(.live, seconds: Self.liveWait)] : []
+            let quiet: [Effect] = picture + (isFirst && a.isOutgoing ? [.connectedInCallKit(a.uuid)] : []) + [.cancel(.firstSay), .cancel(.thinking), .cancel(.reply), .cancel(.giveUp), .cancel(.farewell)]
             a.isThinking = false
             guard a.isAudioActive, !a.isInterrupted else { return quiet + (a.isInterrupted && isGoodbye(a) ? [.schedule(.farewell, seconds: Self.giveUpWait)] : []) }
             switch a.speech {
@@ -475,7 +483,7 @@ struct CallMachine: Equatable, Sendable {
             guard l.callId == a.ring.callId, a.isAnswered, a.live.map({ l.number > $0.number }) ?? true else { return [] }
             let was = a.isLive
             // The answer to an earlier press. The user has pressed again since, and the answer to that is on its way.
-            if l.state == .off, a.liveWish == true, a.live != nil {
+            if l.state == .off, a.liveWish == true, a.live != nil || a.isVideo {
                 a.live = l
                 return liveChanged(&a, was)
             }
@@ -672,6 +680,7 @@ struct EndedCall: Equatable, Sendable {
     }
     let ring: CallRing
     let isOutgoing: Bool
+    let isVideo: Bool
     let outcome: Outcome
 
     /// Nil for a call that never was on the screen.
@@ -679,6 +688,7 @@ struct EndedCall: Equatable, Sendable {
         guard s.wasAnswered || s.isOutgoing else { return nil }
         ring = s.ring
         isOutgoing = s.isOutgoing
+        isVideo = s.isVideo
         outcome = switch s.reason {
         case .busy: .busy
         case .hungUp, .declined, .answeredOnMac: .over
