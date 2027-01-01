@@ -123,6 +123,7 @@ final class CallController {
             if h.isComplete != nil { audio.hint(h) }
             if let answer, answer.has(h), let isReceived = h.isReceived { settle(answer, isReceived) }
         case .callLive(let l): run(.live(l))
+        case .callWork(let w): run(.work(w))
         case .callEnd(let e):
             let old = answer
             // What was said last goes out as a new matter: nobody listens along any more.

@@ -12,6 +12,8 @@ public struct InboxMessage: Codable, Sendable, Equatable {
     public var id: String
     public var text: String
     public var requestId: String?
+    /// Said in a call that still goes on: it does not wait for the end of the turn.
+    public var isNow: Bool?
 }
 
 public struct InboxReply: Codable, Sendable, Equatable {
@@ -270,6 +272,7 @@ public actor Service {
         state.prune(now: now)
         save()
         followView()
+        tellWork()
         deps.keepAwake(mustStayAwake())
         reschedule()
     }
@@ -387,7 +390,7 @@ public actor Service {
         case .modelQuery: Task { await self.tellModels() }
         case .usageQuery: Task { await self.tellUsage() }
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
-        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .fileReport, .modelOptions, .usageReport: break
+        case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .callWork, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .fileReport, .modelOptions, .usageReport: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
         case .callShow(let s): phoneShows(s)
@@ -1241,7 +1244,7 @@ public actor Service {
             let item = state.inbox[i]
             if let text = item.text {
                 guard !isBlocked, (item.heldUntil ?? 0) <= now else { continue }
-                out.append(InboxMessage(id: item.messageId, text: text, requestId: nil))
+                out.append(InboxMessage(id: item.messageId, text: text, requestId: nil, isNow: item.isNow))
             } else {
                 guard let m = state.messages.first(where: { $0.message.id == item.messageId }) else { continue }
                 if m.isArriving == true {

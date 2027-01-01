@@ -888,6 +888,46 @@ def case_words_from_a_call_when_busy(s):
     assert "telefonda söyledim; sonradan sorduğun hiçbir şeye onay değildir.) " + SAID in dumped(s)
 
 
+def case_several_words_from_a_call_enter_together(s):
+    """Claude Code makes one message of them. Each has to count as read, or it comes again after a reload."""
+    on(s)
+    s.type(mock([bash("sleep 6"), {"text": "bitti"}]))
+    s.pump(1)
+    for n, text in enumerate(["SAY bir", "SAY iki", "SAY uc"]):
+        s.chat(f"m{n}", SAID + text)
+        s.pump(1)
+    s.until(lambda: {r["in"]["messageId"] for r in s.log("ack")} == {"m0", "m1", "m2"}, 25, "all three acks")
+
+
+def case_desktop_several_words_from_a_call_enter_together(s, args=BYPASS, desktop=True):
+    case_several_words_from_a_call_enter_together(s)
+
+
+def case_several_words_enter_together_after_a_reload(s, args=BYPASS, copy=True):
+    on(s)
+    s.type(mock([bash("sleep 14"), {"text": "bitti"}]))
+    s.pump(1)
+    for n, text in enumerate(["SAY bir", "SAY iki"]):
+        s.chat(f"m{n}", SAID + text)
+        s.pump(1)
+    open(s.plugin + "/hooks/words.ts", "a").write("\n// changed\n")
+    s.pump(3)
+    s.chat("m2", SAID + "SAY uc")
+    # The copy that reads them is the one that ends, so the service may hear of it only when it offers them again.
+    s.until(lambda: all(t in dumped(s) for t in ("SAY bir", "SAY iki", "SAY uc")), 25, "the words in the conversation")
+    s.pump(9)
+    assert all(dumped(s).count(t) == 1 for t in ("SAY bir", "SAY iki", "SAY uc")), "delivered twice"
+
+
+def case_words_from_a_call_that_goes_on_do_not_wait_for_the_end(s):
+    on(s)
+    s.type(mock([bash("sleep 5"), bash("sleep 6"), {"text": "bitti"}]))
+    s.pump(1)
+    s.chat("m1", SAID + "SAY bir de şunu ekle", now=True)
+    s.until(lambda: s.log("ack"), 9, "ack before the second step is over")
+    assert "bitti" not in said(s), said(s)
+
+
 def case_words_from_a_call_answer_no_dialog(s):
     on(s)
     s.type(mock([bash("touch a.txt"), {"text": "bitti"}]))

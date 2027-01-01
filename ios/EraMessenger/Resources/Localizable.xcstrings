@@ -1860,6 +1860,16 @@
         }
       }
     },
+    "Got it. I'll start after this step." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aldım, bu adım bitince başlıyorum"
+          }
+        }
+      }
+    },
     "Hi, the form is ready. I wanted to check with you before I send it." : {
       "localizations" : {
         "tr" : {
@@ -4408,6 +4418,16 @@
         }
       }
     },
+    "Working on what you asked for" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İsteğin üzerinde çalışıyorum"
+          }
+        }
+      }
+    },
     "Write a message" : {
       "localizations" : {
         "tr" : {
@@ -4424,6 +4444,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cevap yaz"
+          }
+        }
+      }
+    },
+    "Writing the answer" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cevabı yazıyor"
           }
         }
       }

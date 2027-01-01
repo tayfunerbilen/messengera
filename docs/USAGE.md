@@ -22,7 +22,7 @@ Pages need Google Chrome on the Mac. They open in a browser of their own, withou
 
 **Step in by voice.** While you look, say what you want to happen on the shared screen.
 - *Move it:* "Go to the settings", "scroll down", "go back", "type Ada as the name". It happens at once, without asking. Speak in the middle of it ("stop") and it stops. Buttons that delete, pay, send, publish or sign in are read out to you first and pressed only after your yes.
-- *Change it:* "Make this button blue", "add a search field here", "fix this error". Claude gets your words at once, with a picture of the screen, and starts while you go on talking. The new version comes to the same picture, and you hear in a sentence or two when it is done, when it failed, or when Claude has a question.
+- *Change it:* "Make this button blue", "add a search field here", "fix this error". Claude gets your words at once, with a picture of the screen, and starts while you go on talking. A line above the buttons says that your words arrived and what Claude does right now, and now and then you hear it too; ask "what are you doing?" whenever you like. The new version comes to the same picture, and you hear in a sentence or two when it is done, when it failed, or when Claude has a question.
 - *Both:* "Go to the settings and make the title there bigger."
 
 If Claude is waiting for your answer, the change you ask for becomes that answer. A permission or a plan needs your decision first. What was done on the screen stands in the chat, one line each time.

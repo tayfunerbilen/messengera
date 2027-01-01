@@ -60,6 +60,9 @@ struct Call {
     /// They want to see it as soon as the session, which knows that, tells what there is.
     var waitsForLive = false
     var hasPassedLive = false
+    /// What the phone was told last about the work of this call, and how often.
+    var toldWork: CallWork.State?
+    var workNumber = 0
     var isRelayOld = false
     /// What the conversation knows of the live picture.
     var toldView: LiveView?
@@ -551,7 +554,7 @@ extension Service {
             }
             carryOut(outcome, r, aside: step.aside, putsOff: putsOff)
             // The answer to a question that came up while they look: they want to hear how it goes on.
-            if c.screen.hasOrdered, outcome.verdict != .deny { call?.screen.orders.append(.init(id: r.id, givenAt: now, isRead: true)) }
+            if c.screen.hasOrdered, outcome.verdict != .deny { ordered(r.id, isRead: true) }
             call?.aside = nil
             return moveOn(saying: step.text, heard: step.heard, reason: .finished, isLast: isLast)
         }

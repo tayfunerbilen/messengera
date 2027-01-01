@@ -286,7 +286,7 @@ final class AppModel {
 
     private func receive(_ m: Message) {
         switch m {
-        case .callRing, .callSay, .callSpeech, .callHint, .callLive, .callEnd:
+        case .callRing, .callSay, .callSpeech, .callHint, .callLive, .callWork, .callEnd:
             calls.receive(m)
             followCall()
         case .receipt(let r):
@@ -372,6 +372,7 @@ final class AppModel {
                           voipToken: hasTokens ? push?.token : nil, alertToken: hasTokens ? alertToken : nil, pushEnvironment: PushEnvironment.current,
                           tapKey: keys.tapKey, biometricKey: keys.biometricKey, voice: Voices.chosenMacVoice(defaults), language: .current, manner: .chosen(defaults))
         h.showsLive = true
+        h.showsWork = true
         return h
     }
 

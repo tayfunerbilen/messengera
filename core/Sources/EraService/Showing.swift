@@ -298,6 +298,7 @@ extension Service {
     private func view(_ c: Call) -> LiveView {
         let target = session(c.sessionId)?.live?.target
         var v = LiveView(name: target?.source.name, isShown: showing != nil)
+        v.doing = doingNow(c)
         if let s = showing { v.name = s.target.source.name }
         else if deps.liveStage == nil { v.problem = tx("This Mac can't show live pictures.", tr: "Bu Mac canlı görüntü gösteremiyor.") }
         else if state.phone?.hello.showsLive != true { v.problem = tx("The app on your phone is too old for live pictures.", tr: "Telefonundaki uygulama canlı görüntü için eski, güncellemen gerekiyor.") }

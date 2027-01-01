@@ -56,6 +56,8 @@ struct CallMachine: Equatable, Sendable {
         var live: CallLive?
         /// The user has pressed the button, or it rang with a picture, and the Mac has not said anything about it since.
         var liveWish: Bool?
+        /// What became of the work that the user gave in this call.
+        fileprivate(set) var work: CallWork?
         /// There was a live picture at some time.
         fileprivate(set) var wasLive = false
 
@@ -141,6 +143,7 @@ struct CallMachine: Equatable, Sendable {
         case tapped
         case tapRefused(String)
         case live(CallLive)
+        case work(CallWork)
         /// The user switches the live picture on or off.
         case showLive(Bool)
         case macEnded(CallEnd)
@@ -479,6 +482,11 @@ struct CallMachine: Equatable, Sendable {
             a.live = l
             a.liveWish = nil
             return [.cancel(.live)] + liveChanged(&a, was)
+
+        case .work(let w):
+            guard w.callId == a.ring.callId, a.isAnswered, a.work.map({ w.number > $0.number }) ?? true else { return [] }
+            a.work = w
+            return []
 
         case .showLive(let isOn):
             guard a.isAnswered, a.wantsLive != isOn else { return [] }

@@ -460,6 +460,133 @@ struct MovingTests {
         await b.service.stop()
     }
 
+    // MARK: While they wait
+
+    private func does(_ b: Bench, _ text: String, tool: String = "Bash") async throws {
+        try await b.service.updateActivity(try EraJSON.decode(ActivityInput.self, from: Data(#"{"sessionId":"s1","phase":"working","text":"\#(text)","tool":"\#(tool)"}"#.utf8)))
+    }
+    private func works(_ b: Bench) async -> [CallWork.State] { await b.link.works.map(\.state) }
+    private func showsWork(_ b: Bench) async throws {
+        var h = b.phone.hello
+        h.showsLive = true
+        h.showsWork = true
+        b.link.phone(.hello(h))
+        _ = try await eventually("hello") { await b.service.state.phone?.hello.showsWork == true ? true : nil }
+    }
+
+    @Test func theyHearThatTheirWorkArrivedAndWhatIsBeingDone() async throws {
+        let c = FakeConversation(steps: [order("başlığı büyüt")]), b = try await looking(c)
+        try await showsWork(b)
+        try await does(b, "Testler çalışıyor")
+        await speak(b, 1)
+        _ = try await b.say(2)
+        // It does not wait for the end of the turn.
+        let m = try await b.inbox()
+        #expect(m.isNow == true)
+        #expect(await works(b) == [.waiting])
+        await over(b, 2)
+        await b.pass(7)
+        #expect(try await b.say(3).text == "İsteğini aldım, elimdeki adım biter bitmez başlıyorum. Şu an: Testler çalışıyor.")
+        await over(b, 3)
+        await b.service.acknowledge(messageId: m.id, delivered: true)
+        await b.pass(1)
+        #expect(await works(b) == [.waiting, .working])
+        // The same step is not told twice.
+        await b.pass(20)
+        #expect(await b.link.says.count == 3)
+        try await does(b, "Başlığın boyu büyütülüyor")
+        await b.pass(5)
+        #expect(try await b.say(4).text == "Şu an: Başlığın boyu büyütülüyor.")
+        await over(b, 4)
+        try await ends(b, "Başlık büyüdü.")
+        await b.pass(3)
+        #expect(try await b.say(5).text == "Başlık büyüdü.")
+        #expect(await works(b).contains(.done))
+        await over(b, 5)
+        await b.pass(1)
+        #expect(await works(b).last == .gone)
+        await b.pass(100)
+        #expect(await b.link.says.count == 5)
+        await b.service.stop()
+    }
+
+    @Test func claudesOwnWordsAreSaidMeanwhileButNotThoseFromBefore() async throws {
+        let c = FakeConversation(steps: [order("başlığı büyüt")]), b = try await looking(c)
+        try await does(b, .working)
+        await speak(b, 1)
+        _ = try await b.say(2)
+        await over(b, 2)
+        let m = try await b.inbox()
+        _ = try await b.service.reply(sessionId: "s1", cwd: "/tmp/proje", text: "Eski işin ara sözü.", isLast: false)
+        await b.service.acknowledge(messageId: m.id, delivered: true)
+        await b.pass(5)
+        #expect(await b.link.says.count == 2)
+        _ = try await b.service.reply(sessionId: "s1", cwd: "/tmp/proje", text: "Başlık iki yerde tanımlıymış, ikisini de düzeltiyorum.", isLast: false)
+        try await does(b, .working)
+        await b.pass(4)
+        #expect(try await b.say(3).text == "Başlık iki yerde tanımlıymış, ikisini de düzeltiyorum.")
+        await over(b, 3)
+        await b.pass(20)
+        #expect(await b.link.says.count == 3)
+        // With nothing new to tell, a sign of life after a minute.
+        await b.pass(45)
+        #expect(try await b.say(4).text.hasPrefix("Hâlâ üzerinde çalışıyorum") == true)
+        await b.service.stop()
+    }
+
+    @Test func aWindowAtTheMacThatStopsTheWorkIsToldOnce() async throws {
+        let c = FakeConversation(steps: [order("başlığı büyüt")]), b = try await looking(c)
+        try await does(b, .working)
+        await speak(b, 1)
+        _ = try await b.say(2)
+        await over(b, 2)
+        await b.service.acknowledge(messageId: try await b.inbox().id, delivered: true)
+        try await does(b, .waitingAtMac)
+        await b.pass(3)
+        #expect(try await b.say(3).text.contains("Mac'inde cevabını bekleyen bir pencere var"))
+        await over(b, 3)
+        await b.pass(90)
+        #expect(await b.link.says.count == 3)
+        await b.service.stop()
+    }
+
+    @Test func nothingIsSaidOverAQuestionOrWithoutWork() async throws {
+        let c = FakeConversation(steps: [order("başlığı büyüt", saying: "Yaptırıyorum. Rengi de değişsin mi?")]), b = try await looking(c)
+        try await does(b, "Testler çalışıyor")
+        await b.pass(40)
+        #expect(await b.link.says.count == 1)
+        await speak(b, 1)
+        _ = try await b.say(2)
+        await over(b, 2)
+        await b.pass(40)
+        #expect(await b.link.says.count == 2)
+        await b.service.stop()
+    }
+
+    @Test func whoeverWaitsForTheUserDoesNotSayThatItWorks() async throws {
+        let c = FakeConversation(steps: [order("başlığı büyüt")]), b = try await looking(c)
+        try await does(b, .working)
+        await speak(b, 1)
+        _ = try await b.say(2)
+        await over(b, 2)
+        await b.service.acknowledge(messageId: try await b.inbox().id, delivered: true)
+        try await does(b, .waitingForYou)
+        await b.pass(90)
+        #expect(await b.link.says.count == 2)
+        _ = try await eventually("nothing to tell") { let last = await c.views.last; return last != nil && last?.doing == nil ? true : nil }
+        await b.service.stop()
+    }
+
+    @Test func theConversationKnowsWhatIsBeingDone() async throws {
+        let c = FakeConversation(steps: [order("başlığı büyüt")]), b = try await looking(c)
+        try await does(b, "Testler çalışıyor")
+        await speak(b, 1)
+        _ = try await b.say(2)
+        let told = try await eventually("told") { await c.views.last { $0.doing?.contains("asked for in this call") == true } }
+        #expect(told.doing?.contains("Testler çalışıyor") == true)
+        await b.service.stop()
+    }
+
     @Test func everyTurnThatTookAnOrderIsTold() async throws {
         let c = FakeConversation(steps: [order("başlığı büyüt"), order("rengini değiştir")]), b = try await looking(c)
         await speak(b, 1)

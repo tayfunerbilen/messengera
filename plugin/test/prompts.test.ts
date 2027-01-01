@@ -149,6 +149,17 @@ describe('words from the phone', () => {
     expect(c.submits.at(-1)!.isOwnTurn).toBe(false)
   })
 
+  test('several that enter as one message are all read, and no other', async () => {
+    const c = await claude()
+    for (const id of ['a', 'evet', 'c']) await c.add(id, { isAlone: true })
+    await c.add('e')
+    c.conversation.push('e', 'a\nevet\nc')
+    c.prompts.enter(c.prompts.find('c')!)
+    await c.step()
+    expect(c.acks.map(([id]) => id).sort()).toEqual(['a', 'c', 'evet'])
+    expect(c.prompts.progress('e')).toBe('queued')
+  })
+
   test('that waited for hours say so', async () => {
     const c = await claude()
     await c.add('a', { at: Date.now() - 3 * 3_600_000 - 1_000 })

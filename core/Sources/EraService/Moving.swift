@@ -38,6 +38,18 @@ struct ScreenTalk {
         /// The turn that took it has ended.
         var isOver = false
     }
+    /// What the user heard about the work meanwhile.
+    struct Progress {
+        /// Of the newest order.
+        var since: Millis = 0
+        var hasSaidItWaits = false
+        var hasToldWindow = false
+        /// Of Claude's words that were said last, or that came before the order.
+        var wordsAt: Millis = 0
+        /// What was being done when it was said last.
+        var step: String?
+        var count = 0
+    }
     /// A question of the session that came up meanwhile, ready to be asked.
     struct Prepared {
         let id: String
@@ -56,6 +68,7 @@ struct ScreenTalk {
     var hasHands = false
     var orders: [Order] = []
     var hasOrdered = false
+    var progress = Progress()
     /// How the turn that took an order ended.
     var ended: (text: String, at: Millis, isNote: Bool)?
     var raising: String?
@@ -252,9 +265,9 @@ extension Service {
     /// Kept at once, so that nothing is lost while the screen is being read. Several leave in the order in which they were said.
     private func pass(order: String, session id: String) {
         let item = UUID().uuidString.lowercased(), hands = hands, source = showing?.target.source, order = Self.guarded(order)
-        state.inbox.append(InboxItem(messageId: item, sessionId: id, receivedAt: now, text: Self.asideMark + order, heldUntil: hands == nil ? nil : now + Self.asidePause))
+        state.inbox.append(InboxItem(messageId: item, sessionId: id, receivedAt: now, text: Self.asideMark + order, heldUntil: hands == nil ? nil : now + Self.asidePause, isNow: true))
         if state.sessions.contains(where: { $0.info.id == id }) { isBack(id) }
-        call?.screen.orders.append(.init(id: item, givenAt: now))
+        ordered(item)
         log.write("work goes to the session during the call")
         guard let hands, let source else { feedInbox(id); return changed() }
         changed()
@@ -298,7 +311,7 @@ extension Service {
         call?.told = nil
         call?.aside = nil
         call?.wantsTalk = !isLast && session(r.sessionId).map { $0.hasPlugin && $0.info.isEnabled } ?? false
-        call?.screen.orders.append(.init(id: r.id, givenAt: now, isRead: true))
+        ordered(r.id, isRead: true)
         call?.screen.opensQuietly = !text.isEmpty
         if isAwaited {
             guard c.generation == generation else { return }
@@ -358,7 +371,12 @@ extension Service {
 
     func orderIsRead(_ id: String, _ isDelivered: Bool) {
         guard let i = call?.screen.orders.firstIndex(where: { $0.id == id }) else { return }
-        if isDelivered { call?.screen.orders[i].isRead = true; return }
+        if isDelivered {
+            call?.screen.orders[i].isRead = true
+            // What Claude wrote before was about something else.
+            call?.screen.progress.wordsAt = now
+            return
+        }
         call?.screen.orders.remove(at: i)
         guard showing != nil else { return }
         let text = tx("I couldn't pass on what you just asked for.", tr: "Az önce istediğini iletemedim.")
@@ -462,7 +480,9 @@ extension Service {
         if let l = c.screen.later, l.isAwaited { times.append(now) } else if let quiet = quiet(c) {
             // A question that waits for a yes is not talked over.
             if let l = c.screen.later { if !isHeldBack(l, c) { times.append(quiet) } } else if c.lastSay?.expects == .reply, c.screen.acting == nil {
-                if c.screen.prepared != nil { times.append(quiet) } else if c.screen.raising == nil, let w = whatBecame(c) { times.append(max(quiet, w.from)) }
+                if c.screen.prepared != nil { times.append(quiet) } else if c.screen.raising == nil {
+                    if let w = whatBecame(c) { times.append(max(quiet, w.from)) } else if let w = whatGoesOn(c, quiet: quiet) { times.append(w.from) }
+                }
             }
         }
         return times.min()
@@ -503,7 +523,9 @@ extension Service {
         }
         guard c.lastSay?.expects == .reply, c.screen.acting == nil, let quiet = quiet(c), now >= quiet, !isAnswering(c) else { return false }
         if let p = c.screen.prepared { bringUp(p); return true }
-        guard question(for: c) == nil, let w = whatBecame(c), now >= w.from else { return false }
+        guard question(for: c) == nil else { return false }
+        guard let w = whatBecame(c) else { return sayProgress(c, quiet: quiet) }
+        guard now >= w.from else { return false }
         call?.screen.orders.removeAll { c.screen.ended == nil ? $0.isRead : $0.isOver }
         call?.screen.ended = nil
         say(w.text, expects: .reply)

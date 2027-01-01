@@ -79,6 +79,8 @@ It follows the call screen of the iPhone and is always dark, blue at the top and
 
 What Claude builds can be there live. The voice opens and closes it, in the same call, and the button does the same without a word. Silence is normal while somebody looks: no "Anything else?", and 10 minutes instead of the usual wait before the call ends. The spoken answer stays short ("Opening it.", "Okay, I turned it off."). When it cannot be shown, one sentence says why.
 
+**While Claude works** nobody should have to wonder whether their words arrived. A line above the buttons says it with the turning ring of the chat list: "Got it. I'll start after this step.", "Working on what you asked for", "Done", and below it what is being done right now. In a live picture without buttons only the step remains, small, where a phone has nothing but its bar. The voice says less than the screen: what Claude found or begins, in its own words, and never just to fill a silence.
+
 "Message" opens the chat without interrupting the call, and the green "Return to call" bar at the top leads back. When a call cannot be connected, "Cancel" and "Call again" remain.
 
 A tap on a notification or on "Message" always leads to the chat itself; a page that was open above it closes.

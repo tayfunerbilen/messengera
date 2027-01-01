@@ -261,7 +261,10 @@ public actor ClaudeInterpreter: Interpreter {
         if let a = t.alsoHeard { o["also_heard"] = a }
         if let h = t.heardOnly { o["user_heard_only"] = h }
         if let r = t.readBack { o["read_back"] = r }
-        if t.live != LiveView() {
+        var shown = t.live
+        shown.doing = nil
+        if let d = t.live.doing { o["agent_now"] = d }
+        if shown != LiveView() {
             var l: [String: Any] = ["on": t.live.isShown]
             if let n = t.live.name { l["what"] = n }
             if let p = t.live.problem { l["not_possible"] = p }
@@ -301,7 +304,8 @@ public actor ClaudeInterpreter: Interpreter {
         guard t.readBack == nil, t.review.isEmpty else { return "" }
         let before = t.saidBefore.isEmpty ? "" : "What is in \"said_before\" is noted already: \"instruction\" holds only what \"user_said\" adds to it or corrects in it.\n"
         let looking = t.live.isShown ? "The user looks at the live picture now and may be silent for long: never ask whether there is anything else, and \"done\" is true only when they say that they are finished or have settled what was asked.\n" : ""
-        return before + looking + screenRules(t) + "Leave \"instruction\" out of instruct when it would repeat \"user_said\" word for word; the agent gets that too.\n"
+        let doing = t.live.doing == nil ? "" : "\"agent_now\" is what the agent does at this very moment. Asked whether you got it, whether you are working, what you are doing or how far it is, answer from it at once in the first person, in the language of the call, without \"look\" and without an \"instruction\". Never say that something is finished while it stands there.\n"
+        return before + looking + doing + screenRules(t) + "Leave \"instruction\" out of instruct when it would repeat \"user_said\" word for word; the agent gets that too.\n"
             + "The user waits on the phone: answer without thinking, begin with {.\n"
     }
 

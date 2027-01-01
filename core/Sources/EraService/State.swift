@@ -142,6 +142,8 @@ struct InboxItem: Codable, Sendable {
     var text: String?
     /// A decision that was just given has to reach the session first; until then these words would pass for the answer.
     var heldUntil: Millis?
+    /// The user is in a call and waits for it, so it enters the turn that runs.
+    var isNow: Bool?
 }
 
 struct PairedPhone: Codable, Sendable {

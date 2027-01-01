@@ -636,4 +636,13 @@ import Testing
         _ = m.handle(.microphoneDenied)
         #expect(m.active?.needsScreen == true)
     }
+
+    @Test func theNewestWordAboutTheWorkCounts() {
+        var m = talking()
+        #expect(m.handle(.work(CallWork(callId: "another", number: 9, state: .done))) == [])
+        #expect(m.active?.work == nil)
+        _ = m.handle(.work(CallWork(callId: ring.callId, number: 2, state: .working)))
+        _ = m.handle(.work(CallWork(callId: ring.callId, number: 1, state: .waiting)))
+        #expect(m.active?.work?.state == .working)
+    }
 }

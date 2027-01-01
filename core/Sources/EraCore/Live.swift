@@ -35,6 +35,25 @@ public struct CallLive: Codable, Sendable, Hashable {
     }
 }
 
+/// Mac to phone: what became of the work that the user gave during this call. What is being done meanwhile tells `SessionActivity`.
+public struct CallWork: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// The Mac has it, and Claude reads it after the present step.
+        case waiting
+        /// Claude has read it and works on it.
+        case working
+        /// The turn is over; the voice tells at once how it went.
+        case done
+        /// Nothing is left to show.
+        case gone
+    }
+    public var callId: String
+    /// Rises with every message of this kind in a call. Whatever is not above the last one is old.
+    public var number: Int
+    public var state: State
+    public init(callId: String, number: Int, state: State) { self.callId = callId; self.number = number; self.state = state }
+}
+
 /// Phone to Mac: the user pressed the button for the live picture.
 public struct CallShow: Codable, Sendable, Hashable {
     public var callId: String

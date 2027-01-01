@@ -112,7 +112,7 @@ private struct PresenceDot: View {
 }
 
 /// Claude works there. With Reduce Motion it breathes in place of turning.
-private struct WorkingRing: View {
+struct WorkingRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: CGFloat
     @State private var isMoving = false

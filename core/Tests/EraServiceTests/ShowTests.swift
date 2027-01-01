@@ -33,6 +33,7 @@ final class FakeStage: LiveStage, @unchecked Sendable {
 }
 
 extension FakeLink {
+    var works: [CallWork] { sent.compactMap { if case .callWork(let w) = $0 { w } else { nil } } }
     var lives: [CallLive] { sent.compactMap { if case .callLive(let l) = $0 { l } else { nil } } }
 }
 

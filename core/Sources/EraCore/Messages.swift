@@ -218,6 +218,8 @@ public struct PhoneHello: Codable, Sendable, Hashable {
     public var manner: Manner?
     /// The app can play live pictures in a call. Nil: an older one.
     public var showsLive: Bool?
+    /// It knows `callWork`.
+    public var showsWork: Bool?
     public init(deviceName: String, appVersion: String, bundleId: String, voipToken: String?, alertToken: String?,
                 pushEnvironment: PushEnvironment, tapKey: String, biometricKey: String, voice: String? = nil, language: Language? = nil, manner: Manner? = nil) {
         self.deviceName = deviceName; self.appVersion = appVersion; self.bundleId = bundleId
@@ -294,6 +296,7 @@ public enum Message: Sendable, Hashable {
     case callSpeech(CallSpeech)
     case callHint(CallHint)
     case callLive(CallLive)
+    case callWork(CallWork)
     case receipt(DecisionReceipt)
     /// What a session does now.
     case activity(SessionActivity)
@@ -348,7 +351,7 @@ public enum Message: Sendable, Hashable {
 extension Message: Codable {
     private enum Key: String, CodingKey { case type, body }
     private enum Kind: String, Codable {
-        case snapshot, session, request, callRing, callSay, callSpeech, callHint, callLive, receipt, activity
+        case snapshot, session, request, callRing, callSay, callSpeech, callHint, callLive, callWork, receipt, activity
         case hello, callRequest, callAnswer, callUtterance, callAudio, callStats, callShow, decision, syncRequest, chatChange, chatUrgent, chat, callEnd
         case startOptions, startState, startQuery, start, startSettings, openOnMac, setPermissions, steps, stepPreview, stepQuery, stepDetail, gitQuery, gitReport, fileQuery, fileReport,
              setTuning, modelQuery, modelOptions, usageQuery, usageReport
@@ -366,6 +369,7 @@ extension Message: Codable {
         case .callSpeech: self = .callSpeech(try body(CallSpeech.self))
         case .callHint: self = .callHint(try body(CallHint.self))
         case .callLive: self = .callLive(try body(CallLive.self))
+        case .callWork: self = .callWork(try body(CallWork.self))
         case .receipt: self = .receipt(try body(DecisionReceipt.self))
         case .activity: self = .activity(try body(SessionActivity.self))
         case .hello: self = .hello(try body(PhoneHello.self))
@@ -418,6 +422,7 @@ extension Message: Codable {
         case .callSpeech(let b): try put(.callSpeech, b)
         case .callHint(let b): try put(.callHint, b)
         case .callLive(let b): try put(.callLive, b)
+        case .callWork(let b): try put(.callWork, b)
         case .receipt(let b): try put(.receipt, b)
         case .activity(let b): try put(.activity, b)
         case .hello(let b): try put(.hello, b)

@@ -88,6 +88,8 @@ actor FakeConversation: Conversation {
     init(opening: Step = Step(text: "Form hazır. Göndereyim mi?", expects: .reply), steps: [Step] = [], isHeld: Bool = false) {
         self.opening = opening; self.steps = steps; self.isHeld = isHeld
     }
+    private(set) var views: [LiveView] = []
+    func sees(_ live: LiveView) { views.append(live) }
     private(set) var greeted: Bool?
     func open(greets: Bool) async -> Step { greeted = greets; return opening }
     /// What the phone had said when it was interrupted.

@@ -28,6 +28,19 @@ enum ActivityText {
         }
     }
 
+    /// As the voice of a call says it. Nil: it would tell nothing.
+    static func spoken(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let words = String(text.dropFirst(inEveryLanguage(now).first(where: text.hasPrefix)?.count ?? 0)).trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty, !words.hasSuffix("…"), !inEveryLanguage(tx("Thinking", tr: "Düşünüyor")).contains(words) else { return nil }
+        func isGeneral(_ tool: String) -> Bool { inEveryLanguage(general(tool)).contains(words) }
+        if isGeneral("") || inEveryLanguage(tx("Working", tr: "Çalışıyor")).contains(words) { return nil }
+        if isGeneral("Agent") { return tx("My helpers are working on it.", tr: "Yardımcılarım bunun üzerinde çalışıyor.") }
+        let isOurs = ["Read", "Edit", "WebSearch", "Bash"].contains(where: isGeneral)
+        // These speak of Claude, and now Claude speaks.
+        return isOurs ? tx("I'm \(words.prefix(1).lowercased() + words.dropFirst()).", tr: words + "um.") : now + words + (words.last.map { ".!?".contains($0) } == true ? "" : ".")
+    }
+
     static func general(_ tool: String) -> String {
         switch tool {
         case "Read", "Grep", "Glob", "LSP": tx("Looking at files", tr: "Dosyalara bakıyor")

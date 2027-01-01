@@ -26,7 +26,7 @@ Between calls, every session is a chat. You can read what Claude writes, look at
 - **Listens to a normal answer.** Say yes or no, ask something back, or give a new instruction ("make it blue first"). Claude can look things up in the project during the call.
 - **Lets you call Claude.** Tap the phone button in a chat and say what you want.
 - **Shows you the result live.** Say "show me the screen" in a call and see the iOS Simulator, web page or browser game that the session is building, while you go on talking.
-- **Moves and changes it by voice.** Say "go to the settings" and the shown screen moves. Say "add a search field here" and Claude starts on it, and the new version appears in the same picture. Buttons that delete, pay, send, publish or sign in wait for your yes.
+- **Moves and changes it by voice.** Say "go to the settings" and the shown screen moves. Say "add a search field here" and Claude starts on it, and the new version appears in the same picture. Meanwhile you hear and see that your words arrived and what Claude is doing. Buttons that delete, pay, send, publish or sign in wait for your yes.
 - **Lets Claude use a simulator with one yes from your phone.** Other cards of the Claude app can only be answered at the Mac. For those your phone rings, and you can tell Claude to go on without them.
 - **Shows each session as a chat**, with text, photos, videos, files and voice messages. You also see what Claude is doing right now, the git changes of the project, and how much of your Claude plan is used.
 - **Shows the files of the project** as a folder tree: code in colours, Markdown to be read, pictures and PDFs. Files that hold passwords or keys stay on the Mac.

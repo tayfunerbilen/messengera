@@ -9,6 +9,8 @@ public struct LiveView: Sendable, Hashable {
     public var isShown: Bool
     /// Why nothing can be shown, as something that can be said.
     public var problem: String?
+    /// What the session does at this moment, also without a picture. Nil: nothing.
+    public var doing: String?
     public init(name: String? = nil, isShown: Bool = false, problem: String? = nil) { self.name = name; self.isShown = isShown; self.problem = problem }
 
     /// Said when the picture is about to come.

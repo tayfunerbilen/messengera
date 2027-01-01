@@ -103,10 +103,10 @@ class Session:
         json.dump(value, open(tmp, "w"))
         os.replace(tmp, f"{self.era}/answer/{rid}.json")
 
-    def chat(self, mid, text, request=None, urgent=False):
+    def chat(self, mid, text, request=None, urgent=False, now=False):
         tmp = f"{self.era}/inbox/{mid}.tmp"
         with open(tmp, "w") as f:
-            json.dump({"text": text, **({"requestId": request} if request else {}), **({"urgent": True} if urgent else {})}, f)
+            json.dump({"text": text, **({"requestId": request} if request else {}), **({"urgent": True} if urgent else {}), **({"isNow": True} if now else {})}, f)
         os.replace(tmp, f"{self.era}/inbox/{mid}.json")
 
     def api_requests(self):

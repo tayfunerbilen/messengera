@@ -43,6 +43,8 @@ struct CallScene: Equatable {
     var offersLive = false
 
     var showsPicture: Bool { hasLive || !pictures.isEmpty }
+    /// Something goes on that the user waits for.
+    var work: CallWork.State? { call?.work.flatMap { $0.state == .gone ? nil : $0.state } }
     var isUnreachable: Bool { stage == .ended(.unreachable) }
     var isInTrouble: Bool { call == nil || stage == .reconnecting }
 
@@ -112,11 +114,16 @@ private struct CallScreen: View {
                 CallColumn(scene: scene, layout: layout, picture: picture).place(in: layout.column).modifier(Hideable(isHidden: isFull)).transition(.opacity)
             }
         }
+        // Where a phone has nothing but its bar. The name and the buttons are away, and whoever waits still sees that it goes on.
+        .overlay(alignment: .bottom) {
+            if isFull { CallWorkLine(scene: scene, isSmall: true).padding(.bottom, Space.m).padding(.horizontal, Space.xxl).transition(.opacity) }
+        }
         .coordinateSpace(.named("call"))
         .statusBarHidden(isFull || isOverPicture && !showsControls)
         .persistentSystemOverlays(isFull ? .hidden : .automatic)
         .animation(.fade, value: scene.hasLive)
         .animation(.fade, value: scene.offersLive)
+        .animation(Motion.settle(reduceMotion), value: scene.work)
         .animation(Motion.settle(reduceMotion), value: scene.note)
         .animation(.fade, value: scene.stage)
         .accessibilityElement(children: .contain)
@@ -177,6 +184,7 @@ private struct CallColumn: View {
                 Spacer(minLength: 0)
             }
             PictureChoice(note: scene.note, picture: picture, pictures: scene.pictures)
+            if scene.note.card == nil { CallWorkLine(scene: scene) }
             CallControls(scene: scene, isSmall: layout.isLow, isOneRow: layout.isFlat).padding(.bottom, layout.isLow ? Space.xl : 28)
         }
         .padding(.horizontal, layout.margin)
@@ -269,6 +277,13 @@ private struct CallFeedback: ViewModifier {
                 }
                 if case .talking = new { return }
                 if let text = CallStatus.text(new) { AccessibilityNotification.Announcement(text).post() }
+            }
+            .onChange(of: scene.work) { old, new in
+                switch new {
+                case .waiting, .working: if old == nil || old == .done { play(.light) }
+                case .done: play(.success)
+                default: break
+                }
             }
             .onChange(of: scene.call?.needsScreen == true && scene.note.card != nil) { _, isNeeded in if isNeeded { play(.warning) } }
             .onChange(of: scene.call != nil && (scene.note.card != nil || scene.showsPicture), initial: true) { _, isRead in

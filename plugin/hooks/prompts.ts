@@ -205,7 +205,26 @@ export class Prompts {
 
   /** A request to the model begins: it holds everything that has entered so far. */
   read(agentId?: string) {
-    for (const p of [...this.list]) if (p.step === 'entered' && p.agentId === agentId) void this.settle(p, true)
+    const read = this.list.filter(p => p.step === 'entered' && p.agentId === agentId)
+    for (const p of read) void this.settle(p, true)
+    if (read.some(p => p.text !== undefined) && this.list.some(p => p.step === 'queued')) void this.readTogether(read).catch(() => undefined)
+  }
+
+  /**
+   * The Claude app makes one message of all that waited for the end of a turn, and tells only of the last of them that it entered.
+   * The others would count as unread, and come again after the next reload.
+   */
+  private async readTogether(read: readonly Waiting[]) {
+    const said = await this.session.said()
+    for (const { text } of read) {
+      if (text === undefined) continue
+      let rest = said.findLast(message => message.includes(text))?.replace(text, '')
+      for (const p of this.list.filter(q => q.step === 'queued' && q.text).sort((a, b) => b.text!.length - a.text!.length)) {
+        if (!rest || !`\n${rest}\n`.includes(`\n${p.text}\n`)) continue
+        rest = rest.replace(p.text!, '')
+        void this.settle(p, true)
+      }
+    }
   }
 
   /** The end of a turn: the results of its tools are part of the conversation. */

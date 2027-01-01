@@ -70,6 +70,7 @@ struct PictureControls: View {
                 }
                 PictureChoice(note: scene.note, picture: picture, pictures: scene.pictures)
                 PageDots(pictures: scene.pictures, current: picture)
+                if scene.note.card == nil { CallWorkLine(scene: scene) }
                 CallControls(scene: scene, isOneRow: true, isOverPicture: true)
             }
             .padding(.bottom, insets.bottom > 0 ? Space.m : Space.xl)

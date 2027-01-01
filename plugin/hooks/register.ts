@@ -684,7 +684,7 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
     await dropStopped($, 'resolvedLocally', 'chat')
   }
   if (signal.aborted) return false
-  await prompts.add({ ...prompt, ...(isSaid && { isAlone: true as const }) })
+  await prompts.add({ ...prompt, ...(isSaid && !message.isNow && { isAlone: true as const }) })
   return true
 }
 

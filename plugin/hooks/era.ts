@@ -41,7 +41,8 @@ export type Draft = {
 }
 
 /** `at`: when it was written, if the service says so. */
-export type InboxMessage = { id: string; text: string; requestId?: string; at?: number }
+/** `isNow`: said in a call that still goes on. The user waits for it, so it does not wait for the end of the turn. */
+export type InboxMessage = { id: string; text: string; requestId?: string; at?: number; isNow?: boolean }
 
 /** A file the service did not take. `file` is its name, `reason` a sentence in the language of the phone. */
 export type RefusedFile = { file: string; reason: string }

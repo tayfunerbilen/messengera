@@ -124,6 +124,14 @@ private final class Notes: @unchecked Sendable {
         #expect(no.0 < .milliseconds(300), "\(no)")
     }
 
+    @Test func whatTheAgentDoesNowIsToldWithoutAPicture() {
+        var t = InterpreterTurn(question: "", options: [], allowsMultiple: false, readBack: nil, review: [], lastSpoken: "", userSaid: "Ne yapıyorsun?")
+        #expect(!ClaudeInterpreter.message(t).contains("agent_now"))
+        t.live = LiveView(name: nil, isShown: false)
+        t.live.doing = "the agent works; right now: Testler çalışıyor."
+        #expect(ClaudeInterpreter.message(t).contains("\"agent_now\":\"the agent works") && ClaudeInterpreter.message(t).contains("Never say that something is finished"))
+    }
+
     @Test func nothingIsWrittenTwice() {
         var t = InterpreterTurn(question: "Yeni logoyu beğendin mi?", options: [], allowsMultiple: false, readBack: nil, review: [], lastSpoken: "", userSaid: "Yazıyı büyüt.")
         #expect(ClaudeInterpreter.message(t).contains("word for word") && ClaudeInterpreter.message(t).contains("without thinking") && !ClaudeInterpreter.message(t).contains("said_before"))

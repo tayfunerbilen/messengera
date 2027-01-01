@@ -11,7 +11,7 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
 answer/<requestId>.json  {"status", "outcome"}           answers one request by hand
-inbox/<messageId>.json   {"text", "requestId"?, "urgent"?}   a chat message from the phone, or {"tuning": {...}}: a choice of the model, handed out once
+inbox/<messageId>.json   {"text", "requestId"?, "urgent"?, "isNow"?}   a chat message from the phone, or {"tuning": {...}}: a choice of the model, handed out once
 log.jsonl                every command with its input, written when it starts
 """
 import base64, json, os, sys, time, uuid

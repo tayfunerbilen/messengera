@@ -25,7 +25,7 @@ Aramalar dışında her oturum telefonunda bir sohbettir. Claude'un yazdıkları
 - **Seni arar:** karar sana aitse, bir izin ya da plan bekliyorsa, Claude bir şeyi göndermeden, yayınlamadan ya da silmeden önce.
 - **Normal konuşmanı anlar.** Evet ya da hayır diyebilir, soru sorabilir, yeni bir iş verebilirsin. Sen de Claude'u arayabilirsin.
 - **Yapılanı canlı gösterir.** Aramada "ekranı göster" de; oturumun yaptığı iOS Simulator uygulaması, web sayfası ya da tarayıcı oyunu telefonuna gelir, konuşmaya devam edersin.
-- **Sesinle yönetirsin.** "Ayarlara git" dersen ekran oynar. "Buraya arama kutusu ekle" dersen Claude işe başlar, yeni hâli aynı görüntüye gelir. Silen, ödeyen, gönderen, yayınlayan ve giriş yapan düğmelere basmadan önce sana sorar.
+- **Sesinle yönetirsin.** "Ayarlara git" dersen ekran oynar. "Buraya arama kutusu ekle" dersen Claude işe başlar, yeni hâli aynı görüntüye gelir. Beklerken isteğinin ulaştığını ve Claude'un o an ne yaptığını duyar ve görürsün. Silen, ödeyen, gönderen, yayınlayan ve giriş yapan düğmelere basmadan önce sana sorar.
 - **Simülatör iznini telefondan verirsin.** Bir evet, o sohbet bitene kadar o simülatör için geçerlidir. Claude uygulamasının diğer kartları yalnızca Mac'te cevaplanır; onlar için telefonun çalar, istersen "Onsuz devam et" dersin.
 - **Her oturumu sohbet olarak gösterir.** Yazılar, fotoğraflar, videolar, dosyalar, sesli mesajlar, Claude'un o an ne yaptığı, projenin git durumu ve Claude planının ne kadarının kullanıldığı.
 - **Proje dosyalarını gösterir.** Klasör ağacında gezersin; kod renkli, Markdown okunur hâlde, görseller ve PDF'ler olduğu gibi açılır. Şifre ve anahtar tutan dosyalar Mac'te kalır.

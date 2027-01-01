@@ -161,6 +161,10 @@ enum Demo {
         case "no-microphone": m.needsMicrophone = true
         case "call": call(form, .listening)
         case "call-connecting", "call-ringing": call(form, .connecting)
+        case "call-working":
+            call(form, .listening)
+            m.store.state.sessions[form.sessionId].map { var i = $0; i.isOnline = true; m.store.receive(.session(i)) }
+            act(form.sessionId, "steps", in: m)
         case "call-speaking", "call-talk": call(form, .speaking)
         case "call-thinking": call(form, .waiting) { $0.isThinking = true }
         case "call-muted": call(form, .listening) { $0.isMuted = true }
@@ -203,7 +207,7 @@ enum Demo {
                 question = form
                 question.sessionName = tx("Delivery app", tr: "Teslimat uygulaması")
                 let name = question.sessionName
-                m.store.update { if var i = $0.sessions[form.sessionId] { i.name = name; $0.apply(.session(i)) } }
+                m.store.update { if var i = $0.sessions[form.sessionId] { i.name = name; i.isOnline = true; $0.apply(.session(i)) } }
             }
             func live(_ number: Int, _ state: CallLive.State) -> CallLive {
                 CallLive(callId: "demo", number: number, state: state, stream: "demo", source: LiveSource(kind: .simulator, name: tx("Deliveries", tr: "Teslimatlar")))
@@ -211,6 +215,14 @@ enum Demo {
             let isVoice = ["call-live-off", "call-live-switch", "call-live-offer"].contains(screen)
             call(question, .listening, route: isVoice ? .earpiece : .speaker) {
                 if !["call-live-switch", "call-live-offer"].contains(screen) { $0.live = live(1, isVoice ? .off : .on) }
+            }
+            if let state = ["call-live-waiting": CallWork.State.waiting, "call-live-working": .working, "call-live-working-full": .working, "call-live-done": .done][screen] {
+                // It counts only once the call is there.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    if state != .done { act(form.sessionId, "steps", in: m) }
+                    m.calls.receive(.callWork(CallWork(callId: "demo", number: 1, state: state)))
+                }
             }
             if screen == "call-live-switch" {
                 Task {
