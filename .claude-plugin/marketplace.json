@@ -1,5 +1,5 @@
 {
-  "name": "era-messenger",
+  "name": "messengera",
   "owner": { "name": "Messengera" },
   "description": "The Claude Code plugin that comes with Messengera.",
   "plugins": [

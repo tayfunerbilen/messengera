@@ -85,13 +85,13 @@ brew install xcodegen whisper-cpp
    mkdir -p ~/.local/bin && ln -sf ~/.era/bin/era ~/.local/bin/era
    ```
 
-3. **iPhone:** copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and fill in your two values. Run `xcodegen` in `ios/`, open `EraMessenger.xcodeproj` and press Cmd+R.
+3. **iPhone:** copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and fill in your two values. Run `xcodegen` in `ios/`, open `Messengera.xcodeproj` and press Cmd+R.
 4. **Pair:** run `era pair` and scan the code with the app. `era test-call` makes your phone ring.
 5. **Plugin:**
 
    ```sh
    claude plugin marketplace add tayfunerbilen/messengera
-   claude plugin install callme@era-messenger
+   claude plugin install callme@messengera
    ```
 
 Then type `/callme on` in a Claude Code session. If something does not work, `era doctor` says what is missing and how to fix it.

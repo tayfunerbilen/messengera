@@ -8,14 +8,14 @@ import json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ios = Path(__file__).resolve().parent.parent
-catalogs = [ios / p for p in ("EraMessenger/Resources/Localizable.xcstrings", "EraMessenger/Resources/AppShortcuts.xcstrings", "Shared/Shared.xcstrings")]
-manual = ios / "EraMessenger/Resources/InfoPlist.xcstrings"
+catalogs = [ios / p for p in ("Messengera/Resources/Localizable.xcstrings", "Messengera/Resources/AppShortcuts.xcstrings", "Shared/Shared.xcstrings")]
+manual = ios / "Messengera/Resources/InfoPlist.xcstrings"
 check = "--check" in sys.argv
 folders = [a for a in sys.argv[1:] if not a.startswith("--")]
 if len(folders) != 1: sys.exit(__doc__)
 
 # Only what the compiler took from files that still exist: a build folder also keeps the texts of deleted ones.
-found = [f for target in ("EraMessenger", "EraNotifications") for f in Path(folders[0]).rglob(f"{target}.build/**/*.stringsdata")]
+found = [f for target in ("Messengera", "MessengeraNotifications") for f in Path(folders[0]).rglob(f"{target}.build/**/*.stringsdata")]
 found = [f for f in found if Path(json.loads(f.read_text())["source"]).exists()]
 if not found: sys.exit("No texts found. Is this the derived data of a build?")
 

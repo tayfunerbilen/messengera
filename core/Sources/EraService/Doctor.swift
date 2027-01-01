@@ -85,7 +85,7 @@ struct Doctor {
             let list = await Tools.run(c, ["plugin", "list", "--json"], timeout: 15)
             if list.status != 0 { add(.warning, tx("Claude plugin", tr: "Claude eklentisi"), tx("the list of plugins can't be read. Look at it yourself: claude plugin list", tr: "liste okunamadı")) }
             else if Self.hasPlugin(list.out) { add(.ok, tx("Claude plugin", tr: "Claude eklentisi"), tx("installed", tr: "kurulu")) }
-            else { add(.failed, tx("Claude plugin", tr: "Claude eklentisi"), tx("not installed. Install it: claude plugin marketplace add <project folder> && claude plugin install callme@era-messenger", tr: "kurulu değil. Kur: claude plugin marketplace add <proje klasörü> && claude plugin install callme@era-messenger")) }
+            else { add(.failed, tx("Claude plugin", tr: "Claude eklentisi"), tx("not installed. Install it: claude plugin marketplace add <project folder> && claude plugin install callme@messengera", tr: "kurulu değil. Kur: claude plugin marketplace add <proje klasörü> && claude plugin install callme@messengera")) }
         } else { add(.failed, "Claude", tx("the claude command wasn't found. Install Claude Code: https://code.claude.com", tr: "claude komutu bulunamadı")) }
         return out
     }

@@ -32,7 +32,7 @@ Calm and light: the content runs to the edge of the screen, and the controls are
 - Bubbles have a thin border, which becomes clearer with Increase Contrast.
 - Symbols are outlines of the same weight. Filled ones are only buttons with a single job, such as play and close, and the error mark.
 
-The colours are in `ios/EraMessenger/Resources/Assets.xcassets`; sizes, fonts and animations are in `ios/EraMessenger/Views/Shared/Theme.swift`. They are defined nowhere else, except for the colours of the mascot, which are those of the app icon.
+The colours are in `ios/Messengera/Resources/Assets.xcassets`; sizes, fonts and animations are in `ios/Messengera/Views/Shared/Theme.swift`. They are defined nowhere else, except for the colours of the mascot, which are those of the app icon.
 
 ## Mascot
 
@@ -41,7 +41,7 @@ The bubble of the app icon is alive: its three bars are two eyes and a nose, a v
 - It shows what is really going on, and its mood says the same as the words beside it: ringing, talking with the voice that is heard, listening, writing (the three dots, only while an answer is being written), working (it reads line by line), happy when a call has ended well, sad when the Mac cannot be reached. Without news it looks around and blinks.
 - It is on the call screen, below the last message while Claude writes or works, on empty screens and when the Mac is paired. It is not in lists, where many would move at once, and not on buttons.
 - With Reduce Motion it holds still in a pose of its mood. VoiceOver reads the words beside it.
-- The moods are in `ios/EraMessenger/State/MascotPose.swift`, the drawing in `ios/EraMessenger/Views/Shared/Mascot.swift`. At rest it is the icon that `ios/Tools/make-icon.swift` draws.
+- The moods are in `ios/Messengera/State/MascotPose.swift`, the drawing in `ios/Messengera/Views/Shared/Mascot.swift`. At rest it is the icon that `ios/Tools/make-icon.swift` draws.
 
 ## Tabs
 

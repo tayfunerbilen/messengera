@@ -11,7 +11,7 @@ This plugin is only the Claude Code side. The **Messengera** service on your Mac
 
    ```sh
    claude plugin marketplace add tayfunerbilen/messengera
-   claude plugin install callme@era-messenger
+   claude plugin install callme@messengera
    ```
 
 To try your copy of the code in one session without installing it: `claude --plugin-dir /full/path/to/messengera/plugin`

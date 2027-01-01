@@ -100,7 +100,7 @@ Then make the Xcode project and open it:
 ```sh
 cd ios
 xcodegen
-open EraMessenger.xcodeproj
+open Messengera.xcodeproj
 ```
 
 Connect your iPhone, choose it in Xcode and press Cmd+R. Two things can come up on the phone the first time:
@@ -132,7 +132,7 @@ Your phone rings, and your answer appears in the terminal. Do this once more whi
 
 ```sh
 claude plugin marketplace add tayfunerbilen/messengera
-claude plugin install callme@era-messenger
+claude plugin install callme@messengera
 ```
 
 To use the plugin from your copy of the code instead, give the full path of the folder: `claude plugin marketplace add /full/path/to/messengera`.
@@ -148,8 +148,8 @@ Without this step the phone speaks with a voice of iOS. See [Voices](USAGE.md#vo
 ```sh
 git pull
 cd core && swift build -c release && .build/release/era install
-claude plugin marketplace update era-messenger
-claude plugin update callme@era-messenger
+claude plugin marketplace update messengera
+claude plugin update callme@messengera
 ```
 
 Run `xcodegen` in `ios/` and start the app from Xcode again. A call that is running ends when the service is installed. Old and new versions of the parts work together, so the order does not matter.
@@ -176,8 +176,8 @@ Start with `era doctor`. It says what is missing and which command fixes it. For
 ```sh
 era unpair
 era uninstall
-claude plugin uninstall callme@era-messenger
-claude plugin marketplace remove era-messenger
+claude plugin uninstall callme@messengera
+claude plugin marketplace remove messengera
 rm ~/.local/bin/era
 ```
 

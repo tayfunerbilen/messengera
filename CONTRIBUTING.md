@@ -60,12 +60,12 @@ export ERA_HOME=/tmp/era-try
 cp ios/Config/Local.xcconfig.example ios/Config/Local.xcconfig    # once; set your own values
 cd ios
 xcodegen
-xcodebuild test -scheme EraMessenger -destination 'platform=iOS Simulator,name=<simulator>'
+xcodebuild test -scheme Messengera -destination 'platform=iOS Simulator,name=<simulator>'
 ```
 
 Run `xcodegen` again when files were added or removed.
 
-Start a debug build with the argument `-demo <screen>` and the app shows sample data without a Mac. This is useful for screenshots. The names of the screens are in `ios/EraMessenger/App/Demo.swift` and the files beside it.
+Start a debug build with the argument `-demo <screen>` and the app shows sample data without a Mac. This is useful for screenshots. The names of the screens are in `ios/Messengera/App/Demo.swift` and the files beside it.
 
 The simulator cannot ring on a locked screen, receive real pushes or use Face ID for real. If your change touches one of these, try it on an iPhone, or say in the pull request that you could not.
 

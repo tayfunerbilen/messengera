@@ -64,13 +64,13 @@ brew install xcodegen whisper-cpp
    era doctor
    ```
 
-3. **iPhone:** `ios/Config/Local.xcconfig.example` dosyasını `ios/Config/Local.xcconfig` adıyla kopyala, içine `DEVELOPMENT_TEAM` ve `APP_ID` değerlerini yaz. `ios/` klasöründe `xcodegen` çalıştır, `EraMessenger.xcodeproj` dosyasını aç ve telefonuna kur.
+3. **iPhone:** `ios/Config/Local.xcconfig.example` dosyasını `ios/Config/Local.xcconfig` adıyla kopyala, içine `DEVELOPMENT_TEAM` ve `APP_ID` değerlerini yaz. `ios/` klasöründe `xcodegen` çalıştır, `Messengera.xcodeproj` dosyasını aç ve telefonuna kur.
 4. **Eşleştirme:** Mac'te `era pair` yaz, çıkan kodu uygulamada okut. Sonra `era test-call` ile dene; bir kez de telefon kilitliyken.
 5. **Eklenti:**
 
    ```sh
    claude plugin marketplace add tayfunerbilen/messengera
-   claude plugin install callme@era-messenger
+   claude plugin install callme@messengera
    ```
 
 İstediğin oturumda `/callme on` yaz. Kapatmak için `/callme off`.

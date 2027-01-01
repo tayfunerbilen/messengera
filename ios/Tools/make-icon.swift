@@ -38,7 +38,7 @@ func svg(_ path: CGPath) -> String {
 }
 
 for (name, path) in [("bubble", bubble()), ("face", face())] {
-    try svg(path).write(toFile: "EraMessenger/Resources/AppIcon.icon/Assets/\(name).svg", atomically: true, encoding: .utf8)
+    try svg(path).write(toFile: "Messengera/Resources/AppIcon.icon/Assets/\(name).svg", atomically: true, encoding: .utf8)
 }
 
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -59,7 +59,7 @@ func png(side: Int, zoom: CGFloat, to file: String, draw: (CGContext) -> Void) t
 }
 
 // iOS gives it one colour, so the face is cut out.
-try png(side: 120, zoom: 1.5, to: "EraMessenger/Resources/Assets.xcassets/CallKitIcon.imageset/callkit@3x.png") { c in
+try png(side: 120, zoom: 1.5, to: "Messengera/Resources/Assets.xcassets/CallKitIcon.imageset/callkit@3x.png") { c in
     c.setFillColor(.white)
     c.addPath(bubble().subtracting(face()))
     c.fillPath()

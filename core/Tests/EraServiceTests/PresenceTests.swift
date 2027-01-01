@@ -572,7 +572,7 @@ import Testing
     @Test func onlyAQuestionOfMacOSCounts() async throws {
         let shown = Shared<Set<Int>>([7]), isAsking = Shared<Bool?>(false), reads = Shared(0)
         let w = PermissionWindow(windows: { shown.value }, questions: { reads.value += 1; return isAsking.value })
-        // "EraMessenger quit unexpectedly" stands there for days: read twice, then known.
+        // "Messengera quit unexpectedly" stands there for days: read twice, then known.
         for _ in 0..<5 { #expect(await !w.isOpen()) }
         #expect(reads.value == 2)
         shown.value = [7, 8]; isAsking.value = true

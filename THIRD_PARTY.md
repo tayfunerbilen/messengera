@@ -3,7 +3,7 @@
 ## Code that is part of this project
 
 **[CallMeClaude](https://github.com/wutlu/callmeclaude)**, MIT License.
-In `ios/EraMessenger/Platform/CallAudio.swift`, the set-up of the audio engine and the way it is rebuilt when the audio route changes follow `AudioIO.swift` of that project.
+In `ios/Messengera/Platform/CallAudio.swift`, the set-up of the audio engine and the way it is rebuilt when the audio route changes follow `AudioIO.swift` of that project.
 
 ```
 MIT License
@@ -31,7 +31,7 @@ SOFTWARE.
 
 ## Sound that is part of this project
 
-The app comes with a few recorded sentences in `ios/EraMessenger/Resources/Speech`, such as "Hi, I'm listening." The files hold only the sound. The models and the voices themselves are not in this repository. All three are under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), which allows this use.
+The app comes with a few recorded sentences in `ios/Messengera/Resources/Speech`, such as "Hi, I'm listening." The files hold only the sound. The models and the voices themselves are not in this repository. All three are under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), which allows this use.
 
 | Files | Made with | By |
 |---|---|---|
