@@ -990,6 +990,26 @@
         }
       }
     },
+    "Claude is speaking" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude konuşuyor"
+          }
+        }
+      }
+    },
+    "Claude is thinking" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude düşünüyor"
+          }
+        }
+      }
+    },
     "Claude judges each action itself and skips what it finds risky. It may still ask you now and then." : {
       "localizations" : {
         "tr" : {
@@ -2070,6 +2090,16 @@
         }
       }
     },
+    "Listening to you" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seni dinliyor"
+          }
+        }
+      }
+    },
     "Live" : {
       "localizations" : {
         "tr" : {
@@ -2266,6 +2296,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mikrofon kapalı"
+          }
+        }
+      }
+    },
+    "Microphone off. Tap to talk." : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mikrofon kapalı. Konuşmak için dokun."
           }
         }
       }

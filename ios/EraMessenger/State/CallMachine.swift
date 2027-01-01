@@ -398,7 +398,7 @@ struct CallMachine: Equatable, Sendable {
         case .muted(let m):
             if m, !a.isMuted { a.mutedAt = now }
             a.isMuted = m
-            return m && a.phase == .listening && a.held != nil ? [.stopListening] + resume(&a) : []
+            return []
 
         case .say(let s):
             guard s.callId == a.ring.callId, a.isAnswered, s.turn > a.lastTurn else { return [] }

@@ -266,11 +266,14 @@ struct UtteranceRecorder {
         self.take = take
     }
 
-    mutating func add(_ new: [Int16]) -> [Output] {
+    /// The microphone was switched off while somebody spoke: for the rest this is the silence after it, and no change of the room.
+    mutating func addSilence(_ count: Int) -> [Output] { add([Int16](repeating: 0, count: count), isSilence: true) }
+
+    mutating func add(_ new: [Int16], isSilence: Bool = false) -> [Output] {
         samples.append(contentsOf: new)
         var out: [Output] = []
         while samples.count - used >= Self.frame {
-            let level = Self.level(samples[used..<used + Self.frame])
+            let level = isSilence ? endpointer.noise : Self.level(samples[used..<used + Self.frame])
             used += Self.frame
             switch endpointer.add(level: level, duration: 0.02) {
             case .attention: out.append(.attention)
@@ -305,6 +308,8 @@ struct UtteranceRecorder {
     mutating func cancel() -> CallVoice? { take?.cancel() }
 
     var isUndecided: Bool { endpointer.isUndecided }
+    /// Somebody speaks, or has just stopped.
+    var isInSpeech: Bool { endpointer.isInSpeech }
     var needsDetector: Bool { endpointer.config.needsDetector }
     /// A voice was heard until `end`, a sample of this recording.
     mutating func detected(until end: Int) { endpointer.detected(until: Double(end) / Double(Wav.rate)) }

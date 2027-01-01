@@ -5,6 +5,7 @@ import VideoToolbox
 
 /// The live picture of a call without a relay and without a Mac: call-live, call-live-wide (a game that lies on its side), call-live-full, call-live-wide-full, call-live-still, call-live-loading,
 /// call-live-question, call-live-switch (from voice to the picture and back), call-live-offer (a voice call in which the button appears and is pressed), call-live-off, and with the phone on its side call-live-turned, call-live-wide-turned.
+/// Whose turn it is: call-live-thinking, call-live-speaking, call-live-muted, call-live-muted-full.
 extension Demo {
     static func liveLine(_ stream: String) -> (any LiveLine)? {
         guard let screen, screen.hasPrefix("call-live") else { return nil }

@@ -53,6 +53,7 @@ typedef void *(*KeyMessage)(uint32_t, uint32_t, uint32_t, uint32_t);
     NSDate *_end;
     NSInteger _count, _probes;
     // The screen that is lit, as `measure` found it.
+    EraSimDisplay *_lit;
     CGSize _built, _size;
     NSInteger _turns;
     uint32_t _number;
@@ -147,13 +148,12 @@ typedef void *(*KeyMessage)(uint32_t, uint32_t, uint32_t, uint32_t);
 
 /// Looks which one is lit and how it stands: a folding device changes it, and every device can be turned. That is a question to another process, so not for every point.
 - (void)measure {
-    EraSimDisplay *lit;
-    id properties;
     for (EraSimDisplay *d in _displays) {
-        id p = GET(id, d.port, @"screenProperties");
-        [d read:p];
-        if (!lit || (d.isLit && !lit.isLit)) { lit = d; properties = p; }
+        [d read:GET(id, d.port, @"screenProperties")];
+        if (_displays.count > 1) d.surface = GET(IOSurface *, d.port, @"framebufferSurface");
     }
+    EraSimDisplay *lit = _lit = _displays.count > 1 ? EraSimLit(_displays, _lit) ?: _displays.firstObject : _displays.firstObject;
+    id properties = GET(id, lit.port, @"screenProperties");
     CGSize s = GET(CGSize, properties, @"pixelSize");
     _built = CGSizeMake(s.width / _scale, s.height / _scale);
     _number = GET(unsigned int, properties, @"screenID");

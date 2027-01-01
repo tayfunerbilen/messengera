@@ -56,7 +56,8 @@ struct LaunchAgent {
         try SafeFile.write(plist(), to: plistURL, mode: 0o644)
         _ = await Tools.run("/bin/launchctl", ["bootout", "\(domain)/\(Self.label)"], timeout: 15)
         // launchd needs a moment to forget the old job; bootstrap fails with 5 or 37 until then.
-        for _ in 0..<10 {
+        // The old service first ends the chats that run under it, which can take many seconds.
+        for _ in 0..<80 {
             if await Tools.run("/bin/launchctl", ["bootstrap", domain, plistURL.path], timeout: 15).status == 0 { return }
             try await Task.sleep(for: .milliseconds(500))
         }

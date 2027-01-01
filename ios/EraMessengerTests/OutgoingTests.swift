@@ -242,9 +242,9 @@ import Testing
     @Test func nothingOvertakesPhotosThatAreBeingWritten() async throws {
         let m = model()
         let photos = (0..<10).map { _ in OutgoingPhoto(data: Data(count: 4 << 20), width: 4, height: 3) }
-        async let first = m.send("Şunlara bak", photos: photos, to: "s")
-        async let second = m.send("Hangisi daha iyi?", to: "s")
-        #expect(await [first, second] == [nil, nil])
+        // They begin in this order, which `async let` does not promise.
+        let first = Task { @MainActor in await m.send("Şunlara bak", photos: photos, to: "s") }, second = Task { @MainActor in await m.send("Hangisi daha iyi?", to: "s") }
+        #expect(await [first.value, second.value] == [nil, nil])
         #expect(m.store.state.messages["s"]?.map(\.text) == ["Şunlara bak", "Hangisi daha iyi?"])
         #expect(m.store.state.unsent == m.store.state.messages["s"]?.map(\.id))
     }

@@ -69,7 +69,7 @@ final class TestCall {
                 let own = Float(i + k < mic.count ? mic[i + k] : Int16.random(in: -30...30)) + block[k * block.count / 320] * leak * 32_768
                 return Int16(max(-32_768, min(32_767, own)))
             }
-            if !isMuted { sound.hear(heard) }
+            if isMuted { sound.hearNothing(heard.count) } else { sound.hear(heard) }
             // Not in the time of the call.
             (detector as? SpeechDetector)?.q.sync {}
             sound.tick()
@@ -218,10 +218,25 @@ func sounding(_ out: [Float]) -> ArraySlice<Float> {
         let before = c.pieces.count
         c.isMuted = true
         c.run(until: 1.9)
-        #expect(c.pieces.count == before && before > 0)
+        #expect(before > 0 && c.utterance == nil)
         c.isMuted = false
         c.run(until: 6)
         #expect(c.pieces.map(\.seq) == Array(0..<c.pieces.count) && c.pieces.allSatisfy { $0.take == 1 } && c.utterance?.last?.seq == c.pieces.count)
+    }
+
+    /// Said, and muted at once against the noise around: the answer comes as after any other silence.
+    @Test(arguments: [0.05, 0.4]) func whoeverMutesAfterwardsHasFinished(after: Double) throws {
+        let c = TestCall(), voice = try TestCall.sentence(TestCall.answer), end = 0.5 + Double(voice.count) / 16_000
+        c.mic = TestCall.room(0.5) + voice
+        c.sound.listen(noSpeechSeconds: 12, live: TestCall.turn)
+        c.at(end + after) { c.isMuted = true }
+        c.run(until: end + 3)
+        let u = try #require(c.utterance)
+        #expect(abs(u.at - end - 1.2) < 0.15 && u.last?.isLast == true && u.last?.isCancelled != true, "\(u.at - end)")
+        // And then nobody asks why they are silent.
+        c.sound.listen(noSpeechSeconds: 2, live: TestCall.turn)
+        c.run(until: end + 9)
+        #expect(!c.events.contains { if case .silence = $0.event { true } else { false } })
     }
 
     @Test func aRecordingNobodyWantsIsCancelledAndTheNextOneCountsOn() throws {

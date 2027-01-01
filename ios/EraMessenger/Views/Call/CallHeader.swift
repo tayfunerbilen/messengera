@@ -12,7 +12,7 @@ struct CallHeader: View {
     var body: some View {
         VStack(spacing: Space.xs) {
             if hasFace { CallMascot(stage: scene.stage, size: MascotSize.small).padding(.bottom, Space.m).transition(reduceMotion ? .opacity : .scale(scale: 0.5).combined(with: .opacity)) }
-            CallStatus(scene: scene).font(.callClock).foregroundStyle(.white.opacity(0.85))
+            CallStatus(scene: scene, showsTurn: !scene.saysTurn).font(.callClock).foregroundStyle(.white.opacity(0.85))
             Text(verbatim: scene.name).font(isSmall ? .title.weight(.semibold) : .callName).lineLimit(2).minimumScaleFactor(0.6)
                 // The name is large already, and the question needs the room.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -82,7 +82,7 @@ struct CallStatus: View {
     }
 }
 
-private struct LevelBars: View {
+struct LevelBars: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .title3) private var unit = 1.0
 

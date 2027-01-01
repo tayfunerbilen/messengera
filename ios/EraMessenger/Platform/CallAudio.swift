@@ -258,7 +258,7 @@ final class EngineCallAudio: CallAudio, @unchecked Sendable {
         guard format.sampleRate > 0, format.channelCount > 0, let mic = MicConverter(from: format) else { return false }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             let samples = mic.convert(buffer)
-            self?.onQueue { if !$0.isMuted { $0.sound.hear(samples) } }
+            self?.onQueue { if $0.isMuted { $0.sound.hearNothing(samples.count) } else { $0.sound.hear(samples) } }
         }
         micFormat = format
         return true

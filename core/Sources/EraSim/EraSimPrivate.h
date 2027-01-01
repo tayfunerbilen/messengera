@@ -27,5 +27,8 @@ id _Nullable EraSimFind(NSString *udid, NSString *folder);
 BOOL EraSimIsBooted(id device);
 NSArray<EraSimDisplay *> *EraSimDisplays(id device);
 
+/// The display that the user of the device looks at, by their `surface`. `before`: the one it was until now.
+EraSimDisplay *_Nullable EraSimLit(NSArray<EraSimDisplay *> *displays, EraSimDisplay *_Nullable before);
+
 NS_ASSUME_NONNULL_END
 #endif

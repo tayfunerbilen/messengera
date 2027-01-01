@@ -213,7 +213,9 @@ enum Demo {
                 CallLive(callId: "demo", number: number, state: state, stream: "demo", source: LiveSource(kind: .simulator, name: tx("Deliveries", tr: "Teslimatlar")))
             }
             let isVoice = ["call-live-off", "call-live-switch", "call-live-offer"].contains(screen)
-            call(question, .listening, route: isVoice ? .earpiece : .speaker) {
+            call(question, screen.hasSuffix("thinking") ? .waiting : screen.hasSuffix("speaking") ? .speaking : .listening, route: isVoice ? .earpiece : .speaker) {
+                if screen.hasSuffix("thinking") { $0.isThinking = true }
+                if screen.contains("muted") { $0.isMuted = true }
                 if !["call-live-switch", "call-live-offer"].contains(screen) { $0.live = live(1, isVoice ? .off : .on) }
             }
             if let state = ["call-live-waiting": CallWork.State.waiting, "call-live-working": .working, "call-live-working-full": .working, "call-live-done": .done][screen] {

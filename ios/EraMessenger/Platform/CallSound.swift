@@ -370,6 +370,13 @@ final class CallSound: @unchecked Sendable {
         if let o = recorder?.hint(h) { heard(o) }
     }
 
+    /// The microphone is off for so many samples. Many say what they have to say and mute themselves against the noise around them: that is the end of it.
+    /// Before anything was said nobody is hurried.
+    func hearNothing(_ count: Int) {
+        guard count > 0, recorder?.isInSpeech == true else { return }
+        recorder?.addSilence(count).forEach(heard)
+    }
+
     func hear(_ samples: [Int16]) {
         guard recorder != nil, !samples.isEmpty else { return }
         let now = clock()

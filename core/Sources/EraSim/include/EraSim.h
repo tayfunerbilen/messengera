@@ -13,6 +13,10 @@ typedef NS_ERROR_ENUM(EraSimErrorDomain, EraSimError) {
     EraSimErrorNoHands = 3,
 };
 
+/// Which of several built-in displays is the one in use, by what they show. `before`: the one until now, or 0.
+/// A folding device says of both that they are on, however it is folded. The one that is away is black all over.
+NSInteger EraSimLitSurface(NSArray<IOSurface *> *surfaces, NSInteger before);
+
 /// The screen of a simulator that is switched on, read directly: no window, no screen recording permission.
 /// Apple does not document what this uses, so every step is checked and nothing is linked.
 @interface EraSimScreen : NSObject

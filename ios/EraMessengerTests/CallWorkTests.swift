@@ -27,6 +27,15 @@ struct CallWorkTests {
         #expect(text(nil, .waitingAtMac, cause: .permission) == nil)
     }
 
+    @Test func itSaysWhoseTurnItIs() {
+        #expect(CallTurnText(stage: .talking(.listening), isMuted: false) == .listening)
+        #expect(CallTurnText(stage: .talking(.listening), isMuted: true) == .muted)
+        // Muted after the question: the answer to it is on its way.
+        #expect(CallTurnText(stage: .talking(.thinking), isMuted: true) == .thinking)
+        #expect(CallTurnText(stage: .talking(.speaking), isMuted: true) == .speaking)
+        #expect(CallTurnText(stage: .reconnecting, isMuted: true) == nil && CallTurnText(stage: .talking(nil), isMuted: false) == nil)
+    }
+
     @Test func aWindowAtTheMacIsNamedWhileTheyWait() {
         #expect(text(.working, .waitingAtMac, cause: .permission)?.title.contains("Mac") == true)
     }

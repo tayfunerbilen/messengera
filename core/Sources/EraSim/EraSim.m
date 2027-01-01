@@ -55,9 +55,48 @@ NSArray<EraSimDisplay *> *EraSimDisplays(id device) {
     return all;
 }
 
+/// No point of it is anything but black.
+static BOOL isBlack(IOSurface *s) {
+    uint32_t colours;
+    switch (s.pixelFormat) {
+        case 'BGRA': colours = 0x00FFFFFF; break;
+        case 'l10r': case 'w30r': colours = 0x3FFFFFFF; break;
+        default: return NO;
+    }
+    if (s.bytesPerElement != 4 || [s lockWithOptions:kIOSurfaceLockReadOnly seed:nil] != 0) return NO;
+    BOOL found = NO;
+    const uint8_t *base = s.baseAddress;
+    // Close enough for the letters of an app that is black itself.
+    for (NSInteger y = 0; y < s.height && !found; y += 6) {
+        const uint32_t *row = (const uint32_t *)(base + y * s.bytesPerRow);
+        for (NSInteger x = (y / 6) % 5; x < s.width; x += 5) if (row[x] & colours) { found = YES; break; }
+    }
+    [s unlockWithOptions:kIOSurfaceLockReadOnly seed:nil];
+    return !found;
+}
+
+NSInteger EraSimLitSurface(NSArray<IOSurface *> *surfaces, NSInteger before) {
+    // An app may be black itself: then it stays as it was.
+    if (surfaces.count < 2 || !isBlack(surfaces[before])) return before;
+    for (NSInteger i = 0; i < surfaces.count; i++) if (i != before && !isBlack(surfaces[i])) return i;
+    return before;
+}
+
+EraSimDisplay *EraSimLit(NSArray<EraSimDisplay *> *displays, EraSimDisplay *before) {
+    NSMutableArray<EraSimDisplay *> *able = [NSMutableArray new];
+    for (EraSimDisplay *d in displays) if (d.isLit && d.surface) [able addObject:d];
+    if (able.count == 0) for (EraSimDisplay *d in displays) if (d.surface) [able addObject:d];
+    if (able.count == 0) return nil;
+    NSMutableArray<IOSurface *> *surfaces = [NSMutableArray new];
+    for (EraSimDisplay *d in able) { IOSurface *s = d.surface; if (!s) return able.firstObject; [surfaces addObject:s]; }
+    NSUInteger old = before ? [able indexOfObject:before] : NSNotFound;
+    return able[EraSimLitSurface(surfaces, old == NSNotFound ? 0 : old)];
+}
+
 @implementation EraSimScreen {
     id _device;
     NSArray<EraSimDisplay *> *_displays;
+    EraSimDisplay *_lit;
 }
 
 - (nullable instancetype)initWithDevice:(NSString *)udid developerFolder:(NSString *)folder queue:(dispatch_queue_t)queue
@@ -98,15 +137,12 @@ NSArray<EraSimDisplay *> *EraSimDisplays(id device) {
     d.surface = GET(IOSurface *, d.port, @"framebufferSurface");
 }
 
-- (nullable EraSimDisplay *)display {
-    for (EraSimDisplay *d in _displays) if (d.isLit && d.surface) return d;
-    for (EraSimDisplay *d in _displays) if (d.surface) return d;
-    return nil;
+- (nullable IOSurface *)surface {
+    _lit = EraSimLit(_displays, _lit);
+    return _lit.surface;
 }
 
-- (nullable IOSurface *)surface { return self.display.surface; }
-
-- (NSInteger)turns { return self.display.turns; }
+- (NSInteger)turns { return _lit.turns; }
 
 - (BOOL)isRunning {
     @try { return EraSimIsBooted(_device); } @catch (NSException *e) { return NO; }
@@ -118,6 +154,7 @@ NSArray<EraSimDisplay *> *EraSimDisplays(id device) {
         @try { ((void (*)(id, SEL, id))objc_msgSend)(d.port, NEED(d.port, @"unregisterScreenCallbacksWithUUID:"), d.callbacks); } @catch (NSException *e) {}
     }
     _displays = @[];
+    _lit = nil;
 }
 @end
 #endif

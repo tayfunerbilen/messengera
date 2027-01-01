@@ -47,7 +47,7 @@ struct PictureControls: View {
         VStack(spacing: Space.l) {
             VStack(spacing: Space.xs) {
                 Text(verbatim: scene.name).font(.header).lineLimit(1)
-                CallStatus(scene: scene).font(.subheadline)
+                CallStatus(scene: scene, showsTurn: !scene.saysTurn).font(.subheadline)
                 if let text = scene.note.text { Text(verbatim: text).font(.subheadline) }
             }
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -71,6 +71,7 @@ struct PictureControls: View {
                 PictureChoice(note: scene.note, picture: picture, pictures: scene.pictures)
                 PageDots(pictures: scene.pictures, current: picture)
                 if scene.note.card == nil { CallWorkLine(scene: scene) }
+                if scene.saysTurn { CallTurnLine(scene: scene).transition(.opacity) }
                 CallControls(scene: scene, isOneRow: true, isOverPicture: true)
             }
             .padding(.bottom, insets.bottom > 0 ? Space.m : Space.xl)

@@ -45,6 +45,8 @@ struct CallScene: Equatable {
     var showsPicture: Bool { hasLive || !pictures.isEmpty }
     /// Something goes on that the user waits for.
     var work: CallWork.State? { call?.work.flatMap { $0.state == .gone ? nil : $0.state } }
+    /// A line of its own says whose turn it is.
+    var saysTurn: Bool { call != nil && (hasLive || call?.isMuted == true) }
     var isUnreachable: Bool { stage == .ended(.unreachable) }
     var isInTrouble: Bool { call == nil || stage == .reconnecting }
 
@@ -116,7 +118,13 @@ private struct CallScreen: View {
         }
         // Where a phone has nothing but its bar. The name and the buttons are away, and whoever waits still sees that it goes on.
         .overlay(alignment: .bottom) {
-            if isFull { CallWorkLine(scene: scene, isSmall: true).padding(.bottom, Space.m).padding(.horizontal, Space.xxl).transition(.opacity) }
+            if isFull {
+                VStack(spacing: Space.s) {
+                    CallWorkLine(scene: scene, isSmall: true)
+                    CallTurnLine(scene: scene, isSmall: true)
+                }
+                .padding(.bottom, Space.m).padding(.horizontal, Space.xxl).transition(.opacity)
+            }
         }
         .coordinateSpace(.named("call"))
         .statusBarHidden(isFull || isOverPicture && !showsControls)
@@ -124,6 +132,7 @@ private struct CallScreen: View {
         .animation(.fade, value: scene.hasLive)
         .animation(.fade, value: scene.offersLive)
         .animation(Motion.settle(reduceMotion), value: scene.work)
+        .animation(Motion.settle(reduceMotion), value: scene.saysTurn)
         .animation(Motion.settle(reduceMotion), value: scene.note)
         .animation(.fade, value: scene.stage)
         .accessibilityElement(children: .contain)
@@ -185,6 +194,7 @@ private struct CallColumn: View {
             }
             PictureChoice(note: scene.note, picture: picture, pictures: scene.pictures)
             if scene.note.card == nil { CallWorkLine(scene: scene) }
+            if scene.saysTurn { CallTurnLine(scene: scene).transition(.opacity) }
             CallControls(scene: scene, isSmall: layout.isLow, isOneRow: layout.isFlat).padding(.bottom, layout.isLow ? Space.xl : 28)
         }
         .padding(.horizontal, layout.margin)
