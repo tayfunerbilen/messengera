@@ -100,7 +100,7 @@ final class BrowserScreen: @unchecked Sendable {
     private var count = 0
     private var pool: (CVPixelBufferPool, Int, Int)?
 
-    private static let pace = 32, rest = 250
+    private static let pace = 12, rest = 250
 
     init(waitsFor name: String, changed: @escaping @Sendable () -> Void) { cover = .waiting(name); self.changed = changed }
 

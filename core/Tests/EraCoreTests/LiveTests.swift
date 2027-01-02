@@ -58,12 +58,12 @@ struct LiveTests {
         #expect(!p.maySend(now: 5_301) && !p.maySharpen)
     }
 
-    /// One picture every `gap` ms, each confirmed after `trip`. Returns the time afterwards.
-    private func run(_ p: inout LivePacer, from start: UInt64, for time: UInt64, gap: UInt64 = 33, bytes: Int = 4_000, trip: (UInt64) -> UInt64) -> UInt64 {
+    /// One picture every `gap` ms, each confirmed after `trip` and, unless told otherwise, as large as the bitrate allows. Returns the time afterwards.
+    private func run(_ p: inout LivePacer, from start: UInt64, for time: UInt64, gap: UInt64 = 17, bytes: Int? = nil, trip: (UInt64) -> UInt64) -> UInt64 {
         var under: [(number: UInt64, due: UInt64)] = [], next = start
         for t in start...(start + time) {
             while let f = under.first, f.due <= t { under.removeFirst(); p.seen(f.number, now: t) }
-            if t >= next { p.sent(t, bytes: bytes, now: t); under.append((t, max(t + trip(t), under.last?.due ?? 0))); next += gap }
+            if t >= next { p.sent(t, bytes: bytes ?? p.bitrate / 8_000 * Int(gap), now: t); under.append((t, max(t + trip(t), under.last?.due ?? 0))); next += gap }
         }
         for f in under { p.seen(f.number, now: f.due) }
         return max(start + time, under.last?.due ?? 0) + 1
@@ -96,12 +96,52 @@ struct LiveTests {
         #expect(p.sizing == LivePacer.bitrates.lowerBound)
         // The first one took as long as the way and its own bytes. Which is which, the next one shows.
         p.sent(1, bytes: 10_000, now: 1_000); p.seen(1, now: 1_320)
-        #expect(p.bitrate == 600_000)
+        #expect(p.bitrate == LivePacer.usual)
         p.sent(2, bytes: 60, now: 1_400); p.seen(2, now: 1_460)
         #expect(p.bitrate == 307_692 && p.sizing == p.bitrate)
         // In another cell the line is a good one again.
         p.sent(3, bytes: 10_000, now: 9_000); p.seen(3, now: 9_100)
-        #expect(p.bitrate == 600_000)
+        #expect(p.bitrate == LivePacer.usual)
+    }
+
+    @Test func movementIsGivenUpLast() {
+        var p = LivePacer()
+        #expect(p.fps == 60)
+        var seen: [Int: Int] = [:], t: UInt64 = 1
+        // A fifth of the pictures finds no room. Each time all of them get smaller, and only then there are fewer.
+        while p.bitrate > LivePacer.bitrates.lowerBound, t < 60_000 {
+            for i in 0..<60 { p.tried(isHeld: i % 5 == 0, now: t); t += 17 }
+            seen[p.fps] = max(seen[p.fps] ?? 0, p.bitrate)
+        }
+        #expect(p.bitrate == LivePacer.bitrates.lowerBound && p.fps == 15)
+        #expect(seen.keys.sorted() == [15, 30, 60] && seen[30]! < 750_000 && seen[15]! < 300_000)
+    }
+
+    @Test func aFewThatWaitChangeNothing() {
+        var p = LivePacer(), t: UInt64 = 1
+        for i in 0..<600 { p.tried(isHeld: i % 10 == 0, now: t); t += 17 }
+        #expect(p.bitrate == LivePacer.usual)
+    }
+
+    @Test func picturesThatArriveUnevenlyAreShownInEvenSteps() {
+        var p = LivePlayout(), shown: [Double] = [], late = 0
+        for i in 0..<1_200 {
+            // Taken 60 times a second by a clock of whole milliseconds, 5 to 45 ms on the way.
+            let at = UInt64(1_000_000 + (Double(i) * 1000 / 60).rounded()), way = 5 + Double(i * 7919 % 41), now = Double(at) - 900_000 + way
+            let due = p.due(at: at, now: now)
+            if i >= 300 { shown.append(due); if due < now { late += 1 } }
+        }
+        let steps = zip(shown.dropFirst(), shown).map { $0 - $1 }
+        #expect(steps.allSatisfy { $0 > 0 } && late == 0)
+        #expect(steps.count { abs($0 - 1000.0 / 60) < 2 } * 100 > steps.count * 97)
+        #expect(p.wait < 60)
+    }
+
+    @Test func aStallIsWaitedForOnlySoLong() {
+        var p = LivePlayout()
+        for i in 0..<60 { _ = p.due(at: UInt64(i * 17), now: Double(i * 17) + 50) }
+        let due = p.due(at: 1_037, now: 1_037 + 2_000)
+        #expect(p.wait == 140 && due > 1_037)
     }
 
     @Test func aLongerWayIsLearnedWithinALimit() {

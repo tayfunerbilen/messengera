@@ -6,7 +6,7 @@ import VideoToolbox
 /// `era dev-live`: the live picture without a phone and without the service, over a relay that it starts itself.
 actor DevLive {
     static let help = """
-    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--relay-folder <folder>]
+    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--relay-folder <folder>]
 
     Test tool. Runs `era live-helper` against a relay of its own (bun), receives and confirms the pictures as the phone does,
     and tells how fast they came. Every picture is decoded. The file can be played with: ffplay <file>
@@ -14,10 +14,13 @@ actor DevLive {
       --leave    the phone goes away at this second, and comes back 3 s later
       --broken   the phone says at this second that it cannot decode any more
       --silent   the phone confirms nothing for 12 s from this second on
+      --line     the phone hangs on a line that carries so many kilobits a second,
+      --way      that takes so long there and back,
+      --uneven   and up to so much longer now and then
       --acts     moves the screen meanwhile, from the second second on, in the words of `era dev-hands`
     """
 
-    private struct Picture { var arrived, taken: Millis; var bytes: Int; var isKey: Bool }
+    private struct Picture { var arrived, taken: Millis; var shown, wait: Double; var bytes: Int; var isKey: Bool }
 
     private let began = ContinuousClock.now
     private let file: FileHandle?
@@ -28,12 +31,16 @@ actor DevLive {
     private var missing: (since: Millis, why: String)? = (.now, "start")
     private var failure: LiveProblem?
     private var isSilent = false
+    private var line: (bits: Double, way: Double, uneven: Double)?
+    /// Until when the line is busy with what is in it. Voice would stand behind that.
+    private var busyUntil = 0.0
+    private var playout = LivePlayout()
 
-    private init(file: FileHandle?) { self.file = file }
+    private init(file: FileHandle?, line: (bits: Double, way: Double, uneven: Double)?) { self.file = file; self.line = line }
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
-        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "relay-folder"])
+        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "line", "way", "uneven", "relay-folder"])
         guard let name = o.words.first, o.words.count <= 3 else { throw EraFailure(help) }
         let target = try await target(name), seconds = o.words.count > 1 ? Double(o.words[1]) ?? 10 : 10
         var file: FileHandle?
@@ -61,7 +68,8 @@ actor DevLive {
         let stream = UUID().uuidString
         let mac = try LiveSocket.Address(RelayConfig(relay: url, room: room.room, token: room.macToken, rootKey: key), stream: stream)
         let phone = try await LiveSocket.Address(RelayClient.claim(PairingCode(relay: url, room: room.room, code: room.code, key: key, macName: "")), stream: stream)
-        return try await DevLive(file: file).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init), acts: o["acts"].map { $0.split(separator: ",").map(String.init) } ?? [])
+        let line = (bits: (o["line"].flatMap(Double.init) ?? 1_000_000) * 1000, way: o["way"].flatMap(Double.init) ?? 0, uneven: o["uneven"].flatMap(Double.init) ?? 0)
+        return try await DevLive(file: file, line: o["line"] ?? o["way"] ?? o["uneven"] == nil ? nil : line).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init), acts: o["acts"].map { $0.split(separator: ",").map(String.init) } ?? [])
     }
 
     static func target(_ name: String) async throws -> LiveTarget {
@@ -141,15 +149,25 @@ actor DevLive {
         case .refused(let status): say("the relay refuses the phone: \(status)")
         case .packet(.video(let units, let sets, let at), let n):
             number = n
-            let now = Millis.now
-            if !isSilent { await socket.send(.seen(n, isBroken: false)) }
+            let real = Date().timeIntervalSince1970 * 1000
+            var came = real, queue = 0.0
+            if let line {
+                busyUntil = max(busyUntil, real) + Double(units.count * 8) / line.bits * 1000
+                queue = busyUntil - real
+                came = busyUntil + line.way / 2 + (Int.random(in: 0..<4) == 0 ? Double.random(in: 0...line.uneven) : 0)
+                if !isSilent {
+                    let back = came - real + line.way / 2
+                    Task { try? await Task.sleep(for: .milliseconds(back)); await socket.send(.seen(n, isBroken: false)) }
+                }
+            } else if !isSilent { await socket.send(.seen(n, isBroken: false)) }
+            let now = Millis(came)
             if !sets.isEmpty {
                 let what = missing.map { "\($0.why), after \(now - $0.since) ms" } ?? "not asked for"
                 say("key frame \(n): \(what), \(units.count) bytes")
                 missing = nil
             }
             guard pictures.contains(where: \.isKey) || !sets.isEmpty else { return }
-            pictures.append(Picture(arrived: now, taken: Millis(at), bytes: units.count, isKey: !sets.isEmpty))
+            pictures.append(Picture(arrived: now, taken: Millis(at), shown: playout.due(at: at, now: came), wait: queue, bytes: units.count, isKey: !sets.isEmpty))
             if let problem = decoder.decode(units, sets: sets) { say("picture \(n) cannot be decoded: \(problem)") }
             write(units, sets: sets)
         case .packet: return
@@ -174,6 +192,11 @@ actor DevLive {
         let gaps = zip(pictures.dropFirst(), pictures).map { $0.arrived - $1.arrived }
         say("\(pictures.count) pictures, \(pictures.count(where: \.isKey)) key frames, \(decoder.count) decoded, \(decoder.size)")
         say(String(format: "%.1f pictures a second, %d KB, %.0f kbit/s, longest gap %d ms", time > 0 ? Double(pictures.count - 1) / time : 0, bytes / 1000, time > 0 ? Double(bytes) * 8 / 1000 / time : 0, gaps.max() ?? 0))
+        let steps = zip(pictures.dropFirst(), pictures).map { $0.shown - $1.shown }, busy = pictures.map(\.wait).sorted()
+        let late = pictures.count { Double($0.arrived) > $0.shown + 1 }
+        say(String(format: "shown %.0f ms after capture, %.0f%% in even steps, %d too late", zip(pictures, pictures.map(\.shown)).map { $1 - Double($0.taken) }.sorted()[pictures.count / 2],
+                   Double(steps.count { abs($0 - 1000 / 60) < 2.5 }) * 100 / Double(max(steps.count, 1)), late))
+        if line != nil { say(String(format: "voice would wait %.0f ms in the middle, %.0f ms for the slow ones, %.0f ms at most", busy[busy.count / 2], busy[busy.count * 95 / 100], busy.last!)) }
         say("from capture to arrival: \(delays[delays.count / 2]) ms in the middle, \(delays[delays.count * 95 / 100]) ms for the slow ones, \(delays.last!) ms at most")
     }
 }

@@ -172,9 +172,9 @@ public enum LivePacket: Sendable, Hashable {
 /// Decides on the Mac when the next picture may be captured, and how many bits it may have. Voice goes over the same line, so pictures never queue up:
 /// one that would have to wait is left out before it is encoded, and so nothing that later ones refer to is missing.
 public struct LivePacer: Sendable {
-    public static let bitrates = 250_000...1_500_000
+    public static let bitrates = 250_000...8_000_000
     /// What a line gets to begin with, and once it has carried a big picture well. More than this only while pictures really use it: a still screen says nothing about the line.
-    static let usual = 600_000
+    static let usual = 900_000
     /// So much longer than the line needs anyway may a frame be on its way before the next one waits.
     static let slack: UInt64 = 150
     /// At least so many are on their way, or a far relay would allow only one per round trip.
@@ -185,6 +185,8 @@ public struct LivePacer: Sendable {
     public static let silence: UInt64 = 5_000
 
     public private(set) var bitrate = usual
+    /// Pictures per second at most. Movement is given up last: fewer bits first make the pictures softer.
+    public private(set) var fps = 60
     /// The shortest way there and back in the last 10 to 20 s: the way itself can get longer, for example in another cell.
     public private(set) var trip: UInt64?
     private var lowest: (ever: UInt64, now: UInt64, before: UInt64, since: UInt64)?
@@ -193,13 +195,14 @@ public struct LivePacer: Sendable {
     /// A big frame that had the line to itself, and how long it took.
     private var probe: (bytes: Int, took: UInt64)?
     private var lateSince: UInt64?
+    /// At this much the line was too slow. Up to there the way is quick, beyond it careful.
+    private var ceiling: Int?
+    /// New pictures in this second, and how many of them the line had no room for.
+    private var tries: (since: UInt64, all: Int, held: Int) = (0, 0, 0)
     /// Since when all is well, and what has arrived since then.
     private var calm: (since: UInt64, frames: Int, bytes: Int)?
 
     public init() {}
-
-    /// Frames per second at most. Below this many bits, sharp pictures matter more than many.
-    public var fps: Int { bitrate < 500_000 ? 15 : 30 }
 
     /// The bitrate that the size of a new picture goes by. Nobody knows yet what a new line can carry, so its first picture is a small one.
     public var sizing: Int { trip == nil ? Self.bitrates.lowerBound : bitrate }
@@ -210,8 +213,19 @@ public struct LivePacer: Sendable {
         guard let first = waiting.first else { return true }
         let trip = trip ?? 100
         // The first pictures of an animation would otherwise all be in the line before one of them is late.
-        guard bitsUnderWay <= bitrate / 1000 * Int(trip + Self.slack / 2) else { return false }
+        guard bitsUnderWay <= bitrate / 1000 * Int(trip + Self.slack / 3) else { return false }
         return waiting.count < Self.least || now &- first.at <= trip + Self.slack
+    }
+
+    /// Told for every new picture that was due. When too many have to wait, there are fewer bits for each, so that more of them fit.
+    public mutating func tried(isHeld: Bool, now: UInt64) {
+        if now &- tries.since >= 1_000 {
+            let t = tries
+            tries = (now, 0, 0)
+            if t.all >= 10, t.held * 8 > t.all, now &- t.since < 2_000, now &- changedAt >= 500 { lower(bitrate * 8 / 10, now) }
+        }
+        tries.all += 1
+        if isHeld { tries.held += 1 }
     }
 
     /// Sending a still picture again can wait until next to nothing is under way.
@@ -246,15 +260,19 @@ public struct LivePacer: Sendable {
             lateSince = since
             if now &- since >= 300 || took > best + 4 * Self.slack {
                 calm = nil
-                if now &- changedAt >= 500 { set(bitrate * 7 / 10, now) }
+                if now &- changedAt >= 500 { lower(bitrate * 7 / 10, now) }
             }
             return bitrate != old
         } else if took <= best + Self.slack / 2 {
-            let c = calm ?? (now, 0, 0), time = now &- c.since
+            let c = calm ?? (now, 0, 0), time = now &- c.since, isNear = ceiling.map { bitrate * 3 / 2 >= $0 } ?? false
             calm = c
-            if time >= 3_000 {
-                // On few bits pictures are kept small, so there it is enough that they move.
-                if bitrate < Self.usual ? c.frames >= 30 : c.bytes * 8 >= bitrate / 2000 * Int(time) { set(bitrate * 5 / 4, now) }
+            if time >= (isNear ? 3_000 : 600) {
+                // On few bits it is enough that they move.
+                if bitrate < Self.usual ? c.frames * 100 >= Int(time) : c.bytes * 8 >= bitrate / 2000 * Int(time) {
+                    set(isNear ? bitrate * 11 / 10 : bitrate * 3 / 2, now)
+                    // It carries clearly more than it did then, so it is another line now.
+                    if let top = ceiling, bitrate > top * 5 / 4 { ceiling = nil }
+                }
                 calm = (now, 0, 0)
             }
         }
@@ -276,13 +294,21 @@ public struct LivePacer: Sendable {
     private mutating func set(_ value: Int, _ now: UInt64) {
         bitrate = min(max(value, Self.bitrates.lowerBound), Self.bitrates.upperBound)
         changedAt = now
+        // With a distance between up and down, or it would go back and forth.
+        fps = bitrate >= 750_000 ? 60 : bitrate >= 600_000 ? max(fps, 30) : bitrate >= 380_000 ? 30 : bitrate >= 300_000 ? min(fps, 30) : 15
+    }
+
+    private mutating func lower(_ value: Int, _ now: UInt64) {
+        ceiling = bitrate
+        set(value, now)
+        calm = nil
     }
 
     /// Nothing comes through any more, so the line gets as little as possible.
     public mutating func slow(now: UInt64) { set(Self.bitrates.lowerBound, now); calm = nil }
 
     /// The connection is a new one: what was on its way is lost.
-    public mutating func reset() { waiting = []; trip = nil; lowest = nil; probe = nil; lateSince = nil; calm = nil }
+    public mutating func reset() { waiting = []; trip = nil; lowest = nil; probe = nil; lateSince = nil; calm = nil; tries = (0, 0, 0) }
 }
 
 /// The second connection to the relay, only for live pictures. Nothing is kept anywhere: what does not arrive is gone.
@@ -427,5 +453,45 @@ public actor LiveSocket {
             }
         }
         return nil
+    }
+}
+
+/// Decides on the phone when a picture is shown. They are taken in even steps and arrive in uneven ones, so each waits a little:
+/// as long as the slower ones of the last seconds needed, and never longer than a moment.
+public struct LivePlayout: Sendable {
+    /// Milliseconds that a picture waits at least and at most.
+    static let waits = 12.0...140.0
+    /// One step of a screen with 60 pictures a second.
+    static let step = 1000.0 / 60
+
+    /// How much longer than the fastest one a picture takes, for nearly all of them.
+    public private(set) var wait = 40.0
+    /// The shortest way in the last 5 to 10 s, clocks included: that of the Mac is another one.
+    private var lowest: (now: Double, before: Double, since: Double)?
+    private var last: (at: UInt64, even: Double, shown: Double)?
+
+    public init() {}
+
+    /// When to show it, in milliseconds on the clock of `now`. `at`: when it was taken, on the clock of the Mac. Rises with every picture.
+    public mutating func due(at: UInt64, now: Double) -> Double {
+        let way = now - Double(at)
+        var l = lowest ?? (way, way, now)
+        if now - l.since >= 5_000 { l = (way, l.now, now) }
+        l.now = min(l.now, way)
+        lowest = l
+        let base = min(l.now, l.before), late = way - base + 6
+        // More at once, less only little by little: a line that was uneven will be so again.
+        wait = min(max(late > wait ? late : wait - (wait - late) * 0.004, Self.waits.lowerBound), Self.waits.upperBound)
+
+        var even = Double(at)
+        if let last, at > last.at {
+            // The clock of the Mac counts whole milliseconds, and its timers are not exact either.
+            let steps = ((Double(at) - last.even) / Self.step).rounded()
+            let planned = last.even + steps * Self.step
+            if steps >= 1, steps <= 6, abs(Double(at) - planned) < 7 { even = planned + (Double(at) - planned) * 0.05 }
+        }
+        let shown = max(even + base + wait, (last?.shown ?? -.infinity) + 1)
+        last = (at, even, shown)
+        return shown
     }
 }

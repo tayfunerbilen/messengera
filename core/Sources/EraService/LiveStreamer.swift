@@ -37,7 +37,7 @@ actor LiveStreamer {
     private var repeats = 0
     private var failures = 0
     /// When the last picture was due, and when it was taken.
-    private var slot: UInt64 = 0, takenAt: UInt64 = 0
+    private var slot: UInt64 = 0, takenAt: UInt64 = 0, triedAt: UInt64 = 0
     private var last: UInt64 = 0, seen: UInt64 = 0
     private var key: (number: UInt64, at: UInt64) = (0, 0)
     /// The phone has not confirmed anything for long. One key frame at a time asks whether it is back.
@@ -146,7 +146,9 @@ actor LiveStreamer {
         let isNew = needsKey || isDirty
         let due = needsKey ? max(slot + gap, key.at + Self.keyGap) : isDirty ? slot + gap : takenAt + (repeats < Self.quickSteps ? Self.quickStep : Self.step)
         guard now >= due || takenAt == 0 else { return wake(due) }
-        guard isNew ? pacer.maySend(now: now) : pacer.maySharpen, !(isAsking && seen < last) else { return wake(now + 1_000) }
+        let hasRoom = isNew ? pacer.maySend(now: now) : pacer.maySharpen
+        if isNew, now >= triedAt + gap { triedAt = now; pacer.tried(isHeld: !hasRoom, now: now) }
+        guard hasRoom, !(isAsking && seen < last) else { return wake(now + (isNew ? gap : 1_000)) }
         guard let picture = feed.picture() else { return wake(now + 500) }
         // In step, so that a late timer does not cost frames.
         slot = now - slot < 2 * gap ? slot + gap : now

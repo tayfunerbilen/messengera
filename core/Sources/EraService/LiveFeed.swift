@@ -81,7 +81,7 @@ final class TestFeed: LiveFeed {
         clock.dateFormat = "HH:mm:ss.SSS"
         CVPixelBufferPoolCreate(nil, nil, LiveEncoder.pixels(kCVPixelFormatType_32BGRA, Self.width, Self.height), &pool)
         timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(33), leeway: .milliseconds(2))
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(16_666_667), leeway: .milliseconds(1))
         timer.setEventHandler(handler: changed)
         timer.resume()
     }

@@ -37,6 +37,13 @@ final class LivePlayer {
         self.source = source
         self.onRefused = onRefused
         layer.videoGravity = .resizeAspect
+        // Pictures are shown at a time on the clock of the phone, see `LivePlayout`.
+        var clock: CMTimebase?
+        if CMTimebaseCreateWithSourceClock(allocator: nil, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &clock) == noErr, let clock {
+            CMTimebaseSetTime(clock, time: CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(clock, rate: 1)
+            layer.controlTimebase = clock
+        }
     }
 
     /// Another stream takes the place of the one before, whose last picture stays until then.
@@ -96,6 +103,9 @@ private actor LiveReader {
     private var last: UInt64 = 0
     /// Nothing can be decoded before the next key frame.
     private var isBroken = true
+    private var playout = LivePlayout()
+    /// Nothing is on the screen that the next picture could be in step with.
+    private var isFirst = true
     private var shownAt = ContinuousClock.now
     private var size: CGSize?
     private var isStill = false
@@ -135,8 +145,10 @@ private actor LiveReader {
                 isBroken = true
             }
             last = number
-            if !isBroken, let format, let sample = Self.sample(units, format, at: at, isKey: !sets.isEmpty) {
+            let due = playout.due(at: at, now: CMClockGetTime(CMClockGetHostTimeClock()).seconds * 1000)
+            if !isBroken, let format, let sample = Self.sample(units, format, due: due, isAtOnce: isFirst, isKey: !sets.isEmpty) {
                 renderer.enqueue(sample)
+                isFirst = false
                 shownAt = .now
                 await tell(CGSize(width: Int(format.dimensions.width), height: Int(format.dimensions.height)), isStill: false)
             }
@@ -151,6 +163,7 @@ private actor LiveReader {
         guard renderer.status == .failed || renderer.requiresFlushToResumeDecoding else { return false }
         renderer.flush()
         isBroken = true
+        isFirst = true
         return true
     }
 
@@ -179,12 +192,12 @@ private actor LiveReader {
         }
     }
 
-    private static func sample(_ units: Data, _ format: CMVideoFormatDescription, at: UInt64, isKey: Bool) -> CMSampleBuffer? {
+    private static func sample(_ units: Data, _ format: CMVideoFormatDescription, due: Double, isAtOnce: Bool, isKey: Bool) -> CMSampleBuffer? {
         var block: CMBlockBuffer?
         CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: units.count, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: units.count,
                                            flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block)
         guard let block, units.withUnsafeBytes({ $0.baseAddress.map { CMBlockBufferReplaceDataBytes(with: $0, blockBuffer: block, offsetIntoDestination: 0, dataLength: units.count) } }) == noErr else { return nil }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: Int64(at), timescale: 1000), decodeTimeStamp: .invalid), size = units.count, sample: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: Int64(due * 1000), timescale: 1_000_000), decodeTimeStamp: .invalid), size = units.count, sample: CMSampleBuffer?
         CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
                                   sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample)
         if let sample, let all = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
@@ -192,8 +205,7 @@ private actor LiveReader {
             func set(_ key: CFString, _ value: Bool) {
                 CFDictionarySetValue(a, Unmanaged.passUnretained(key).toOpaque(), Unmanaged.passUnretained(value ? kCFBooleanTrue : kCFBooleanFalse).toOpaque())
             }
-            // The clock of the Mac says nothing here: what has arrived is shown.
-            set(kCMSampleAttachmentKey_DisplayImmediately, true)
+            if isAtOnce { set(kCMSampleAttachmentKey_DisplayImmediately, true) }
             set(kCMSampleAttachmentKey_NotSync, !isKey)
         }
         return sample
