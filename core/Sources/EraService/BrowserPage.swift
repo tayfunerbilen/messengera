@@ -77,7 +77,10 @@ actor BrowserPage {
 
     private func open() async throws {
         let agent = try await chrome.send("Browser.getVersion", patience: 30).text("userAgent") ?? ""
-        version = agent.split(separator: "/").reversed().lazy.compactMap { $0.split(separator: ".").first.flatMap { Int($0) } }.first { $0 > 99 && $0 < 537 || $0 > 537 }.map(String.init) ?? "150"
+        let parts = agent.split(separator: "/").reversed()
+        let majors: [Int] = parts.compactMap { Int($0.split(separator: ".").first ?? "") }
+        let major = majors.first { ($0 > 99 && $0 < 537) || $0 > 537 }
+        version = major.map(String.init) ?? "150"
         guard let page = try await chrome.send("Target.getTargets").list("targetInfos").first(where: { $0.text("type") == "page" })?.text("targetId") else { throw BrowserChrome.Failure.over }
         target = page
         session = try await chrome.send("Target.attachToTarget", ["targetId": page, "flatten": true]).text("sessionId") ?? ""
