@@ -29,6 +29,20 @@ If the port is taken, set another one, such as `PORT=8788`.
 
 ## Run it on a server
 
+### With Docker Compose
+
+This starts the relay and [Caddy](https://caddyserver.com), which gets the certificate for HTTPS and renews it. The server needs Docker, a domain that points to it, and the ports 80 and 443 open and free.
+
+```sh
+cp .env.example .env && chmod 600 .env    # then write your domain and a password into it
+docker compose up -d
+curl https://relay.example.com/healthz   # {"ok":true}
+```
+
+To update, run `git pull` and `docker compose up -d --build`. `docker compose down` stops both and keeps the data; with `-v` it deletes the data too, and you have to pair the phone again.
+
+### With a proxy of your own
+
 ```sh
 docker build -t era-relay .
 docker run -d --name era-relay --restart unless-stopped \

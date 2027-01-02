@@ -35,7 +35,7 @@ Make a password and keep it. You need it on the server and on the Mac:
 openssl rand -base64 32
 ```
 
-Run the `relay/` folder on your server. [relay/README.md](../relay/README.md) has examples for Docker, Caddy and nginx. Three things matter:
+Run the `relay/` folder on your server. The shortest way is Docker Compose, which also takes care of HTTPS: [relay/README.md](../relay/README.md#with-docker-compose). The same page has examples for a proxy of your own, with Caddy or nginx. Three things matter:
 
 - `ERA_RELAY_SECRET` is your password.
 - `/data` is a permanent disk.

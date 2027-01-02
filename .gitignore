@@ -9,6 +9,7 @@ DerivedData/
 *.pem
 *.mobileprovision
 .env*
+!.env.example
 *.env
 .era/
 .claude/settings.local.json

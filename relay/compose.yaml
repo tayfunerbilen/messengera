@@ -1,0 +1,29 @@
+# The relay with Caddy in front of it, which gets the certificate. See README.md.
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    environment:
+      ERA_RELAY_SECRET: ${ERA_RELAY_SECRET:?write it into .env}
+      # Only Caddy can reach the relay.
+      ERA_TRUST_PROXY: "1"
+    volumes:
+      - relay:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - relay
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?write it into .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  relay:
+  caddy:
