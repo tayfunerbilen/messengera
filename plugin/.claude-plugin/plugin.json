@@ -1,6 +1,6 @@
 {
   "name": "callme",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Claude calls your iPhone when it needs you. Turn it on in a session with /callme on.",
   "author": { "name": "Tayfun Erbilen", "url": "https://github.com/tayfunerbilen" },
   "homepage": "https://github.com/tayfunerbilen/messengera",

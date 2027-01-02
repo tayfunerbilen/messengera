@@ -200,6 +200,8 @@ struct ServiceState: Codable, Sendable {
     var madeFolders: [String]?
     /// Sessions that Claude Code runs under this service, with the data folder of the copy of Claude that was chosen for them ("" for none).
     var background: [String: String]?
+    /// Those of them that were at work when this service ended them, and when that was.
+    var cut: [String: Millis]?
     /// As Claude Code named them last.
     var models: ModelOptions?
     /// The account of `claude` first.

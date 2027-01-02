@@ -159,7 +159,7 @@ extension Service {
         }
     }
 
-    private func isAtWork(_ id: String) -> Bool {
+    func isAtWork(_ id: String) -> Bool {
         guard let phase = life[id]?.told?.phase else { return false }
         return ![.idle, .limited, .stopped].contains(phase)
     }

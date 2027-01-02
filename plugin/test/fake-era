@@ -165,6 +165,8 @@ def main():
         rows = [(n[:-5], read(path("request", n))) for n in os.listdir(path("request")) if n.endswith(".json")]
         kept = sorted((r["at"], rid, r) for rid, r in rows if r["status"] == "open" and r["input"].get("outlives") and r["input"]["sessionId"] == data["sessionId"])[-1:]
         close("cancelled", lambda r: r["input"]["sessionId"] == data["sessionId"] and not (kept and r == kept[0][2]))
+        if not kept and script().get("cut"):
+            return {"wasCut": True}
         # The stand-in does not know who has read an answer: nobody asks for one twice.
         if not kept or any(r["cmd"] == "wait-result" and r["in"]["requestId"] == kept[0][1] for r in map(json.loads, open(path("log.jsonl")))):
             return {}

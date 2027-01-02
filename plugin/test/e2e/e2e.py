@@ -1114,6 +1114,22 @@ def case_desktop_a_cut_permission_leaves_the_phone(s, desktop=True, args=MANUAL)
     closed(s, rid, "cancelled")
 
 
+def case_desktop_work_that_an_update_cut_goes_on(s, desktop=True, args=BYPASS):
+    on(s)
+    s.type(mock([bash("sleep 60"), {"text": "bitti"}]))
+    s.pump(3)
+    s.script({"cut": True})
+    begins_anew(s, gently=True)
+    s.script({})
+    reached(s, "go on where you left off", 15)
+    # Once is enough.
+    s.pump(3)
+    n = len(s.api_requests())
+    begins_anew(s)
+    s.pump(4)
+    assert len(s.api_requests()) == n, dumped(s)
+
+
 def case_desktop_a_copy_gets_no_answer(s, desktop=True, args=BYPASS):
     """The copy of a conversation must not take a yes that was meant for the other one."""
     on(s)

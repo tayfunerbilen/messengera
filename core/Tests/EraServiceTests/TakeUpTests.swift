@@ -81,6 +81,21 @@ private extension Service {
         #expect(await again.service.takeUp("s1").requestId == (isOwn ? r.id : nil))
     }
 
+    /// Work goes on by itself after an update, once. A session that had nothing to do stays quiet.
+    @Test(arguments: ["work", "idle", "question", "foreign", "late"]) func workThatWasCutGoesOn(_ what: String) async throws {
+        let b = try await Bench()
+        try await b.online()
+        if what != "foreign" { await b.service.runsInBackground("s1") }
+        if what != "idle" { try await b.service.updateActivity(EraJSON.decode(ActivityInput.self, from: Data(#"{"sessionId":"s1","phase":"working"}"#.utf8))) }
+        let r = what == "question" ? try await ask(b) : nil
+        await b.service.stop()
+        let again = try await Bench(home: b.home, paired: false)
+        if what == "late" { await again.pass(2 * 3600) }
+        let taken = await again.service.takeUp("s1")
+        #expect(taken.wasCut == (what == "work" ? true : nil)); #expect(taken.requestId == r?.id)
+        #expect(await again.service.takeUp("s1").wasCut == nil)
+    }
+
     @Test func aGoodbyeTakesEverythingBackOtherwise() async throws {
         let b = try await Bench()
         try await b.online()

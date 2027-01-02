@@ -74,7 +74,7 @@ export type Commands = {
    * A new process goes on with the session. Takes back what the last one asked and cannot hear any more, except the newest question that `outlives` it:
    * that one is open, or was answered when nobody waited. An older service does not know it.
    */
-  takeup: [{ sessionId: string }, { requestId?: string; question?: string }]
+  takeup: [{ sessionId: string }, { requestId?: string; question?: string; wasCut?: boolean }]
   /** `urgent`: waiting messages that Claude shall read now, whatever it does. */
   /** `tuning`: what the user has chosen on the phone for this session. An older service never sends it. */
   inbox: [{ sessionId: string; timeoutMs: number }, { messages: InboxMessage[]; urgent?: string[]; tuning?: TuningOrder }]

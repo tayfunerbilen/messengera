@@ -231,6 +231,8 @@ public actor Service {
     public func stop() async {
         timer?.cancel(); timer = nil
         isStopping = true
+        let cut = (state.background ?? [:]).keys.filter(isAtWork)
+        state.cut = cut.isEmpty ? nil : Dictionary(uniqueKeysWithValues: cut.map { ($0, now) })
         // While the service still answers, so that they can say goodbye.
         await deps.starter.stopAll()
         preparing.values.forEach { $0() }
@@ -869,7 +871,13 @@ public actor Service {
         }
     }
 
-    struct TakenUp: Encodable, Sendable { var requestId, question: String? }
+    struct TakenUp: Encodable, Sendable {
+        var requestId, question: String?
+        /// The service itself ended the last process in the middle of its work, and no answer makes the session go on.
+        var wasCut: Bool?
+    }
+    /// After a longer time nobody expects that it goes on by itself.
+    private static let cutCounts: Millis = 3_600_000
 
     /// A new process goes on with the session, and nothing that the last one asked can be heard there any more.
     /// Only the newest question that outlives its process still gets its answer, also one that came when nobody waited.
@@ -880,7 +888,10 @@ public actor Service {
             // Somebody still waits for this one: it was only the plugin that began anew.
             if !waiters.contains(where: { $0.requestId == r.request.id }) { close(r.request.id, as: .cancelled) }
         }
-        return TakenUp(requestId: kept?.request.id, question: kept?.request.prompt)
+        let cutAt = state.cut?.removeValue(forKey: sessionId)
+        let wasCut = kept == nil && cutAt.map { now - $0 < Self.cutCounts } == true
+        if wasCut { log.write("session \(sessionId) was cut off at work and goes on") }
+        return TakenUp(requestId: kept?.request.id, question: kept?.request.prompt, wasCut: wasCut ? true : nil)
     }
 
     /// `mayWait` is false when the decision has been held already.

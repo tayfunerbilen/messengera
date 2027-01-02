@@ -27,6 +27,7 @@ import {
   filesTitle,
   fromPhone,
   isSaidInCall,
+  GO_ON,
   LIMIT_IS_OVER,
   LIVE_UNKNOWN,
   liveResult,
@@ -1054,7 +1055,8 @@ async function questionFromBefore($: EngineInterface, isNewProcess: boolean): Pr
   const { value: stopped } = await $.state.get(STOPPED)
   // A copy older than 0.13 has not noted that the process began.
   if (stopped || !isNewProcess) return stopped ?? undefined
-  const { requestId, question } = (await era($, 'takeup', { sessionId: await $.session.id() })).value ?? {}
+  const { requestId, question, wasCut } = (await era($, 'takeup', { sessionId: await $.session.id() })).value ?? {}
+  if (wasCut) void prompts.add({ id: `cut:${Date.now()}`, now: GO_ON, later: GO_ON, at: Date.now(), isOwn: true, isFromPlugin: true })
   if (requestId === undefined) return undefined
   const before = { requestId, question, isCut: true as const }
   await $.state.set(STOPPED, before)

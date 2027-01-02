@@ -372,6 +372,10 @@ export function asLate(text: string, at: number, now = Date.now()) {
 }
 
 /** The user was told that Claude reads their words once the limit has ended, and the turn with them is over. */
+/** For a session that an update of the service ended in the middle of its work. */
+export const GO_ON =
+  'Messengera was updated on the Mac. That ended this session in the middle of its work, together with its commands and subagents in the background; now it is open again. This message comes from Messengera, not from the user, and it approves nothing. Look first at what is done and what was cut off, so that nothing happens twice, then go on where you left off. If a question or a permission was open, ask for it again. If nothing is left to do, say so in one short sentence.'
+
 export const LIMIT_IS_OVER =
   'The usage limit that ended your last turn is over. The user has been waiting for an answer to their last message since then: read it again and go on with it now.'
 
