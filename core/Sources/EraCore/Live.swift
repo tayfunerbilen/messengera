@@ -184,7 +184,11 @@ public struct LivePacer: Sendable {
     /// Nothing was confirmed for so long: the phone has gone, or the line has.
     public static let silence: UInt64 = 5_000
 
-    public private(set) var bitrate = usual
+    /// What the line carries, as far as is known. The room on it goes by this.
+    private var line = usual
+    /// So much of it, in percent, the pictures aim at. Less when even then too many of them find no room: a lively picture takes more than it is given.
+    private var share = 100
+    public var bitrate: Int { max(line * share / 100, Self.bitrates.lowerBound) }
     /// Pictures per second at most. Movement is given up last: fewer bits first make the pictures softer.
     public private(set) var fps = 60
     /// The shortest way there and back in the last 10 to 20 s: the way itself can get longer, for example in another cell.
@@ -194,11 +198,16 @@ public struct LivePacer: Sendable {
     private var sentAt: UInt64 = 0, changedAt: UInt64 = 0
     /// A big frame that had the line to itself, and how long it took.
     private var probe: (bytes: Int, took: UInt64)?
+    /// What the last one said when it was less than hoped. A single late answer is only how mobile lines are.
+    private var doubt: Int?
+    private var hasProbed = false
     private var lateSince: UInt64?
     /// At this much the line was too slow. Up to there the way is quick, beyond it careful.
     private var ceiling: Int?
     /// New pictures in this second, and how many of them the line had no room for.
     private var tries: (since: UInt64, all: Int, held: Int) = (0, 0, 0)
+    /// Pictures have waited for room since the line last got a new value.
+    private var isFull = false
     /// Since when all is well, and what has arrived since then.
     private var calm: (since: UInt64, frames: Int, bytes: Int)?
 
@@ -213,20 +222,29 @@ public struct LivePacer: Sendable {
         guard let first = waiting.first else { return true }
         let trip = trip ?? 100
         // The first pictures of an animation would otherwise all be in the line before one of them is late.
-        guard bitsUnderWay <= bitrate / 1000 * Int(trip + Self.slack / 3) else { return false }
+        guard bitsUnderWay <= line / 1000 * Int(trip + Self.slack / 3) else { return false }
         return waiting.count < Self.least || now &- first.at <= trip + Self.slack
     }
 
-    /// Told for every new picture that was due. When too many have to wait, there are fewer bits for each, so that more of them fit.
+    /// Told for every new picture that was due. Too many without room can mean two things. As long as the confirmations come in time, the line may well carry more,
+    /// and `seen` lets it try: to give the pictures fewer bits then would make the room smaller and smaller. Only when the line has shown its limit, there are fewer bits for each, so that more of them fit.
     public mutating func tried(isHeld: Bool, now: UInt64) {
-        if now &- tries.since >= 1_000 {
+        if now &- tries.since >= 500 {
             let t = tries
             tries = (now, 0, 0)
-            if t.all >= 10, t.held * 8 > t.all, now &- t.since < 2_000, now &- changedAt >= 500 { lower(bitrate * 8 / 10, now) }
+            if t.all >= 8, now &- t.since < 1_000 {
+                if t.held * 8 > t.all {
+                    if isAtLimit, bitrate > Self.bitrates.lowerBound { share = max(share * 8 / 10, 5); setFps() }
+                } else if t.held == 0, share < 100 { share = min(100, share + 2); setFps() }
+            }
         }
         tries.all += 1
-        if isHeld { tries.held += 1 }
+        if isHeld { tries.held += 1; isFull = true }
     }
+
+    /// It cannot be tried quickly whether the line carries more.
+    private var isAtLimit: Bool { line >= Self.bitrates.upperBound || lateSince != nil || isNear }
+    private var isNear: Bool { ceiling.map { line * 3 / 2 >= $0 } ?? false }
 
     /// Sending a still picture again can wait until next to nothing is under way.
     public var maySharpen: Bool { bitsUnderWay <= bitrate / 10 }
@@ -238,6 +256,9 @@ public struct LivePacer: Sendable {
         waiting.append((number, bytes, now, waiting.isEmpty && now &- sentAt >= 100))
         sentAt = now
     }
+
+    /// How long ago this frame, or the one before it, went out. Nil when it is confirmed already.
+    public func time(of number: UInt64, now: UInt64) -> UInt64? { waiting.last { $0.number <= number }.map { now &- $0.at } }
 
     /// Returns whether `bitrate` is another one now.
     @discardableResult
@@ -253,25 +274,33 @@ public struct LivePacer: Sendable {
             probe = nil
             let extra = p.took &- min(best, p.took), speed = p.bytes * 8_000 / Int(max(extra, 50))
             // Less than that cannot be told from the way itself, and then the line is at least so fast.
-            if speed < bitrate ? extra > 50 : bitrate < Self.usual { set(min(speed, max(bitrate, Self.usual)), now) }
+            if speed < line, extra > 50 {
+                // The first one is all that is known of the line. Later the better one of two counts.
+                if !hasProbed { set(speed, now) } else if let d = doubt { set(min(line, max(speed, d)), now); doubt = nil } else { doubt = speed }
+            } else {
+                doubt = nil
+                if line < Self.usual { set(min(speed, Self.usual), now) }
+            }
+            hasProbed = true
         } else if took > best + Self.slack {
             // One late frame is how mobile lines are. A queue stays, or is long at once.
             let since = lateSince ?? now
             lateSince = since
             if now &- since >= 300 || took > best + 4 * Self.slack {
                 calm = nil
-                if now &- changedAt >= 500 { lower(bitrate * 7 / 10, now) }
+                if now &- changedAt >= 500 { lower(line * 7 / 10, now) }
             }
             return bitrate != old
         } else if took <= best + Self.slack / 2 {
-            let c = calm ?? (now, 0, 0), time = now &- c.since, isNear = ceiling.map { bitrate * 3 / 2 >= $0 } ?? false
+            let c = calm ?? (now, 0, 0), time = now &- c.since, isNear = isNear
             calm = c
-            if time >= (isNear ? 3_000 : 600) {
+            // What the last step has brought shows after one way there and back.
+            if time >= (isNear ? 3_000 : isFull ? max(200, best * 3 / 2) : 600) {
                 // On few bits it is enough that they move.
-                if bitrate < Self.usual ? c.frames * 100 >= Int(time) : c.bytes * 8 >= bitrate / 2000 * Int(time) {
-                    set(isNear ? bitrate * 11 / 10 : bitrate * 3 / 2, now)
+                if isFull || (line < Self.usual ? c.frames * 100 >= Int(time) : c.bytes * 8 >= line / 2000 * Int(time)) {
+                    set(isNear ? line * 11 / 10 : line * 3 / 2, now)
                     // It carries clearly more than it did then, so it is another line now.
-                    if let top = ceiling, bitrate > top * 5 / 4 { ceiling = nil }
+                    if let top = ceiling, line > top * 5 / 4 { ceiling = nil }
                 }
                 calm = (now, 0, 0)
             }
@@ -292,14 +321,19 @@ public struct LivePacer: Sendable {
     }
 
     private mutating func set(_ value: Int, _ now: UInt64) {
-        bitrate = min(max(value, Self.bitrates.lowerBound), Self.bitrates.upperBound)
+        line = min(max(value, Self.bitrates.lowerBound), Self.bitrates.upperBound)
         changedAt = now
+        isFull = false
+        setFps()
+    }
+
+    private mutating func setFps() {
         // With a distance between up and down, or it would go back and forth.
         fps = bitrate >= 750_000 ? 60 : bitrate >= 600_000 ? max(fps, 30) : bitrate >= 380_000 ? 30 : bitrate >= 300_000 ? min(fps, 30) : 15
     }
 
     private mutating func lower(_ value: Int, _ now: UInt64) {
-        ceiling = bitrate
+        ceiling = line
         set(value, now)
         calm = nil
     }
@@ -308,7 +342,7 @@ public struct LivePacer: Sendable {
     public mutating func slow(now: UInt64) { set(Self.bitrates.lowerBound, now); calm = nil }
 
     /// The connection is a new one: what was on its way is lost.
-    public mutating func reset() { waiting = []; trip = nil; lowest = nil; probe = nil; lateSince = nil; calm = nil; tries = (0, 0, 0) }
+    public mutating func reset() { waiting = []; trip = nil; lowest = nil; probe = nil; doubt = nil; hasProbed = false; lateSince = nil; calm = nil; tries = (0, 0, 0); isFull = false }
 }
 
 /// The second connection to the relay, only for live pictures. Nothing is kept anywhere: what does not arrive is gone.

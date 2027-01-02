@@ -6,7 +6,7 @@ import VideoToolbox
 /// `era dev-live`: the live picture without a phone and without the service, over a relay that it starts itself.
 actor DevLive {
     static let help = """
-    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--relay-folder <folder>]
+    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--relay-folder <folder>] [--own-relay]
 
     Test tool. Runs `era live-helper` against a relay of its own (bun), receives and confirms the pictures as the phone does,
     and tells how fast they came. Every picture is decoded. The file can be played with: ffplay <file>
@@ -17,6 +17,7 @@ actor DevLive {
       --line     the phone hangs on a line that carries so many kilobits a second,
       --way      that takes so long there and back,
       --uneven   and up to so much longer now and then
+      --own-relay  over the relay that the service uses, in a room of its own that is deleted afterwards
       --acts     moves the screen meanwhile, from the second second on, in the words of `era dev-hands`
     """
 
@@ -40,7 +41,7 @@ actor DevLive {
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
-        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "line", "way", "uneven", "relay-folder"])
+        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "line", "way", "uneven", "relay-folder"], flags: ["own-relay"])
         guard let name = o.words.first, o.words.count <= 3 else { throw EraFailure(help) }
         let target = try await target(name), seconds = o.words.count > 1 ? Double(o.words[1]) ?? 10 : 10
         var file: FileHandle?
@@ -48,25 +49,60 @@ actor DevLive {
             FileManager.default.createFile(atPath: o.words[2], contents: nil)
             file = try FileHandle(forWritingTo: URL(fileURLWithPath: o.words[2]))
         }
-        guard let bun = Tools.find("bun", configured: nil) else { throw EraFailure("bun is missing") }
-        let folder = o["relay-folder"].map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../relay").standardizedFileURL
-        let data = FileManager.default.temporaryDirectory.appendingPathComponent("era-live-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: data) }
-        let relay = Process(), out = Pipe(), secret = SecureChannel.newRootKey().base64url
-        relay.executableURL = URL(fileURLWithPath: bun)
-        relay.arguments = ["src/main.ts"]
-        relay.currentDirectoryURL = folder
-        relay.environment = ["ERA_RELAY_SECRET": secret, "PORT": "0", "ERA_DATA_DIR": data.path, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
-        relay.standardOutput = out
-        try relay.run()
-        defer { relay.terminate(); relay.waitUntilExit() }
-        var port: String?
-        for try await l in out.fileHandleForReading.bytes.lines { if let r = l.range(of: "listening port=") { port = String(l[r.upperBound...]); break } }
-        guard let port else { throw EraFailure("the relay did not start") }
+        let relay: any DevRelay = o.has("own-relay") ? try OwnRelay() : try await LocalRelay(folder: o["relay-folder"])
+        defer { relay.stop() }
+        let url = relay.url, room = try await RelayClient.createRoom(relay: url, secret: relay.secret), key = SecureChannel.newRootKey().base64url
+        let config = RelayConfig(relay: url, room: room.room, token: room.macToken, rootKey: key)
+        do {
+            let code = try await measure(o, target, seconds, file, config, room, key)
+            try await RelayClient.deleteRoom(config)
+            return code
+        } catch {
+            try? await RelayClient.deleteRoom(config)
+            throw error
+        }
+    }
 
-        let url = "http://127.0.0.1:\(port)", room = try await RelayClient.createRoom(relay: url, secret: secret), key = SecureChannel.newRootKey().base64url
+    private protocol DevRelay { var url: String { get }; var secret: String { get }; func stop() }
+
+    /// The one that the service uses, in a room that is gone afterwards: the way that the pictures really go.
+    private struct OwnRelay: DevRelay {
+        let url, secret: String
+        init() throws {
+            let (c, s) = try SettingsStore(home: .current).load()
+            guard let url = c.relay, let secret = s.relaySecret else { throw EraFailure("no relay is set up") }
+            (self.url, self.secret) = (url, secret)
+        }
+        func stop() {}
+    }
+
+    private final class LocalRelay: DevRelay {
+        let url: String, secret = SecureChannel.newRootKey().base64url
+        private let process = Process(), data = FileManager.default.temporaryDirectory.appendingPathComponent("era-live-\(UUID().uuidString)")
+        init(folder: String?) async throws {
+            guard let bun = Tools.find("bun", configured: nil) else { throw EraFailure("bun is missing") }
+            let out = Pipe()
+            process.executableURL = URL(fileURLWithPath: bun)
+            process.arguments = ["src/main.ts"]
+            process.currentDirectoryURL = folder.map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../relay").standardizedFileURL
+            process.environment = ["ERA_RELAY_SECRET": secret, "PORT": "0", "ERA_DATA_DIR": data.path, "PATH": "/usr/bin:/bin", "HOME": NSHomeDirectory()]
+            process.standardOutput = out
+            try process.run()
+            var port: String?
+            for try await l in out.fileHandleForReading.bytes.lines { if let r = l.range(of: "listening port=") { port = String(l[r.upperBound...]); break } }
+            guard let port else { process.terminate(); throw EraFailure("the relay did not start") }
+            url = "http://127.0.0.1:\(port)"
+        }
+        func stop() {
+            process.terminate(); process.waitUntilExit()
+            try? FileManager.default.removeItem(at: data)
+        }
+    }
+
+    private static func measure(_ o: Options, _ target: LiveTarget, _ seconds: Double, _ file: FileHandle?, _ config: RelayConfig, _ room: RelayClient.NewRoom, _ key: String) async throws -> Int32 {
+        let url = config.relay
         let stream = UUID().uuidString
-        let mac = try LiveSocket.Address(RelayConfig(relay: url, room: room.room, token: room.macToken, rootKey: key), stream: stream)
+        let mac = try LiveSocket.Address(config, stream: stream)
         let phone = try await LiveSocket.Address(RelayClient.claim(PairingCode(relay: url, room: room.room, code: room.code, key: key, macName: "")), stream: stream)
         let line = (bits: (o["line"].flatMap(Double.init) ?? 1_000_000) * 1000, way: o["way"].flatMap(Double.init) ?? 0, uneven: o["uneven"].flatMap(Double.init) ?? 0)
         return try await DevLive(file: file, line: o["line"] ?? o["way"] ?? o["uneven"] == nil ? nil : line).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init), acts: o["acts"].map { $0.split(separator: ",").map(String.init) } ?? [])

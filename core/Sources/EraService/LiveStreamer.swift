@@ -38,10 +38,32 @@ actor LiveStreamer {
     private var failures = 0
     /// When the last picture was due, and when it was taken.
     private var slot: UInt64 = 0, takenAt: UInt64 = 0, triedAt: UInt64 = 0
+    /// The time that the encoder is told. It gives a picture as many bits as the time since the last one is worth: after a wait for the line that would be a big one,
+    /// which then leaves no room for the next ones.
+    private var encodedAt: UInt64 = 0
     private var last: UInt64 = 0, seen: UInt64 = 0
     private var key: (number: UInt64, at: UInt64) = (0, 0)
     /// The phone has not confirmed anything for long. One key frame at a time asks whether it is back.
     private var isAsking = false
+    private var tally = Tally()
+
+    /// What the last seconds were like, for the log: without it nobody can tell afterwards why a picture did not move well.
+    private struct Tally {
+        /// Changes that the feed told of, pictures sent, moments in which a new one had to wait for the line, and the slowest encoding.
+        var changes = 0, sent = 0, bytes = 0, held = 0, encoding: UInt64 = 0, took: [UInt64] = [], since = LiveStreamer.now
+    }
+    private static let tallyTime: UInt64 = ProcessInfo.processInfo.environment["ERA_LIVE_TALLY"].flatMap(UInt64.init) ?? 10_000
+
+    /// Nothing is told of a screen on which nothing moved.
+    private func count() {
+        let now = Self.now, t = tally, time = max(now - t.since, 1)
+        guard time >= Self.tallyTime else { return }
+        tally = Tally()
+        guard hasPeer, t.sent * 1000 > Int(time) * 2 || t.held > 2 else { return }
+        let took = t.took.sorted(), each = { (n: Int) in String(format: "%.1f", Double(n) * 1000 / Double(time)) }
+        Terminal.error("\(Date().ISO8601Format()) live: \(each(t.sent)) pictures a second of \(each(t.changes)) changes, \(each(t.held)) held, \(t.bytes * 8 / Int(time)) of \(pacer.bitrate / 1000) kbit/s, "
+            + "confirmed after \(took.isEmpty ? 0 : took[took.count / 2]) ms, \(took.last ?? 0) at most, way \(pacer.trip ?? 0), encoded in \(t.encoding) at most")
+    }
 
     init(address: LiveSocket.Address, tell: @escaping @Sendable (LiveNews, Bool) -> Void) throws {
         self.tell = tell
@@ -79,7 +101,7 @@ actor LiveStreamer {
         tell(.ready, hands != nil)
         await socket.start()
         encoder.warmUp(first)
-        let watch = Task { while !isOver { try await Task.sleep(for: .seconds(1)); check() } }
+        let watch = Task { while !isOver { try await Task.sleep(for: .seconds(1)); check(); count() } }
         defer { watch.cancel() }
         for await e in socket.events {
             switch e {
@@ -113,7 +135,7 @@ actor LiveStreamer {
 
     private func check() { if let feed, !feed.isRunning { fail(.notRunning, "the simulator was switched off") } }
 
-    private func changed() { isDirty = true; pump() }
+    private func changed() { tally.changes += 1; isDirty = true; pump() }
 
     /// The phone has come, or come back. What was on its way to it is lost.
     private func begin() {
@@ -128,6 +150,7 @@ actor LiveStreamer {
         let now = Self.now
         seen = max(seen, number)
         if number >= key.number { isAsking = false }
+        if let took = pacer.time(of: number, now: now) { tally.took.append(took) }
         pacer.seen(number, now: now)
         // Said before the key frame that is on its way to it: that one is the answer.
         if isBroken, number >= key.number || now - key.at > 1_000 { needsKey = true }
@@ -147,20 +170,22 @@ actor LiveStreamer {
         let due = needsKey ? max(slot + gap, key.at + Self.keyGap) : isDirty ? slot + gap : takenAt + (repeats < Self.quickSteps ? Self.quickStep : Self.step)
         guard now >= due || takenAt == 0 else { return wake(due) }
         let hasRoom = isNew ? pacer.maySend(now: now) : pacer.maySharpen
-        if isNew, now >= triedAt + gap { triedAt = now; pacer.tried(isHeld: !hasRoom, now: now) }
+        if isNew, now >= triedAt + gap { triedAt = now; if !hasRoom { tally.held += 1 }; pacer.tried(isHeld: !hasRoom, now: now) }
         guard hasRoom, !(isAsking && seen < last) else { return wake(now + (isNew ? gap : 1_000)) }
         guard let picture = feed.picture() else { return wake(now + 500) }
         // In step, so that a late timer does not cost frames.
         slot = now - slot < 2 * gap ? slot + gap : now
+        encodedAt += min(max(now - takenAt, 1), isNew ? gap + gap / 2 : Self.step)
         takenAt = now
         isEncoding = true; isDirty = false
         let isKey = needsKey, at = UInt64(Millis.now)
         needsKey = false
-        encoder.encode(picture, isKey: isKey, bitrate: pacer.bitrate, fps: pacer.fps, at: now) { r in Task { await self.encoded(r, at: at, wasKey: isKey, wasNew: isNew) } }
+        encoder.encode(picture, isKey: isKey, bitrate: pacer.bitrate, fps: pacer.fps, at: encodedAt) { r in Task { await self.encoded(r, at: at, wasKey: isKey, wasNew: isNew) } }
     }
 
     private func encoded(_ r: LiveEncoder.Result, at: UInt64, wasKey: Bool, wasNew: Bool) async {
         defer { isEncoding = false; pump() }
+        tally.encoding = max(tally.encoding, Self.now - takenAt)
         switch r {
         case .frame(let f):
             failures = 0
@@ -170,6 +195,7 @@ actor LiveStreamer {
                 return
             }
             last = number
+            tally.sent += 1; tally.bytes += f.units.count
             repeats = wasNew ? 0 : repeats + 1
             if !f.sets.isEmpty { key = (number, Self.now) }
             pacer.sent(number, bytes: f.units.count, now: Self.now)

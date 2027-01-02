@@ -107,7 +107,10 @@ struct LiveTests {
     @Test func movementIsGivenUpLast() {
         var p = LivePacer()
         #expect(p.fps == 60)
-        var seen: [Int: Int] = [:], t: UInt64 = 1
+        var seen: [Int: Int] = [:], t: UInt64 = 2_000
+        // The line has shown that it carries no more.
+        p.sent(1, bytes: 60, now: 1); p.seen(1, now: 61); p.sent(2, bytes: 60, now: 100); p.seen(2, now: 1_000)
+        seen[p.fps] = p.bitrate
         // A fifth of the pictures finds no room. Each time all of them get smaller, and only then there are fewer.
         while p.bitrate > LivePacer.bitrates.lowerBound, t < 60_000 {
             for i in 0..<60 { p.tried(isHeld: i % 5 == 0, now: t); t += 17 }
@@ -121,6 +124,56 @@ struct LiveTests {
         var p = LivePacer(), t: UInt64 = 1
         for i in 0..<600 { p.tried(isHeld: i % 10 == 0, now: t); t += 17 }
         #expect(p.bitrate == LivePacer.usual)
+    }
+
+    /// A whole stream over a line that is `way` ms long there and back and carries `line` bits a second: a picture is due every 17 ms and, however few bits it gets, no smaller than `least` bytes.
+    /// Returns what the last ten seconds were like: pictures a second, and how long one waited behind others at most.
+    private func stream(_ p: inout LivePacer, line: Int, way: UInt64, least: Int, uneven: UInt64 = 0, seconds: UInt64 = 20) -> (fps: Int, queue: UInt64) {
+        var under: [(number: UInt64, due: UInt64)] = [], free = 0.0, slot: UInt64 = 0, sent = 0, queue: UInt64 = 0, number: UInt64 = 0, dice: UInt64 = 7
+        for t in 1_000..<(1_000 + seconds * 1_000) {
+            while let f = under.first, f.due <= t { under.removeFirst(); p.seen(f.number, now: t) }
+            guard t >= slot + UInt64(1_000 / p.fps) else { continue }
+            let hasRoom = p.maySend(now: t)
+            p.tried(isHeld: !hasRoom, now: t)
+            guard hasRoom else { slot = t; continue }
+            slot = t; number += 1
+            let bytes = max(least, p.bitrate / 8 / p.fps), before = max(free, Double(t))
+            free = before + Double(bytes * 8_000) / Double(line)
+            dice = dice &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            // Everything comes in order, so what is late holds up what follows.
+            let late = uneven > 0 && dice >> 60 == 0 ? (dice >> 20) % uneven : 0
+            under.append((number, max(UInt64(free) + way + late, under.last?.due ?? 0)))
+            p.sent(number, bytes: bytes, now: t)
+            if t >= (seconds - 9) * 1_000 { sent += 1; queue = max(queue, UInt64(before) - t) }
+        }
+        return (sent / 10, queue)
+    }
+
+    @Test(arguments: [60, 120, 250, 350] as [UInt64]) func aFarPhoneOnAGoodLineGetsEveryPicture(way: UInt64) {
+        // Confetti: even the poorest picture is a big one. No room because of the pacer itself is not taken for a slow line.
+        var p = LivePacer()
+        #expect(stream(&p, line: 30_000_000, way: way, least: 9_000).fps >= 56)
+        p = LivePacer()
+        #expect(stream(&p, line: 30_000_000, way: way, least: 9_000, uneven: 120).fps >= 50)
+    }
+
+    @Test func aSlowLineGetsWhatItCarriesAndNoQueue() {
+        for line in [700_000, 1_500_000, 4_000_000] {
+            var p = LivePacer()
+            let r = stream(&p, line: line, way: 120, least: 3_000, seconds: 40)
+            #expect(r.fps >= min(50, line * 6 / 10 / 24_000) && r.queue < 450, "\(line): \(r)")
+        }
+    }
+
+    @Test func oneLateAnswerIsNoSlowLine() {
+        var p = LivePacer()
+        p.sent(1, bytes: 20_000, now: 1_000); p.seen(1, now: 1_100)
+        p.sent(2, bytes: 9_000, now: 1_400); p.seen(2, now: 1_500)
+        let before = p.bitrate
+        p.sent(3, bytes: 9_000, now: 1_800); p.seen(3, now: 2_100)
+        #expect(p.bitrate == before)
+        p.sent(4, bytes: 9_000, now: 2_400); p.seen(4, now: 2_700)
+        #expect(p.bitrate < before)
     }
 
     @Test func picturesThatArriveUnevenlyAreShownInEvenSteps() {
