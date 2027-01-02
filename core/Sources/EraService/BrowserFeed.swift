@@ -180,7 +180,7 @@ final class BrowserScreen: @unchecked Sendable {
 
     func picture() -> CVPixelBuffer? {
         look()
-        let (data, cover, size, scale, isBefore) = lock.withLock { (newest, cover, self.size, self.scale, self.isBefore) }
+        let (data, cover, size, scale, isBefore) = lock.withLock { () -> (Data?, Cover?, CGSize, CGFloat, Bool) in (self.newest, self.cover, self.size, self.scale, self.isBefore) }
         // The first picture should be the page itself. A slow server is waited for in sight.
         if isBefore ? Self.now - beganAt < 3_000 : cover == nil && data == nil { return nil }
         var image: CGImage?
@@ -193,7 +193,7 @@ final class BrowserScreen: @unchecked Sendable {
               let c = CGContext(data: CVPixelBufferGetBaseAddress(made), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(made),
                                 space: space, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
         let all = CGRect(x: 0, y: 0, width: width, height: height)
-        if let image { c.interpolationQuality = .none; c.draw(image, in: all) } else { c.setFillColor(CGColor(gray: 0.07, alpha: 1)); c.fill(all) }
+        if let image { c.interpolationQuality = CGInterpolationQuality.none; c.draw(image, in: all) } else { c.setFillColor(CGColor(gray: 0.07, alpha: 1)); c.fill(all) }
         guard let cover else { return made }
         // In points from the top left, as everywhere else.
         c.translateBy(x: 0, y: CGFloat(height)); c.scaleBy(x: CGFloat(width) / size.width, y: -CGFloat(height) / size.height)
