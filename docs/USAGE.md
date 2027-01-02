@@ -77,6 +77,8 @@ To choose between the limit of five hours and the weekly one, or another Claude 
 
 When a chat has been at work for three minutes and Messengera is not open, a card comes to the lock screen and into the Dynamic Island: which chat it is, how much goes on and for how long. It shows when Claude waits for you, a tap opens the chat, and it goes by itself when the work is over. iOS asks once whether you want such cards. If you wipe one away, the same work gets no other one; to have none at all, turn off Live Activities for Messengera in the Settings of the iPhone. It needs iOS 17.2 and the key for notifications from Apple.
 
+<img src="images/live-activity.png" width="420" alt="The card in the Dynamic Island and on the lock screen, at work and waiting for an answer">
+
 ## From your own scripts
 
 ```sh
