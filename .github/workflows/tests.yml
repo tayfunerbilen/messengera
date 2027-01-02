@@ -45,7 +45,7 @@ jobs:
       - run: claude plugin test plugin
 
   core:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     defaults:
       run:
