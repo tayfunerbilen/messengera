@@ -220,7 +220,7 @@ final class RelayLink {
     /// The second connection, for the live pictures of a call.
     func liveLine(_ stream: String) -> (any LiveLine)? {
         guard let config, let address = try? LiveSocket.Address(config, stream: stream) else { return nil }
-        return try? LiveSocket(address, role: .phone)
+        return try? LiveSocket(address, role: .phone, usesNear: true)
     }
 
     private static func stateURL(_ room: String, _ folder: URL) -> URL { folder.appending(path: "relay-\(room).json") }

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Network
 
 /// What the Mac shows live in a call.
 public struct LiveSource: Codable, Sendable, Hashable {
@@ -126,6 +127,8 @@ public enum LivePacket: Sendable, Hashable {
     case video(Data, sets: [Data], at: UInt64)
     /// Phone: everything up to this number has arrived. `isBroken`: nothing can be decoded before the next key frame.
     case seen(UInt64, isBroken: Bool)
+    /// Mac: where it can be reached without the relay by a phone in the same network. Always right before a key frame. `LiveSocket` keeps it to itself.
+    case near([String], port: UInt16)
 
     var isKey: Bool { if case .video(_, let sets, _) = self { !sets.isEmpty } else { false } }
 
@@ -139,6 +142,8 @@ public enum LivePacket: Sendable, Hashable {
             d.append(units)
         case .seen(let number, let isBroken):
             put(UInt8(2)); put(number); put(UInt8(isBroken ? 1 : 0))
+        case .near(let hosts, let port):
+            put(UInt8(3)); put(port); d.append(Data(hosts.joined(separator: " ").utf8))
         }
         return d
     }
@@ -164,6 +169,9 @@ public enum LivePacket: Sendable, Hashable {
         case 2:
             guard let number = take(UInt64.self), let broken = take(UInt8.self) else { return nil }
             self = .seen(number, isBroken: broken != 0)
+        case 3:
+            guard let port = take(UInt16.self) else { return nil }
+            self = .near(String(decoding: rest, as: UTF8.self).split(separator: " ").prefix(4).map(String.init), port: port)
         default: return nil
         }
     }
@@ -224,10 +232,11 @@ public struct LivePacer: Sendable {
     public func maySend(now: UInt64) -> Bool {
         guard let first = waiting.first else { return true }
         let trip = trip ?? 100
-        // The first pictures of an animation would otherwise all be in the line before one of them is late.
-        guard bitsUnderWay <= line / 1000 * Int(trip + Self.slack / 3) else { return false }
         // Radio falls silent for a moment now and then. On a line with room to spare the pictures of that moment arrive right after it, and the phone can still show them in step.
-        return waiting.count < Self.least || now &- first.at <= trip + (line >= bitrate * 3 / 2 ? 2 : 1) * Self.slack
+        let isRoomy = line >= bitrate * 3 / 2
+        // The first pictures of an animation would otherwise all be in the line before one of them is late.
+        guard bitsUnderWay <= line / 1000 * Int(trip + (isRoomy ? Self.slack : Self.slack / 3)) else { return false }
+        return waiting.count < Self.least || now &- first.at <= trip + (isRoomy ? 2 : 1) * Self.slack
     }
 
     /// Told for every new picture that was due. Too many without room can mean two things. As long as the confirmations come in time, the line may well carry more,
@@ -392,13 +401,34 @@ public actor LiveSocket {
     private var timesReplaced = 0
     private var heardAt = ContinuousClock.now
 
-    public init(_ address: Address, role: Role) throws {
-        self.address = address
+    private let role: Role
+    private let usesNear: Bool
+    /// The short way, while it is open. Everything goes over it then; the relay only stands by.
+    private var near: NWConnection?
+    private var nearSince = ContinuousClock.now
+    /// Since when the Mac has waited for an answer on it.
+    private var nearAsked: ContinuousClock.Instant?
+    private var listener: (listener: NWListener, port: UInt16)?
+    /// Callers that have not shown yet who they are.
+    private var callers = 0
+    /// Where the Mac says that it is.
+    private var offer: (hosts: [String], port: UInt16)?
+    /// Looks after the short way.
+    private var nearTask: Task<Void, Never>?
+    /// So long without an answer, and the pictures go over the relay again.
+    private static let nearPatience = Duration.milliseconds(1_500)
+
+    /// `usesNear`: goes straight to the other device while both are in the same network.
+    public init(_ address: Address, role: Role, usesNear: Bool = false) throws {
+        self.address = address; self.role = role; self.usesNear = usesNear
         cipher = try LiveCipher(key: address.key, stream: address.stream, role: role)
         (events, yield) = AsyncStream.makeStream(of: Event.self)
     }
 
     public func start() { if loop == nil, !isStopped { loop = Task { await self.run() } } }
+
+    /// Whether the pictures go straight to the other device now.
+    public var isNear: Bool { near != nil }
 
     /// Leaves the line until the next `start`. The numbers go on, or the other device would take everything after it for old.
     public func pause() {
@@ -407,6 +437,14 @@ public actor LiveSocket {
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         hasPeer = false
+        leaveNear()
+    }
+
+    private func leaveNear() {
+        nearTask?.cancel(); nearTask = nil
+        near?.cancel(); near = nil
+        listener?.listener.cancel(); listener = nil
+        offer = nil
     }
 
     /// For good.
@@ -415,6 +453,7 @@ public actor LiveSocket {
         loop?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
+        leaveNear()
         yield.finish()
         session.invalidateAndCancel()
     }
@@ -422,20 +461,100 @@ public actor LiveSocket {
     /// The number of the frame. Nil: it did not go out.
     @discardableResult
     public func send(_ packet: LivePacket) async -> UInt64? {
+        if let near {
+            guard let f = try? cipher.seal(packet) else { return nil }
+            if nearAsked == nil { nearAsked = .now }
+            LiveNear.send(f.data, over: near)
+            return f.number
+        }
         guard hasPeer, let socket, let f = try? cipher.seal(packet) else { return nil }
         // Not awaited by whoever captures: the confirmation of the phone tells how the line is.
         socket.send(.data(f.data)) { _ in }
         return f.number
     }
 
+    // MARK: The short way
+
+    private func offerNear(_ port: UInt16, over ws: URLSessionWebSocketTask) {
+        let hosts = LiveNear.addresses()
+        guard !hosts.isEmpty, let f = try? cipher.seal(.near(hosts, port: port)) else { return }
+        ws.send(.data(f.data)) { _ in }
+    }
+
+    /// Mac: somebody in the network has connected.
+    private func called(_ c: NWConnection) async {
+        guard !isStopped, listener != nil, callers < 4 else { return c.cancel() }
+        callers += 1
+        let late = Task { try await Task.sleep(for: .seconds(3)); c.cancel() }
+        let isOpen = await LiveNear.opened(c, within: .seconds(3)), first = isOpen ? await LiveNear.next(from: c, atMost: LiveNear.maxAnswer) : nil
+        late.cancel()
+        callers -= 1
+        guard let first, !isStopped, listener != nil, let f = try? cipher.open(first), case .seen = f.packet else { return c.cancel() }
+        adopt(c)
+        // What was on the long way counts as lost.
+        yield.yield(.peer(true))
+        nearTask?.cancel()
+        nearTask = Task {
+            while !Task.isCancelled, (try? await Task.sleep(for: .milliseconds(250))) != nil {
+                if let asked = nearAsked, .now - asked > Self.nearPatience { return closeNear() }
+            }
+        }
+    }
+
+    /// Phone: tries it as long as the Mac is there. The user may allow it only later, or come home during the call.
+    private func take(_ hosts: [String], _ port: UInt16) {
+        let hosts = hosts.filter { LiveNear.isPrivate($0) }
+        guard usesNear, role == .phone, !hosts.isEmpty, loop != nil else { return }
+        offer = (hosts, port)
+        guard nearTask == nil else { return }
+        nearTask = Task {
+            var delay = 3.0
+            while !Task.isCancelled {
+                if near == nil, let offer, let c = await LiveNear.connect(offer.hosts, offer.port) {
+                    // Only the Mac of this pairing can open it, and only then it says anything.
+                    guard !Task.isCancelled, !isStopped, let f = try? cipher.seal(.seen(0, isBroken: false)) else { return c.cancel() }
+                    LiveNear.send(f.data, over: c)
+                    adopt(c)
+                }
+                try? await Task.sleep(for: .seconds(delay))
+                delay = near == nil ? min(delay * 2, 30) : 3
+            }
+        }
+    }
+
+    private func adopt(_ c: NWConnection) {
+        near?.cancel()
+        near = c; nearSince = .now; nearAsked = nil
+        Task {
+            while let d = await LiveNear.next(from: c, atMost: role == .mac ? LiveNear.maxAnswer : LiveCipher.maxFrame), near === c {
+                nearAsked = nil
+                if let f = try? cipher.open(d) { yield.yield(.packet(f.packet, number: f.number)) }
+            }
+            if near === c { closeNear() } else { c.cancel() }
+        }
+    }
+
+    /// The relay takes over at once, with a key frame.
+    private func closeNear() {
+        guard let c = near else { return }
+        near = nil; nearAsked = nil
+        c.cancel()
+        if role == .mac, !isStopped { yield.yield(hasPeer ? .peer(true) : .lost) }
+    }
+
     private func run() async {
         var delay = 0.3
+        if usesNear, role == .mac, listener == nil {
+            listener = await LiveNear.listen { [weak self] c in Task { if let self { await self.called(c) } else { c.cancel() } } }
+            // Stopped meanwhile.
+            if Task.isCancelled || isStopped { return leaveNear() }
+        }
         while !Task.isCancelled {
             let began = Date(), refused = await connect()
             if Task.isCancelled { return }
             hasPeer = false
             if let refused { yield.yield(.refused(refused)); return yield.finish() }
-            yield.yield(.lost)
+            if near == nil { yield.yield(.lost) }
             if Date().timeIntervalSince(began) > 10 { delay = 0.3 }
             try? await Task.sleep(for: .seconds(delay))
             delay = min(delay * 2, 5)
@@ -476,9 +595,16 @@ public actor LiveSocket {
                     guard let f = try? EraJSON.decode(Frame.self, from: Data(s.utf8)), f.t == "live" else { continue }
                     hasPeer = f.peer
                     wasConnected = true
+                    // The pictures do not go this way now.
+                    if near != nil { continue }
+                    if f.peer, let listener { offerNear(listener.port, over: ws) }
                     yield.yield(.peer(f.peer))
                 case .data(let d):
-                    if let f = try? cipher.open(d) { yield.yield(.packet(f.packet, number: f.number)) }
+                    guard let f = try? cipher.open(d) else { continue }
+                    if case .near(let hosts, let port) = f.packet { take(hosts, port); continue }
+                    // The Mac has given the short way up. In the first moment these are only the last ones on the long way.
+                    if role == .phone, near != nil, .now - nearSince > .seconds(3) { closeNear() }
+                    yield.yield(.packet(f.packet, number: f.number))
                 @unknown default: continue
                 }
             }

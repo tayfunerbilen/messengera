@@ -55,20 +55,20 @@ actor LiveStreamer {
     private static let tallyTime: UInt64 = ProcessInfo.processInfo.environment["ERA_LIVE_TALLY"].flatMap(UInt64.init) ?? 10_000
 
     /// Nothing is told of a screen on which nothing moved.
-    private func count() {
+    private func count() async {
         let now = Self.now, t = tally, time = max(now - t.since, 1)
         guard time >= Self.tallyTime else { return }
         tally = Tally()
         guard hasPeer, t.sent * 1000 > Int(time) * 2 || t.held > 2 else { return }
         let took = t.took.sorted(), each = { (n: Int) in String(format: "%.1f", Double(n) * 1000 / Double(time)) }
-        Terminal.error("\(Date().ISO8601Format()) live: \(each(t.sent)) pictures a second of \(each(t.changes)) changes, \(each(t.held)) held, \(t.bytes * 8 / Int(time)) of \(pacer.bitrate / 1000) kbit/s, "
+        Terminal.error("\(Date().ISO8601Format()) live, \(await socket.isNear ? "straight" : "over the relay"): \(each(t.sent)) pictures a second of \(each(t.changes)) changes, \(each(t.held)) held, \(t.bytes * 8 / Int(time)) of \(pacer.bitrate / 1000) kbit/s, "
             + "confirmed after \(took.isEmpty ? 0 : took[took.count / 2]) ms, \(took.last ?? 0) at most, way \(pacer.trip ?? 0), encoded in \(t.encoding) at most")
     }
 
     init(address: LiveSocket.Address, tell: @escaping @Sendable (LiveNews, Bool) -> Void) throws {
         self.tell = tell
         relay = address.relay
-        socket = try LiveSocket(address, role: .mac)
+        socket = try LiveSocket(address, role: .mac, usesNear: true)
         alarm = DispatchSource.makeTimerSource(queue: queue)
     }
 
@@ -101,7 +101,7 @@ actor LiveStreamer {
         tell(.ready, hands != nil)
         await socket.start()
         encoder.warmUp(first)
-        let watch = Task { while !isOver { try await Task.sleep(for: .seconds(1)); check(); count() } }
+        let watch = Task { while !isOver { try await Task.sleep(for: .seconds(1)); check(); await count() } }
         defer { watch.cancel() }
         for await e in socket.events {
             switch e {

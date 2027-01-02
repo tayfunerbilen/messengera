@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import EraCore
 
@@ -42,6 +43,30 @@ struct LiveTests {
         var (_, again) = try pair()
         let f = try mac.open(again.seal(.seen(3, isBroken: true)).data)
         #expect(f.packet == .seen(3, isBroken: true))
+    }
+
+    @Test func onlyAddressesOfAHomeAreTriedForTheShortWay() throws {
+        #expect(["10.0.0.4", "192.168.1.20", "172.16.0.1", "172.31.9.9"].allSatisfy { LiveNear.isPrivate($0) })
+        #expect(!["8.8.8.8", "172.32.0.1", "127.0.0.1", "192.168.1", "192.168.1.300", "example.com", "169.254.1.1", ""].contains { LiveNear.isPrivate($0) })
+        var (mac, phone) = try pair()
+        let offer = LivePacket.near(["10.0.0.4", "192.168.1.20"], port: 50_123)
+        #expect(try phone.open(mac.seal(offer).data).packet == offer)
+    }
+
+    @Test func aStrangerInTheNetworkHearsNothing() async throws {
+        let (callers, caller) = AsyncStream.makeStream(of: NWConnection.self)
+        let open = try #require(await LiveNear.listen { caller.yield($0) })
+        defer { open.listener.cancel() }
+        let c = try #require(await LiveNear.connect(["127.0.0.1"], open.port))
+        defer { c.cancel() }
+        var all = callers.makeAsyncIterator()
+        let other = try #require(await all.next())
+        #expect(await LiveNear.opened(other, within: .seconds(2)))
+        LiveNear.send(Data([1, 2, 3]), over: c)
+        #expect(await LiveNear.next(from: other, atMost: LiveNear.maxAnswer) == Data([1, 2, 3]))
+        // Too long for an answer of a phone, so it is none.
+        LiveNear.send(Data(count: 5_000), over: c)
+        #expect(await LiveNear.next(from: other, atMost: LiveNear.maxAnswer) == nil)
     }
 
     @Test func picturesWaitInsteadOfQueueingUp() {
