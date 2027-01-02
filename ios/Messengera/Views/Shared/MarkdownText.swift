@@ -76,11 +76,19 @@ private struct MarkdownRow: View {
         case .paragraph:
             Text(block.text).font(.body).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         case .code:
-            // Trees and drawings fall apart when their lines are broken.
-            ScrollView(.horizontal) {
-                Text(block.text).font(.command).foregroundStyle(Color(.label)).fixedSize().padding(Space.l)
+            // Trees and drawings fall apart when their lines are broken; the copy icon stays pinned above the scroll.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    CopyCodeButton(text: block.text)
+                }
+                .padding(.horizontal, Space.l).padding(.top, Space.m)
+                ScrollView(.horizontal) {
+                    Text(block.text).font(.command).foregroundStyle(Color(.label)).fixedSize()
+                        .padding(.horizontal, Space.l).padding(.top, Space.s).padding(.bottom, Space.l)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.card, in: .rect(cornerRadius: 14, style: .continuous))
         case .rule:

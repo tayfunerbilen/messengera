@@ -281,10 +281,7 @@ private struct PartsText: View {
         VStack(alignment: .leading, spacing: Space.m) {
             ForEach(Array(parts.enumerated()), id: \.offset) { i, part in
                 if part.isCode {
-                    Text(part.text).font(.command)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(10)
-                        .background(Color.code, in: .rect(cornerRadius: 10, style: .continuous))
+                    CodeBlock(part: part)
                 } else if let text = part.text.withoutEmptyEnds {
                     BubbleText(text: text, footer: i == parts.count - 1 ? footer : nil)
                 }
@@ -292,6 +289,80 @@ private struct PartsText: View {
             // Below a box the time has a line of its own.
             if let last = parts.last, last.isCode || last.text.withoutEmptyEnds == nil { BubbleText(text: "", footer: footer).accessibilityHidden(true) }
         }
+    }
+}
+
+/// One fenced block of code with its own copy button.
+struct CodeBlock: View {
+    let part: AgentText.Part
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            // Reserves room for the language and copy button without stretching a narrow bubble.
+            HStack(spacing: Space.l) {
+                if !part.language.isEmpty { Text(verbatim: part.language).font(.caption).lineLimit(1) }
+                Image(systemName: "doc.on.doc").font(.caption)
+            }
+            .hidden()
+            Text(part.text).font(.command).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .overlay(alignment: .top) {
+            HStack(spacing: Space.s) {
+                if !part.language.isEmpty {
+                    Text(verbatim: part.language)
+                        .font(.caption)
+                        .foregroundStyle(Color.meta)
+                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                }
+                Spacer(minLength: Space.s)
+                CopyCodeButton(text: part.text)
+            }
+            .padding(.horizontal, 10).padding(.top, 10)
+        }
+        .background(Color.code, in: .rect(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Copies the plain code of one block without trailing blank lines and swaps to a checkmark briefly.
+struct CopyCodeButton: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    let text: AttributedString
+    @State private var isCopied = false
+    @State private var copies = 0
+
+    static func plain(_ text: AttributedString) -> String {
+        var lines = String(text.characters).split(separator: "\n", omittingEmptySubsequences: false)
+        while lines.last?.allSatisfy(\.isWhitespace) == true { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    var body: some View {
+        Button(action: copy) {
+            Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(isCopied ? Color.accentText : Color.meta)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(minWidth: Hit.min, minHeight: Hit.min)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        // Keeps a full touch target while sitting flush with the line above the code.
+        .padding(.trailing, -12).padding(.vertical, -12)
+        .accessibilityLabel(isCopied ? Text("Copied") : Text("Copy code"))
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { isCopied = false }
+        }
+    }
+
+    private func copy() {
+        UIPasteboard.general.string = Self.plain(text)
+        if model?.calls.call == nil { Haptic.light.play() }
+        isCopied = true
+        copies += 1
     }
 }
 

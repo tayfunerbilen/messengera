@@ -29,4 +29,11 @@ import UIKit
         #expect(AvatarColor.of("s", look: ChatAvatar(emoji: "🦊", color: 3)) == AvatarColor.all[3])
         #expect(AvatarColor.of("s", look: nil) == AvatarColor.all[AvatarColor.index(of: "s")])
     }
+
+    @Test func codeBlockCopiesOnlyTheCodeOfThatBlock() {
+        let parts = AgentText.styledParts("Run this:\n\n```bash\nnpm run dev\ncurl localhost:3000\n\n```\n\nAnd:\n\n```json\n{\"ok\": true}\n   \n```").filter(\.isCode)
+        #expect(parts.count == 2)
+        #expect(CopyCodeButton.plain(parts[0].text) == "npm run dev\ncurl localhost:3000")
+        #expect(CopyCodeButton.plain(parts[1].text) == "{\"ok\": true}")
+    }
 }
