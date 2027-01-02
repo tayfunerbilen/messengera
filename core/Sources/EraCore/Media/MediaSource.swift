@@ -110,7 +110,7 @@ public struct MediaSource: @unchecked Sendable {
         let atoms = CMFormatDescriptionGetExtension(f, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
         func profile(_ atom: String) -> UInt8? { (atoms?[atom] as? Data).flatMap { $0.count > 1 ? $0[$0.startIndex + 1] : nil } }
         switch f.mediaSubType {
-        case .h264: return profile("avcC").map([66, 77, 88, 100].contains) ?? false
+        case .h264: return profile("avcC").map { [66, 77, 88, 100].contains($0) } ?? false
         case .hevc: return profile("hvcC").map { [1, 2].contains($0 & 0x1F) } ?? false
         default: return false
         }

@@ -31,18 +31,7 @@ ERA_LANGUAGE=tr swift test
 
 Some tests need `bun` (they start the relay from this repository) or `ffmpeg` and are skipped without them. Tests that ask a real model or need a voice run only when their own variable is set; each says so in its `.enabled(if:)`.
 
-There is no automatic run of these tests on GitHub yet, because they need a Mac. Please run them yourself. If somebody wants to add a job later, this is the core of it:
-
-```yaml
-# core:
-#   runs-on: macos-latest      # needs an Xcode with Swift 6
-#   defaults: { run: { working-directory: core } }
-#   steps:
-#     - uses: actions/checkout@<commit>
-#     - uses: oven-sh/setup-bun@<commit>
-#     - run: brew install ffmpeg
-#     - run: ERA_LANGUAGE=tr swift test
-```
+GitHub runs these automatically on pull requests via the core job in .github/workflows/tests.yml.
 
 To try the service without touching your own installation, give it another folder:
 
@@ -140,7 +129,7 @@ Write code that looks like the code around it. There is no formatter to run.
 
 - One topic for each pull request.
 - The message of a commit says in one sentence what is different now.
-- GitHub runs the tests of the relay and the plugin. The others are yours.
+- GitHub runs the tests of core, relay and plugin. The others are yours.
 - Leave out keys, addresses, team ids and names of real people, also in tests and pictures.
 
 By sending a pull request you agree that your work is published under the [MIT License](LICENSE).

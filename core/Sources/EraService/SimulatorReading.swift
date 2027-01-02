@@ -89,9 +89,17 @@ struct SimulatorReading {
             return
         }
         for i in items.indices { items[i].element.isInAlert = true }
-        alert = elements.filter { $0.kind == .text }.map(\.label).reduce("") { all, next in
-            all.isEmpty ? next : all + (all.last.map { ".?!:".contains($0) } == true ? " " : ". ") + next
-        }
+        let labels: [String] = elements.filter { $0.kind == .text }.map(\.label)
+        var combined = ""
+        for next in labels {
+            if combined.isEmpty {
+                combined = next
+            } else if let last = combined.last, ".?!:".contains(where: { $0 == last }) {
+                combined += " " + next
+            } else {
+                combined += ". " + next
+            }
+        alert = combined
     }
 
     func isKey(_ n: SimulatorNode) -> Bool { keyboardTop.map { n.frame.midY > $0 && n.frame.minY >= $0 - 2 } ?? false }
