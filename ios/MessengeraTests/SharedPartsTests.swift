@@ -29,4 +29,42 @@ import UIKit
         #expect(AvatarColor.of("s", look: ChatAvatar(emoji: "🦊", color: 3)) == AvatarColor.all[3])
         #expect(AvatarColor.of("s", look: nil) == AvatarColor.all[AvatarColor.index(of: "s")])
     }
+
+    @Test func appearanceDefaultsToSystemAndAppliesToWindow() async throws {
+        let suite = "appearance-\(UUID())", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(Appearance.chosen(defaults) == .system)
+        defaults.set("unknown", forKey: Appearance.key)
+        #expect(Appearance.chosen(defaults) == .system)
+        defaults.set(Appearance.dark.rawValue, forKey: Appearance.key)
+        #expect(Appearance.chosen(defaults) == .dark && Appearance.dark.interfaceStyle == .dark && Appearance.dark.colorScheme == .dark)
+        defaults.set(Appearance.light.rawValue, forKey: Appearance.key)
+        #expect(Appearance.chosen(defaults) == .light && Appearance.light.interfaceStyle == .light && Appearance.light.colorScheme == .light)
+        #expect(Appearance.system.interfaceStyle == .unspecified && Appearance.system.colorScheme == nil)
+
+        let previous = UserDefaults.standard.object(forKey: Appearance.key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: Appearance.key) } else { UserDefaults.standard.removeObject(forKey: Appearance.key) }
+        }
+        UserDefaults.standard.removeObject(forKey: Appearance.key)
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: ChatState())
+        let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene))
+        window.rootViewController = UIHostingController(rootView: RootView().environment(m))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.overrideUserInterfaceStyle == .unspecified)
+
+        UserDefaults.standard.set(Appearance.dark.rawValue, forKey: Appearance.key)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.overrideUserInterfaceStyle == .dark)
+
+        UserDefaults.standard.set(Appearance.light.rawValue, forKey: Appearance.key)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.overrideUserInterfaceStyle == .light)
+
+        UserDefaults.standard.set(Appearance.system.rawValue, forKey: Appearance.key)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.overrideUserInterfaceStyle == .unspecified)
+    }
 }

@@ -678,6 +678,16 @@
         }
       }
     },
+    "Appearance" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görünüm"
+          }
+        }
+      }
+    },
     "Approve" : {
       "localizations" : {
         "tr" : {
@@ -1666,6 +1676,16 @@
         }
       }
     },
+    "Dark" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koyu"
+          }
+        }
+      }
+    },
     "Default" : {
       "localizations" : {
         "tr" : {
@@ -2252,6 +2272,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude karar versin"
+          }
+        }
+      }
+    },
+    "Light" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Açık"
           }
         }
       }
@@ -3840,6 +3870,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu Mac'e geçilsin mi?"
+          }
+        }
+      }
+    },
+    "System" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem"
           }
         }
       }

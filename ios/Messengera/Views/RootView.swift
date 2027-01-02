@@ -3,13 +3,17 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
 
     var body: some View {
-        #if DEBUG
-        if PartsDemo.section != nil { PartsDemo() } else if InfoDemo.isOn { InfoDemo() } else { app }
-        #else
-        app
-        #endif
+        Group {
+            #if DEBUG
+            if PartsDemo.section != nil { PartsDemo() } else if InfoDemo.isOn { InfoDemo() } else { app }
+            #else
+            app
+            #endif
+        }
+        .background { WindowAppearance(style: appearance.interfaceStyle) }
     }
 
     private var app: some View {
@@ -21,6 +25,33 @@ struct RootView: View {
             }
         }
         .modifier(CallWindow())
+    }
+}
+
+/// Applies the chosen appearance to the window, so sheets, menus and returning to System all follow it.
+private struct WindowAppearance: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    func makeUIView(context: Context) -> Probe { Probe(style: style) }
+    func updateUIView(_ view: Probe, context: Context) { view.style = style }
+
+    final class Probe: UIView {
+        var style: UIUserInterfaceStyle { didSet { apply() } }
+        init(style: UIUserInterfaceStyle) {
+            self.style = style
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() {
+            if let window, window.overrideUserInterfaceStyle != style { window.overrideUserInterfaceStyle = style }
+        }
     }
 }
 
