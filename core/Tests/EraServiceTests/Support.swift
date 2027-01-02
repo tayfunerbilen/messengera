@@ -190,7 +190,9 @@ final class FakeStarter: SessionStarter, @unchecked Sendable {
     func setPermissions(_ mode: PermissionMode, of id: String) -> Bool { modes.value.append(mode); return true }
     func isRunning(_ id: String) -> Bool { live.value.contains(id) }
     func stop(_ id: String) async { live.value.removeAll { $0 == id } }
-    func stopAll() async { live.value = [] }
+    /// What their plugins still say when they are told to go.
+    let onStop = Shared<(@Sendable () async throws -> Void)?>(nil)
+    func stopAll() async { try? await onStop.value?(); live.value = [] }
     func run(_ folders: String...) { running.value = folders.enumerated().map { ClaudeCopy(process: ProcessMark(id: Int32(900 + $0), startedAt: UInt64($0 + 1)), folder: $1) } }
 }
 

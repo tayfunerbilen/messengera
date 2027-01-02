@@ -44,6 +44,8 @@ public struct RequestInput: Codable, Sendable {
     public var yesLabel: String?
     /// The call is about something to look at live.
     public var live: Bool?
+    /// A later process of the session brings the answer to Claude.
+    public var outlives: Bool?
     public init(sessionId: String, cwd: String, kind: RequestKind) { self.sessionId = sessionId; self.cwd = cwd; self.kind = kind }
 
     static func choices(_ list: [ChoiceInput]?) -> [Choice] {
@@ -61,6 +63,10 @@ struct StoredRequest: Codable, Sendable {
     /// The caller stays connected until it has an answer. When it is gone, nobody would receive one.
     var needsWaiter = false
     var waiterGoneSince: Millis?
+    /// The answer still counts when the process that asked has ended, see `takeUp`.
+    var outlives: Bool?
+    /// It was decided when nobody waited.
+    var isUnheard: Bool?
     var outcome: Outcome?
     /// Told in a call that ended before the decision; goes to the session together with it.
     var told: String?

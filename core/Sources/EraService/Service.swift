@@ -549,6 +549,7 @@ public actor Service {
         }
         var r = StoredRequest(request: request, files: files, isFromPlugin: fromPlugin, needsWaiter: needsWaiter)
         r.waiterGoneSince = needsWaiter ? at : nil
+        r.outlives = i.outlives
         r.shownAt = stamp(i.sessionId)
         let asks = i.kind != .stopped || [i.prompt, i.detail, i.summary].contains { $0.map(deps.needsAnswer) ?? false }
         r.ringAt = policy.firstRing(kind: i.kind, createdAt: at, asksSomething: asks).map { first in grace.map { at + $0 } ?? first }
@@ -788,6 +789,7 @@ public actor Service {
         state.requests[i].decisionId = decisionId
         state.requests[i].closedAt = now
         state.requests[i].ringAt = nil
+        if status == .decided, !waiters.contains(where: { $0.requestId == id }) { state.requests[i].isUnheard = true }
         Attachments.remove(state.requests[i].files, home: home)
         state.requests[i].files = []
         let r = state.requests[i]
@@ -862,6 +864,20 @@ public actor Service {
         for r in state.requests where r.request.status.isOpen && (r.request.id == requestId || (requestId == nil && r.request.sessionId == sessionId)) {
             close(r.request.id, as: reason, note: byChat ? tx("You answered in the chat", tr: "Sohbetten cevapladın") : nil)
         }
+    }
+
+    struct TakenUp: Encodable, Sendable { var requestId, question: String? }
+
+    /// A new process goes on with the session, and nothing that the last one asked can be heard there any more.
+    /// Only the newest question that outlives its process still gets its answer, also one that came when nobody waited.
+    func takeUp(_ sessionId: String) -> TakenUp {
+        let asked = state.requests.filter { $0.isFromPlugin && $0.request.sessionId == sessionId }
+        let kept = asked.last { $0.outlives == true && $0.request.expiresAt > now && ($0.request.status.isOpen || ($0.request.status == .decided && $0.isUnheard == true)) }
+        for r in asked where r.request.status.isOpen && r.request.id != kept?.request.id {
+            // Somebody still waits for this one: it was only the plugin that began anew.
+            if !waiters.contains(where: { $0.requestId == r.request.id }) { close(r.request.id, as: .cancelled) }
+        }
+        return TakenUp(requestId: kept?.request.id, question: kept?.request.prompt)
     }
 
     /// `mayWait` is false when the decision has been held already.
@@ -996,7 +1012,8 @@ public actor Service {
             givenTunings[id] = nil
             if isLeaving { goAway(id, .closed) } else if !isOn { rest(id) } else if online { updateWorking(id, working) }
             // The plugin has no time for a second command. After a reload it comes back, and if not, its silence tells.
-            if isLeaving, endReason != nil { try cancel(requestId: nil, sessionId: id, reason: .cancelled) }
+            // One that this service runs comes back with it, and says then what of that still counts.
+            if isLeaving, endReason != nil, !(isStopping && state.background?[id] != nil) { try cancel(requestId: nil, sessionId: id, reason: .cancelled) }
             if !online, !isLeaving { life[id]?.quietSince = now }
             if !isOn {
                 refuseWaiting(id)

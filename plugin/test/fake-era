@@ -7,6 +7,7 @@ script.json  {"down": bool, "paired": bool, "refuse": text, "slow": seconds befo
              "refused": {"name.ext": reason}, "convert": seconds until files are prepared,
              "automatic": new conversations come to the phone by themselves,
              "language": that of the phone, "en" or "tr"; without it the reply names none, like an older service,
+             "stopping": the service stops and takes the session along, so a goodbye closes nothing,
              "old": a service that knows neither `activity` nor `files` nor `simulator` nor ids of the plugin,
              "fails": {command: how many times the service is away for it},
              "breaks": {command: how many times it does the work, but its reply gets lost}
@@ -118,7 +119,7 @@ def main():
             fail("Bilinmeyen komut: plugin.starts")
         return {"isAutomatic": script().get("automatic", False)}
     if command == "session":
-        if data.get("endReason") and not script().get("old"):
+        if data.get("endReason") and not script().get("old") and not script().get("stopping"):
             close("cancelled", lambda r: r["input"]["sessionId"] == data["sessionId"])
         return {"enabled": data["enabled"], "phonePaired": script().get("paired", True), **({"language": script()["language"]} if "language" in script() else {})}
     if command == "request":
@@ -158,6 +159,16 @@ def main():
     if command == "cancel":
         close(data["reason"], lambda r: data.get("sessionId", r["input"]["sessionId"]) == r["input"]["sessionId"], data.get("requestId"))
         return {}
+    if command == "takeup":
+        if script().get("old"):
+            fail("Bilinmeyen komut: plugin.takeup")
+        rows = [(n[:-5], read(path("request", n))) for n in os.listdir(path("request")) if n.endswith(".json")]
+        kept = sorted((r["at"], rid, r) for rid, r in rows if r["status"] == "open" and r["input"].get("outlives") and r["input"]["sessionId"] == data["sessionId"])[-1:]
+        close("cancelled", lambda r: r["input"]["sessionId"] == data["sessionId"] and not (kept and r == kept[0][2]))
+        # The stand-in does not know who has read an answer: nobody asks for one twice.
+        if not kept or any(r["cmd"] == "wait-result" and r["in"]["requestId"] == kept[0][1] for r in map(json.loads, open(path("log.jsonl")))):
+            return {}
+        return {"requestId": kept[0][1], "question": kept[0][2]["input"]["prompt"]}
     if command == "message":
         return {"messageId": str(uuid.uuid4()) if script().get("old") else data["messageId"]}
     if command == "files":

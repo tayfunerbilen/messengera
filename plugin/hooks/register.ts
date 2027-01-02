@@ -66,6 +66,7 @@ type Stopped = NonNullable<PluginState['callme']['stopped']>
 
 const IS_ON = { plugin: 'callme', key: 'isOn' } as const
 const STOPPED = { plugin: 'callme', key: 'stopped' } as const
+const STARTED = { plugin: 'callme', key: 'isStarted' } as const
 const ON_PHONE = { plugin: 'callme', key: 'isOnPhone' } as const
 const ENDED = { plugin: 'callme', key: 'ended' } as const
 const TOLD_LANGUAGE = { plugin: 'callme', key: 'language' } as const
@@ -628,8 +629,8 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
   }
   const open = (await $.state.get(STOPPED)).value
   const question = open?.question
-  // Claude never wrote a question that a small model worded: the answer has to bring it along.
-  const isToGuessed = open?.unanswered?.isGuessed === true && message.requestId === open.requestId
+  // Claude never wrote a question that a small model worded, and the process that asked may have ended since: the answer has to bring it along.
+  const isToGuessed = (open?.unanswered?.isGuessed === true || open?.isCut === true) && message.requestId === open.requestId
   const said = isToGuessed ? answerTo(question, message.text) : message.text
   // Right after a turn its question is not on the phone yet: a "yes" from there means something else.
   const isUnseenYet = held !== '' || Boolean((await $.state.get(ENDED)).value)
@@ -987,7 +988,7 @@ const isLastCopy = (asked?: Unanswered) => asked?.timesAsked === MOST_TIMES_ASKE
 
 /** Tells whether the phone has the question now. */
 async function tellAboutStop($: EngineInterface, draft: Draft, asked: Unanswered): Promise<boolean> {
-  const requestId = (await createRequest($, draft, () => isTurnRunning || asked !== unanswered)).value?.requestId
+  const requestId = (await createRequest($, { ...draft, outlives: true }, () => isTurnRunning || asked !== unanswered)).value?.requestId
   if (requestId === undefined) return false
   // The session went on while the request was made: this copy was never really asked, so it does not count.
   if (!(await isOn($)) || isTurnRunning || asked !== unanswered) {
@@ -1002,7 +1003,7 @@ async function tellAboutStop($: EngineInterface, draft: Draft, asked: Unanswered
   return true
 }
 
-async function followStopped($: EngineInterface, { requestId, question, unanswered: asked }: Stopped) {
+async function followStopped($: EngineInterface, { requestId, question, unanswered: asked, isCut }: Stopped) {
   const closed = await waitUntilClosed($, requestId, true)
   if (!(await takeStopped($, requestId))) return
   // The service closes this request while it creates one for a newer question: that one stays.
@@ -1010,11 +1011,26 @@ async function followStopped($: EngineInterface, { requestId, question, unanswer
   if (closed.status === 'lost') void cancelRequest($, requestId, 'cancelled')
   if (closed.status !== 'decided') return
   // The last copy stays open while Claude goes on, so a newer question may have come up since.
-  const now = asPrompt(closed.outcome, question, isLastCopy(asked) || asked?.isGuessed)
+  const now = asPrompt(closed.outcome, question, isLastCopy(asked) || asked?.isGuessed || isCut)
   const later = asPrompt(closed.outcome, question, true)
   if (!now || !later) return
   await nowOnPhone($)
   await prompts.add({ id: `answer:${requestId}`, now, later, at: Date.now(), isAlone: true, isOwn: true })
+}
+
+/**
+ * The question that was open when this copy of the plugin began. In a new process nothing of a call lives on,
+ * so its answer comes as a message, like that to a finished turn.
+ */
+async function questionFromBefore($: EngineInterface, isNewProcess: boolean): Promise<Stopped | undefined> {
+  const { value: stopped } = await $.state.get(STOPPED)
+  // A copy older than 0.13 has not noted that the process began.
+  if (stopped || !isNewProcess) return stopped ?? undefined
+  const { requestId, question } = (await era($, 'takeup', { sessionId: await $.session.id() })).value ?? {}
+  if (requestId === undefined) return undefined
+  const before = { requestId, question, isCut: true as const }
+  await $.state.set(STOPPED, before)
+  return before
 }
 
 /** Claims the stopped request, so that only one of answer, local prompt and reloaded copy handles it. */
@@ -1252,13 +1268,15 @@ export const register: Register = on => {
       argumentHint: tx('[on|off|status|here]', '[on|off|durum|burada]'),
       immediate: true,
     })
+    const isNewProcess = !(await $.state.get(STARTED)).value
+    if (isNewProcess) await $.state.set(STARTED, true)
     if (await isOn($)) {
       live.tasks.restore(await session.tasks().catch(() => []))
       // For a command alone the session counts as idle, so no state of it says that something goes on.
       if (!live.tasks.isEmpty && !(await session.turn().catch(() => undefined)) && !isTurnRunning) live.doing.begin('background')
       await start($)
       void endCommand(session).catch(() => undefined)
-      const { value: stopped } = await $.state.get(STOPPED)
+      const stopped = await questionFromBefore($, isNewProcess)
       if (stopped) {
         unanswered = stopped.unanswered
         void followStopped($, stopped)
@@ -1423,7 +1441,7 @@ export const register: Register = on => {
     openCalls.set(key, { isMain, isPreparing: true, endHere })
     try {
       const making = new AbortController()
-      const creating = createRequest($, draft, () => making.signal.aborted, making.signal)
+      const creating = createRequest($, { ...draft, ...(isMain && { outlives: true as const }) }, () => making.signal.aborted, making.signal)
       const made = await Promise.race([creating, stopped])
       if (typeof made === 'string') {
         making.abort()
@@ -1817,8 +1835,9 @@ export const register: Register = on => {
     written = []
     isUnseen = true
     // Claude went on by itself, for example after a background command: a yes from now on could meet a newer question.
-    // The last copy stays, because nothing would replace it. Its answer names the question.
-    if (!isLastCopy((await $.state.get(STOPPED)).value?.unanswered)) await dropStopped($, 'cancelled')
+    // The last copy and a question of the last process stay, because nothing would replace them. Their answer names the question.
+    const stopped = (await $.state.get(STOPPED)).value
+    if (!stopped?.isCut && !isLastCopy(stopped?.unanswered)) await dropStopped($, 'cancelled')
     return next(e)
   })
 

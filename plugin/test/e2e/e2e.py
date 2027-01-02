@@ -1031,6 +1031,120 @@ def case_resume(s):
     assert {r["in"]["sessionId"] for r in s.log("activity") + s.log("message") if r in s.log()[n:]} == {sid}
 
 
+def begins_anew(s, *args, gently=False):
+    """Another process goes on with the conversation, as after an update of the service that runs it."""
+    sid = s.log("session")[0]["in"]["sessionId"]
+    n = len(s.log("inbox"))
+    if gently:
+        # As the service does it.
+        s.process.stdin.close()
+        s.pump(3)
+        s.process.terminate()
+        s.pump(2)
+    s.kill()
+    s.start(("--resume", sid, *args, *BYPASS))
+    s.until(lambda: len(s.log("inbox")) > n, 20, "on again in the next process")
+    s.pump(1)
+
+
+def answers_a_cut_call(s, gently=False):
+    on(s)
+    s.script({"stopping": gently})
+    s.type(mock([CALL]))
+    rid, r = request(s, kind="call")[0]
+    begins_anew(s, gently=gently)
+    s.script({})
+    s.pump(2)
+    assert status(s, rid) == "open", s.requests()
+    s.answer(rid, {"verdict": "allow", "spoken": False})
+    reached(s, f"“{r['input']['prompt']}” soruna cevabım: Evet, onaylıyorum.", 15)
+    # Nothing of it is left for a third process.
+    s.pump(3)
+    n = len(s.api_requests())
+    begins_anew(s)
+    s.pump(4)
+    assert len(s.api_requests()) == n, dumped(s)
+
+
+def case_desktop_an_answer_reaches_a_cut_call(s, desktop=True, args=BYPASS):
+    answers_a_cut_call(s)
+
+
+def case_desktop_an_answer_reaches_a_call_cut_by_an_update(s, desktop=True, args=BYPASS):
+    answers_a_cut_call(s, gently=True)
+
+
+def case_desktop_an_answer_given_meanwhile_reaches_a_cut_call(s, desktop=True, args=BYPASS):
+    on(s)
+    s.type(mock([CALL]))
+    rid, r = request(s, kind="call")[0]
+    s.process.kill()
+    s.pump(1)
+    s.answer(rid, {"verdict": "instruct", "text": "SAY yarın yap"})
+    begins_anew(s)
+    reached(s, f"“{r['input']['prompt']}” soruna cevabım: SAY yarın yap", 15)
+
+
+def case_desktop_words_from_the_chat_answer_a_cut_call(s, desktop=True, args=BYPASS):
+    on(s)
+    s.type(mock([CALL]))
+    rid, r = request(s, kind="call")[0]
+    begins_anew(s)
+    s.chat("m1", "SAY önce göster", request=rid)
+    reached(s, f"“{r['input']['prompt']}” soruna cevabım: SAY önce göster", 15)
+    closed(s, rid, "resolvedLocally")
+
+
+def case_desktop_a_question_outlasts_its_process(s, desktop=True, args=BYPASS):
+    on(s)
+    s.type(mock([{"text": "Formu doldurdum. Göndereyim mi?"}]))
+    rid = request(s, kind="stopped")[0][0]
+    begins_anew(s)
+    s.pump(2)
+    assert status(s, rid) == "open", s.requests()
+    s.answer(rid, {"verdict": "allow", "spoken": False})
+    reached(s, "“Göndereyim mi?” soruna cevabım: Evet, onaylıyorum.", 15)
+
+
+def case_desktop_a_cut_permission_leaves_the_phone(s, desktop=True, args=MANUAL):
+    on(s)
+    s.type(mock([bash("touch a"), {"text": "bitti"}]))
+    rid = request(s, kind="permission")[0][0]
+    begins_anew(s)
+    closed(s, rid, "cancelled")
+
+
+def case_desktop_a_copy_gets_no_answer(s, desktop=True, args=BYPASS):
+    """The copy of a conversation must not take a yes that was meant for the other one."""
+    on(s)
+    s.type(mock([CALL]))
+    rid = request(s, kind="call")[0][0]
+    begins_anew(s, "--fork-session")
+    s.answer(rid, {"verdict": "allow"})
+    s.pump(5)
+    assert "Evet, onaylıyorum" not in dumped(s), dumped(s)
+    assert not [r for r in s.log("wait") if r["in"]["requestId"] == rid][1:], "the copy waits for it too"
+
+
+def case_a_question_from_before_answers_nothing_after_resume(s):
+    """Left with /clear, a question is taken back: after /resume words from the phone are no answer to it."""
+    on(s)
+    s.type(mock([{"text": "Formu doldurdum. Göndereyim mi?"}]))
+    rid = request(s, kind="stopped")[0][0]
+    sid = s.log("session")[0]["in"]["sessionId"]
+    s.pump(1)
+    s.type("/clear")
+    closed(s, rid, "cancelled")
+    s.pump(1)
+    n = len(s.log())
+    s.type("/resume " + sid)
+    s.until(lambda: any(r["cmd"] == "inbox" and r["in"]["sessionId"] == sid for r in s.log()[n:]), 20, "on again after /resume")
+    s.pump(1)
+    s.chat("m1", "SAY merhaba")
+    reached(s, "SAY merhaba", 15)
+    assert "soruna cevabım" not in dumped(s), dumped(s)
+
+
 def case_compaction_keeps_the_rule(s):
     on(s)
     s.type(mock([{"text": "merhaba"}]))

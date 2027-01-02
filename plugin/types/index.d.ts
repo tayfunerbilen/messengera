@@ -40,8 +40,13 @@ declare module 'claude-code' {
     callme: {
       /** `/callme on` is active. Kept with the conversation, so a resume brings it back. */
       isOn: boolean
-      /** The open `stopped` request, so a reload goes on waiting for it. `unanswered` is missing when it asks nothing. */
-      stopped: { requestId: string; question?: string; unanswered?: Unanswered } | null
+      /**
+       * The open `stopped` request, so a reload goes on waiting for it. `unanswered` is missing when it asks nothing.
+       * `isCut`: asked by the process before this one, in a call or at the end of a turn.
+       */
+      stopped: { requestId: string; question?: string; unanswered?: Unanswered; isCut?: true } | null
+      /** Missing in a new process. */
+      isStarted: boolean
       /** The user's last word came from the phone, so Claude's answers go there too. A prompt typed on the Mac ends it. */
       isOnPhone: boolean
       /** The turn that has just ended, so a reload does not lose its last words or its question. */

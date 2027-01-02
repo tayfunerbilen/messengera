@@ -16,6 +16,7 @@ extension Service {
     }
     private struct TuningArgs: Decodable { var sessionId: String; var model, effort: String?; var ultracode: Bool?; var done, problem: String? }
     private struct ReloadArgs: Decodable { var sessionId: String }
+    private struct TakeUpArgs: Decodable { var sessionId: String }
     private struct AckArgs: Decodable { var messageId: String; var delivered: Bool; var reason: String? }
     private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [HandedFile]; var text: String?; var isHere: Bool? }
     private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote, isUrgent: Bool?; var messageId: String? }
@@ -51,6 +52,8 @@ extension Service {
             let a = try args.decode(CancelArgs.self)
             try cancel(requestId: a.requestId, sessionId: a.sessionId, reason: a.reason ?? .cancelled, byChat: a.by == "chat")
             return SocketReply()
+        case "plugin.takeup":
+            return SocketReply(try JSONValue(encoding: takeUp(args.decode(TakeUpArgs.self).sessionId)))
         case "plugin.inbox":
             let a = try args.decode(InboxArgs.self)
             // A reader that was on its way when the session ended. One that lives reports in first, and does so after this.

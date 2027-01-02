@@ -38,6 +38,8 @@ export type Draft = {
   yesLabel?: string
   /** It is about something to look at live. An older service rings all the same. */
   live?: boolean
+  /** The answer still counts when this process has ended: the next one brings it as a message. */
+  outlives?: true
 }
 
 /** `at`: when it was written, if the service says so. */
@@ -66,6 +68,11 @@ export type Commands = {
   ]
   /** `by: 'chat'`: a message from the phone's chat was taken as the answer. */
   cancel: [({ requestId: string } | { sessionId: string }) & { reason: 'resolvedLocally' | 'cancelled'; by?: 'chat' }, object]
+  /**
+   * A new process goes on with the session. Takes back what the last one asked and cannot hear any more, except the newest question that `outlives` it:
+   * that one is open, or was answered when nobody waited. An older service does not know it.
+   */
+  takeup: [{ sessionId: string }, { requestId?: string; question?: string }]
   /** `urgent`: waiting messages that Claude shall read now, whatever it does. */
   /** `tuning`: what the user has chosen on the phone for this session. An older service never sends it. */
   inbox: [{ sessionId: string; timeoutMs: number }, { messages: InboxMessage[]; urgent?: string[]; tuning?: TuningOrder }]
@@ -274,8 +281,10 @@ export async function sendFiles($: EngineInterface, files: Commands['files'][0],
 export async function waitUntilClosed($: EngineInterface, requestId: string, isPatient = false): Promise<Closed> {
   let errors = 0
   for (let tries = 0; errors < 30; tries++) {
-    const { value, failure } = await era($, 'wait', { requestId, timeoutMs: WAIT_MS })
+    const { value, failure, reason } = await era($, 'wait', { requestId, timeoutMs: WAIT_MS })
     if (value === undefined) {
+      // The service answered, and it does not know this request.
+      if (failure === 'error' && reason !== undefined) break
       if (!isPatient || failure !== 'down') errors += 1
       await rest($, tries)
       continue
