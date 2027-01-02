@@ -60,6 +60,41 @@ enum AvatarColor {
     static func of(_ id: String, look: ChatAvatar?) -> Color { look?.color.flatMap { all.indices.contains($0) ? all[$0] : nil } ?? of(id) }
 }
 
+/// Follows the iPhone, or stays light or dark on its own.
+enum Appearance: String, CaseIterable, Sendable {
+    case system, light, dark
+
+    static let key = "appearance"
+
+    static func chosen(_ defaults: UserDefaults = .standard) -> Appearance {
+        defaults.string(forKey: key).flatMap(Self.init) ?? .system
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var interfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: .unspecified
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .system: String(localized: "System")
+        case .light: String(localized: "Light")
+        case .dark: String(localized: "Dark")
+        }
+    }
+}
+
 extension Font {
     /// Name in a list.
     static let rowTitle = Font.body.weight(.semibold)

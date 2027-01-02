@@ -77,6 +77,7 @@ private struct SettingsList: View {
             Section {
                 NavigationLink(value: SettingsPage.voice) { SettingsRow(title: String(localized: "Voice"), symbol: "waveform", value: VoiceList(macData).chosen(voiceId)?.name ?? "") }.listRowBackground(card(.voice))
                 NavigationLink(value: SettingsPage.manner) { SettingsRow(title: String(localized: "Conversation"), symbol: "bubble.left.and.bubble.right", value: style.title) }.listRowBackground(card(.manner))
+                AppearanceRow().listRowBackground(card(nil))
                 LanguageRow().listRowBackground(card(nil))
             }
             if let settings = model.starts.settings {
@@ -106,6 +107,19 @@ private struct SettingsList: View {
     private func card(_ page: SettingsPage?) -> Color? {
         guard let selection else { return nil }
         return page != nil && selection.wrappedValue == page ? .hairline : .card
+    }
+}
+
+private struct AppearanceRow: View {
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
+
+    var body: some View {
+        Picker(selection: $appearance) {
+            ForEach(Appearance.allCases, id: \.self) { Text(verbatim: $0.title) }
+        } label: {
+            SettingsLabel(title: String(localized: "Appearance"), symbol: "circle.lefthalf.filled")
+        }
+        .tint(Color.meta)
     }
 }
 
