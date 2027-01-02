@@ -6,7 +6,7 @@ import VideoToolbox
 /// `era dev-live`: the live picture without a phone and without the service, over a relay that it starts itself.
 actor DevLive {
     static let help = """
-    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--stall <ms>] [--relay-folder <folder>] [--own-relay] [--near]
+    era dev-live <simulator name or udid | page such as localhost:5173 | path of a Mac app | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--stall <ms>] [--relay-folder <folder>] [--own-relay] [--near]
 
     Test tool. Runs `era live-helper` against a relay of its own (bun), receives and confirms the pictures as the phone does,
     and tells how fast they came. Every picture is decoded. The file can be played with: ffplay <file>
@@ -113,6 +113,10 @@ actor DevLive {
 
     static func target(_ name: String) async throws -> LiveTarget {
         if name == "test" { return .test }
+        if name.hasPrefix("/") {
+            guard case .app(let a) = await MacApp.find(name) else { throw EraFailure("This app cannot be shown: \(name)") }
+            return .app(path: a.path, name: a.name)
+        }
         if let url = BrowserAddress.page(name), name.contains(":") { return .browser(url: url, name: BrowserAddress.name(url)) }
         if UUID(uuidString: name) != nil { return .simulator(udid: name, name: name, app: nil) }
         struct List: Decodable { struct Device: Decodable { var name, udid: String }; var devices: [String: [Device]] }

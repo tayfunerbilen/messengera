@@ -194,11 +194,11 @@ struct ShowTests {
         press()
         #expect(try await live(b, 1).state == .failed)
         await b.pass(30)
-        #expect(try await b.say(2).text == "Şu an gösteremiyorum, bu sohbet hangi simülatörde ya da sayfada çalıştığını henüz bildirmedi. Sohbete iletiyorum.")
+        #expect(try await b.say(2).text == "Şu an gösteremiyorum, bu sohbet hangi simülatörde, sayfada ya da uygulamada çalıştığını henüz bildirmedi. Sohbete iletiyorum.")
         press()
         _ = try await live(b, 2)
         await b.pass(30)
-        #expect(try await b.say(3).text == "Şu an gösteremiyorum, bu sohbet hangi simülatörde ya da sayfada çalıştığını henüz bildirmedi.")
+        #expect(try await b.say(3).text == "Şu an gösteremiyorum, bu sohbet hangi simülatörde, sayfada ya da uygulamada çalıştığını henüz bildirmedi.")
         #expect(await b.service.state.inbox.count == 1)
         // They have seen it by now, so it was no failed start.
         _ = await b.service.nameLive(["AAAA"], app: nil, isSure: true, session: "s1")
@@ -280,6 +280,42 @@ struct ShowTests {
         await b.service.stop()
     }
 
+    @Test func onlyAppsThatAreBuiltHereAreShown() {
+        for p in ["/Applications/Safari.app", "/System/Applications/Mail.app", "/applications/X.app", "/usr/bin/true", "/Users/a/Applications/X.app", "/Users/a/Library/Messages/X.app", "/Users/a/.era/bin/era", "/a/../Applications/X.app"] {
+            #expect(!MacApp.isAllowed(p, home: "/Users/a"), "\(p)")
+        }
+        for p in ["/Users/a/Library/Developer/Xcode/DerivedData/N/Build/Products/Debug/N.app", "/Users/a/code/n/target/debug/n"] { #expect(MacApp.isAllowed(p, home: "/Users/a"), "\(p)") }
+        func match(_ s: String, _ running: [String]) -> MacApp.Found { MacApp.match(s, running: running, id: { $0.hasSuffix("Notes.app") ? "dev.notes" : nil }, exists: { !$0.contains("none") }) }
+        let notes = "/w/build/Notes.app", program = notes + "/Contents/MacOS/Notes", there = MacApp.Found.app(MacApp(path: notes, name: "Notes", isRunning: true))
+        for s in [notes, program, "dev.notes", "notes", "Notes.app"] { #expect(match(s, [program, "/Applications/Notes.app/Contents/MacOS/Notes"]) == there) }
+        #expect(match(notes, []) == .app(MacApp(path: notes, name: "Notes", isRunning: false)))
+        #expect(match("Notes", []) == .unknown); #expect(match("/w/none.app", []) == .unknown)
+        #expect(match("Notes", [program, "/v/Notes.app/Contents/MacOS/Notes"]) == .ambiguous)
+        #expect(match("Notes", ["/Applications/Notes.app/Contents/MacOS/Notes"]) == .refused)
+    }
+
+    @Test func theWindowInFrontIsShownButNoSmallOneOverIt() {
+        func w(_ id: UInt32, _ width: Double, _ height: Double) -> MacApp.Window { .init(id: id, pid: 1, size: CGSize(width: width, height: height)) }
+        #expect(MacApp.best([w(1, 200, 100), w(2, 900, 600), w(3, 1000, 700)])?.id == 2)
+        #expect(MacApp.best([]) == nil)
+    }
+
+    @Test func aMacAppIsNamedAndShown() async throws {
+        let stage = stage, found = Shared<MacApp.Found>(.unknown), app = MacApp(path: "/w/Notes.app", name: "Notes", isRunning: true)
+        let b = try await Bench { $0.liveStage = stage; $0.simulators = { Self.devices }; $0.macApp = { _ in found.value } }
+        _ = try await b.service.updateSession(id: "s1", cwd: "/w", name: nil, enabled: true, online: true)
+        func name() async -> LiveReply.State { await b.service.nameLive([], macApp: "Notes", app: nil, isSure: true, session: "s1").state }
+        func target() async -> LiveTarget? { await b.service.state.sessions.first { $0.info.id == "s1" }?.live?.target }
+        #expect(await name() == .unknown)
+        found.value = .refused
+        #expect(await name() == .refused); #expect(await target() == nil)
+        found.value = .noPermission(app)
+        #expect(await name() == .noPermission)
+        found.value = .app(app)
+        #expect(await name() == .ready); #expect(await target() == .app(path: "/w/Notes.app", name: "Notes"))
+        await b.service.stop()
+    }
+
     @Test func aShownPageFollowsWhatIsNamed() async throws {
         let stage = stage, up = Shared<Set<Int>>([]), hands = Moves()
         stage.hands.value = hands
@@ -329,7 +365,8 @@ struct ShowTests {
         enum OldTarget: Codable { case simulator(udid: String, name: String, app: String?), test }
         struct OldNote: Codable { var target: OldTarget, at: Millis }
         let page = LiveNote(target: .browser(url: try #require(URL(string: "http://localhost:3000/a?b=1")), name: "Dükkân"), at: 5)
-        for note in [page, LiveNote(target: .simulator(udid: "A", name: "iPhone", app: "com.x"), at: 7)] {
+        let app = LiveNote(target: .app(path: "/w/build/Notes.app", name: "Notes"), at: 6)
+        for note in [page, app, LiveNote(target: .simulator(udid: "A", name: "iPhone", app: "com.x"), at: 7)] {
             let data = try JSONEncoder().encode(note)
             #expect(try JSONDecoder().decode(LiveNote.self, from: data) == note)
             #expect(try JSONDecoder().decode(OldNote.self, from: data).at == note.at)

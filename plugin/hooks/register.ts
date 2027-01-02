@@ -1534,14 +1534,16 @@ export const register: Register = on => {
   }).catch(() => ({ deny: noFilesSent() }))
 
   on('tool.call', { tool: 'mcp__callme__show_live' }, async ($, e, next) => {
-    const given = e as unknown as { simulator?: string; url?: string; app?: string }
+    const given = e as unknown as { simulator?: string; url?: string; mac_app?: string; app?: string }
     const simulator = given.simulator?.trim()
     const url = given.url?.trim()
-    const wanted = simulator || url
-    if (!wanted || (simulator && url)) return { deny: 'Give either simulator, its UDID or its name, or url, the address of a page of this Mac.' }
-    const what = simulator ? { simulators: [simulator], ...(given.app && { app: given.app }) } : { simulators: [], url }
+    const macApp = given.mac_app?.trim()
+    const wanted = simulator || url || macApp
+    if (!wanted || [simulator, url, macApp].filter(Boolean).length > 1)
+      return { deny: 'Give one of these: simulator, its UDID or its name; url, the address of a page of this Mac; or mac_app, the path of a Mac app that you build.' }
+    const what = simulator ? { simulators: [simulator], ...(given.app && { app: given.app }) } : { simulators: [], ...(url ? { url } : { macApp }) }
     const { value, reason } = await era($, 'live', { sessionId: await $.session.id(), cwd: await $.session.cwd(), ...what, isSure: true })
-    return value ? { result: liveResult(wanted, value, !simulator) } : { deny: isUnknownCommand(reason) ? LIVE_UNKNOWN : noLive(reason) }
+    return value ? { result: liveResult(wanted, value, simulator ? 'simulator' : url ? 'page' : 'app') } : { deny: isUnknownCommand(reason) ? LIVE_UNKNOWN : noLive(reason) }
   }).catch(() => ({ deny: noLive() }))
 
   // From here on the call names the simulator, so that everybody is asked about the one that is moved.

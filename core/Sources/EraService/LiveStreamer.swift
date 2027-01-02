@@ -85,6 +85,9 @@ actor LiveStreamer {
         do {
             switch target {
             case .test: feed = TestFeed(queue: queue, changed: changed)
+            case .app(let path, _):
+                guard MacApp.access() == 0 else { return fail(.noPermission, "the permission to see windows is missing") }
+                feed = WindowFeed(path: path, queue: queue, changed: changed)
             case .browser(let url, _): feed = try BrowserFeed(url: url, relay: relay, queue: queue, changed: changed)
             case .simulator(let udid, _, let app):
                 let folder = await SimulatorFeed.developerFolder(), f = try SimulatorFeed(udid: udid, developerFolder: folder, queue: queue, changed: changed)
@@ -133,7 +136,7 @@ actor LiveStreamer {
         Task { await stop() }
     }
 
-    private func check() { if let feed, !feed.isRunning { fail(.notRunning, "the simulator was switched off") } }
+    private func check() { if let feed, !feed.isRunning { fail(.notRunning, "what was shown has ended") } }
 
     private func changed() { tally.changes += 1; isDirty = true; pump() }
 

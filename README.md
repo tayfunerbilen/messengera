@@ -25,7 +25,7 @@ Between calls, every session is a chat. You can read what Claude writes, look at
 - **Calls you** when a decision is yours, before Claude sends, publishes or deletes something, when a permission or a plan is waiting, and when Claude has stopped with a question.
 - **Listens to a normal answer.** Say yes or no, ask something back, or give a new instruction ("make it blue first"). Claude can look things up in the project during the call.
 - **Lets you call Claude.** Tap the phone button in a chat and say what you want.
-- **Shows you the result live.** Say "show me the screen" in a call and see the iOS Simulator, web page or browser game that the session is building, while you go on talking.
+- **Shows you the result live.** Say "show me the screen" in a call and see the iOS Simulator, web page, browser game or Mac app that the session is building, while you go on talking.
 - **Moves and changes it by voice.** Say "go to the settings" and the shown screen moves. Say "add a search field here" and Claude starts on it, and the new version appears in the same picture. Meanwhile you hear and see that your words arrived and what Claude is doing. Buttons that delete, pay, send, publish or sign in wait for your yes.
 - **Lets Claude use a simulator with one yes from your phone.** Other cards of the Claude app can only be answered at the Mac. For those your phone rings, and you can tell Claude to go on without them.
 - **Shows each session as a chat**, with text, photos, videos, files and voice messages. You also see what Claude is doing right now, the git changes of the project, and how much of your Claude plan is used.
@@ -106,7 +106,7 @@ The phone speaks with a voice of iOS. For a more natural one that runs on your M
 - **Nobody checks that the voice is yours.** Whoever answers the call and says "yes" has approved.
 - **The phone can ring twice for one thing.** In modes other than `bypassPermissions`, Claude Code may still open a permission window after you have approved in a call.
 - **Cards of the Claude desktop app stay on the Mac.** The app asks about some things itself, such as access to a folder, and no answer from the phone counts for them. The phone tells you what is waiting. Only for iOS Simulators does Messengera have a tool of its own that you can allow from the phone.
-- **Live pictures show simulators and local pages, not your whole screen.** Pages need Google Chrome on the Mac and open without your sign-ins. Mac apps cannot be shown. A minute can use up to 11 MB of mobile data.
+- **Live pictures show what is being built, not your whole screen.** Pages need Google Chrome on the Mac and open without your sign-ins. Of a Mac app you see only its own window, and only if it is built on this Mac; installed apps cannot be shown. macOS asks for this once: allow "era" under Privacy & Security, Screen Recording. In the same network as your Mac the picture comes straight from it. Elsewhere a minute can use up to 34 MB of mobile data.
 - **Your Mac has to be awake.** The service keeps it from falling asleep while a session is reachable and the Mac is plugged in. On battery it does so only while something is waiting for you or Claude is working on a message from your phone.
 - **One phone per Mac** at a time.
 - **Calls use your Claude plan.** Each answer is interpreted by Claude Code with your account, and while calls are on it keeps a short summary of each long session up to date for them.

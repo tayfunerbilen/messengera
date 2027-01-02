@@ -72,6 +72,6 @@ Platforms that run containers for you work as well. Mind these points:
 
 - A restart is safe: the hashes of the tokens, the queue, its order and the files are on disk. After `SIGTERM` running requests get up to 5 seconds to finish.
 - Everything that has expired is deleted every 10 minutes.
-- Live pictures in a call go through a connection of their own and are never stored. They need at most about 1.5 Mbit/s in and the same out, 11 MB each way per minute.
+- Live pictures in a call go through a connection of their own and are never stored. They need at most about 4.5 Mbit/s in and the same out, 34 MB each way per minute, and next to nothing while both devices are in the same network.
 - The log holds no content, passwords, tokens or complete room ids.
 - For a backup, stop the process and copy the `/data` folder. While it runs, `sqlite3` cannot open the database, because the file is locked.

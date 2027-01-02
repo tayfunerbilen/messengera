@@ -82,6 +82,8 @@ public struct Dependencies: Sendable {
     var xcrun: @Sendable ([String], TimeInterval) async -> Tools.Output = { await Tools.run("/usr/bin/xcrun", $0, timeout: $1) }
     /// Whether something answers for a page that this Mac serves itself. Nil: there is no browser that could show it.
     public var page: @Sendable (URL) async -> Bool? = { url in BrowserChrome.program == nil ? nil : await BrowserAddress.answers(url) }
+    /// A Mac app that a session names: its path, its bundle id or its name.
+    public var macApp: @Sendable (String) async -> MacApp.Found = { await MacApp.find($0) }
     /// What the owner of this Mac is called.
     public var ownName: String?
     /// Tests switch this off and call `tick()`.

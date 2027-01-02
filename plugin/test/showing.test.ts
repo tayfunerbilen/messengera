@@ -45,7 +45,8 @@ test('Claude knows about it, and when no longer', () => {
 
 describe('show_live', () => {
   const PAGE = { url: 'http://localhost:5173/' }
-  const cases: [string, { code: number; out: object }, string, typeof PAGE?][] = [
+  const APP = { mac_app: '/work/build/Notes.app' } as const
+  const cases: [string, { code: number; out: object }, string, (typeof PAGE | typeof APP)?][] = [
     ['ready', { code: 0, out: { state: 'ready', name: 'iPhone 17', isPossible: true } }, '“iPhone 17” can be shown live'],
     ['an old app', { code: 0, out: { state: 'ready', name: 'iPhone 17', isPossible: false } }, 'too old'],
     ['switched off', { code: 0, out: { state: 'off', name: 'iPhone 17', isPossible: true } }, 'switched off'],
@@ -56,6 +57,11 @@ describe('show_live', () => {
     ['a page that is not of this Mac', { code: 0, out: { state: 'refused', isPossible: true } }, 'no page that this Mac serves itself', PAGE],
     ['a page without Chrome', { code: 0, out: { state: 'noTools', isPossible: true } }, 'Google Chrome', PAGE],
     ['a page and a service that only knows simulators', { code: 0, out: { state: 'unknown', isPossible: true } }, 'only knows simulators', PAGE],
+    ['a Mac app', { code: 0, out: { state: 'ready', name: 'Notes', isPossible: true } }, '“Notes” can be shown live', APP],
+    ['a Mac app that does not run', { code: 0, out: { state: 'off', name: 'Notes', isPossible: true } }, 'no open window', APP],
+    ['an installed app', { code: 0, out: { state: 'refused', isPossible: true } }, 'Do not copy', APP],
+    ['a Mac app without the permission', { code: 0, out: { state: 'noPermission', name: 'Notes', isPossible: true } }, 'Screen Recording', APP],
+    ['a Mac app and an older service', { code: 0, out: { state: 'unknown', isPossible: true } }, 'older than this plugin', APP],
   ]
   for (const [name, { code, out }, words, page] of cases) {
     test(name, async ($, on) => {
@@ -72,7 +78,7 @@ describe('show_live', () => {
         return { value: { code } }
       })
       const ran = await $.tool.call({ tool: 'mcp__callme__show_live', ...(page ?? { simulator: 'iPhone', app: 'com.example.app' }) })
-      expect(given).toEqual({ sessionId: 's1', cwd: '/work', isSure: true, ...(page ? { simulators: [], ...page } : { simulators: ['iPhone'], app: 'com.example.app' }) })
+      expect(given).toEqual({ sessionId: 's1', cwd: '/work', isSure: true, ...(page ? { simulators: [], ...('url' in page ? page : { macApp: page.mac_app }) } : { simulators: ['iPhone'], app: 'com.example.app' }) })
       expect(JSON.stringify(ran).replaceAll('\\"', '"')).toContain(words)
     })
   }

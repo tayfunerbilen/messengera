@@ -20,7 +20,7 @@ extension Service {
     private struct AckArgs: Decodable { var messageId: String; var delivered: Bool; var reason: String? }
     private struct FilesArgs: Decodable { var sessionId, cwd: String; var files: [HandedFile]; var text: String?; var isHere: Bool? }
     private struct ReplyArgs: Decodable { var sessionId, cwd, text: String; var isLast, isNote, isUrgent: Bool?; var messageId: String? }
-    private struct LiveArgs: Decodable { var sessionId, cwd: String; var simulators: [String]?; var url: String?; var app: String?; var isSure: Bool? }
+    private struct LiveArgs: Decodable { var sessionId, cwd: String; var simulators: [String]?; var url, macApp: String?; var app: String?; var isSure: Bool? }
     struct CallArgs: Codable { var request: RequestInput; var waits: Bool; var graceMs: Millis? }
     struct LookArgs: Codable { var sessionId: String; var questions: [String] }
     struct MessageArgs: Codable { var sessionId, cwd, text: String; var files: [HandedFile] }
@@ -96,7 +96,7 @@ extension Service {
         case "plugin.live":
             let a = try args.decode(LiveArgs.self)
             touch(a.sessionId, cwd: a.cwd, plugin: true, name: nil)
-            return SocketReply(try JSONValue(encoding: await nameLive(a.simulators ?? [], url: a.url, app: a.app, isSure: a.isSure ?? true, session: a.sessionId)))
+            return SocketReply(try JSONValue(encoding: await nameLive(a.simulators ?? [], url: a.url, macApp: a.macApp, app: a.app, isSure: a.isSure ?? true, session: a.sessionId)))
 
         case "plugin.simulator":
             // What it types and opens is nobody else's business, so nothing of it is ever logged.

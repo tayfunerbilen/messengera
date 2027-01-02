@@ -8,6 +8,8 @@ public enum LiveTarget: Codable, Sendable, Hashable {
     case simulator(udid: String, name: String, app: String?)
     /// A page that this Mac serves itself. `url`: with its path.
     case browser(url: URL, name: String)
+    /// The window of a Mac app that is built here. `path`: as in `MacApp`.
+    case app(path: String, name: String)
     /// A moving picture, to try the connection.
     case test
 
@@ -17,6 +19,7 @@ public enum LiveTarget: Codable, Sendable, Hashable {
         switch self {
         case .simulator(_, let name, _): LiveSource(kind: .simulator, name: name)
         case .browser(_, let name): LiveSource(kind: .browser, name: name)
+        case .app(_, let name): LiveSource(kind: .app, name: name)
         case .test: LiveSource(kind: .test, name: "Test")
         }
     }
@@ -35,6 +38,8 @@ public enum LiveProblem: String, Codable, Sendable, Hashable {
     case notRunning
     /// It is there, but no picture can be had from it, for example because Xcode has changed.
     case noPicture
+    /// macOS does not let Messengera see windows.
+    case noPermission
     /// The relay is an older one and has no way for live pictures.
     case oldRelay
     case broken

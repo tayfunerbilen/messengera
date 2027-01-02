@@ -22,12 +22,14 @@ struct LiveNote: Codable, Sendable, Hashable {
 
     // A service that knows only simulators would throw away its whole state over a page. It finds a simulator there that does not exist.
     private struct Page: Codable { var url: URL, name: String }
-    private enum Keys: String, CodingKey { case target, at, page }
+    private struct App: Codable { var path, name: String }
+    private enum Keys: String, CodingKey { case target, at, page, app }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         at = try c.decode(Millis.self, forKey: .at)
         if let page = try? c.decodeIfPresent(Page.self, forKey: .page) { target = .browser(url: page.url, name: page.name) }
+        else if let app = try? c.decodeIfPresent(App.self, forKey: .app) { target = .app(path: app.path, name: app.name) }
         // Written by a newer service.
         else { target = (try? c.decode(LiveTarget.self, forKey: .target)) ?? .simulator(udid: "", name: "", app: nil) }
     }
@@ -38,6 +40,9 @@ struct LiveNote: Codable, Sendable, Hashable {
         if case .browser(let url, let name) = target {
             try c.encode(Page(url: url, name: name), forKey: .page)
             try c.encode(LiveTarget.simulator(udid: "", name: name, app: nil), forKey: .target)
+        } else if case .app(let path, let name) = target {
+            try c.encode(App(path: path, name: name), forKey: .app)
+            try c.encode(LiveTarget.simulator(udid: "", name: name, app: nil), forKey: .target)
         } else { try c.encode(target, forKey: .target) }
     }
 }
@@ -47,6 +52,7 @@ extension LiveTarget {
         switch (self, other) {
         case (.simulator(let a, _, _), .simulator(let b, _, _)): a == b
         // Whatever of it is open.
+        case (.app(let a, _), .app(let b, _)): a == b
         case (.browser(let a, _), .browser(let b, _)): BrowserAddress.isSameSite(a, b)
         default: self == other
         }
@@ -65,8 +71,10 @@ struct LiveReply: Codable, Sendable, Equatable {
         case ambiguous
         /// This Mac cannot list its simulators, or has no browser for a page.
         case noTools
-        /// No page that this Mac serves itself, or one of Messengera's own.
+        /// No page that this Mac serves itself, or one of Messengera's own. No app that is built here.
         case refused
+        /// It is noted, but the user has to let Messengera see windows first, at the Mac.
+        case noPermission
     }
     var state: State
     var name: String?
@@ -83,9 +91,10 @@ extension Service {
 
     // MARK: What can be shown
 
-    /// `simulators`: ids or names, the newest last. `url`: a page instead. `isSure`: Claude named it itself, or has started something on it; a mere build for it says less.
-    func nameLive(_ simulators: [String], url: String? = nil, app: String?, isSure: Bool, session id: String) async -> LiveReply {
+    /// `simulators`: ids or names, the newest last. `url`: a page instead. `macApp`: an app of this Mac. `isSure`: Claude named it itself, or has started something on it; a mere build for it says less.
+    func nameLive(_ simulators: [String], url: String? = nil, macApp: String? = nil, app: String?, isSure: Bool, session id: String) async -> LiveReply {
         let isPossible = deps.liveStage != nil && state.phone?.hello.showsLive == true
+        if let macApp { return await nameApp(macApp, isPossible: isPossible, session: id) }
         if let url { return await namePage(url, isPossible: isPossible, isSure: isSure, session: id) }
         func reply(_ s: LiveReply.State, _ name: String? = nil) -> LiveReply { LiveReply(state: s, name: name, isPossible: isPossible) }
         guard let known = await deps.simulators() else { return reply(.noTools) }
@@ -106,6 +115,22 @@ extension Service {
             return reply(s.isBooted ? .ready : .off, s.name)
         }
         return reply(worst)
+    }
+
+    /// Two sessions may build the same app, so nobody loses it.
+    private func nameApp(_ given: String, isPossible: Bool, session id: String) async -> LiveReply {
+        func reply(_ s: LiveReply.State, _ name: String? = nil) -> LiveReply { LiveReply(state: s, name: name, isPossible: isPossible) }
+        let app: MacApp, isAllowed: Bool
+        switch await deps.macApp(given.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        case .unknown: return reply(.unknown)
+        case .ambiguous: return reply(.ambiguous)
+        case .refused: return reply(.refused)
+        case .app(let a): (app, isAllowed) = (a, true)
+        case .noPermission(let a): (app, isAllowed) = (a, false)
+        }
+        guard let i = state.sessions.firstIndex(where: { $0.info.id == id }) else { return reply(.unknown) }
+        note(.app(path: app.path, name: app.name), of: i, isRunning: app.isRunning) { _ in false }
+        return reply(!isAllowed ? .noPermission : app.isRunning ? .ready : .off, app.name)
     }
 
     /// A page is there for every session of its project. For another project it is a new one that has taken over the port.
@@ -162,9 +187,15 @@ extension Service {
         case .browser(let url, let name):
             guard let answers = await deps.page(url) else { throw EraFailure(tx("Pages can be shown live only with Google Chrome, and it is not on this Mac. Call again without live, with screenshots.", tr: "Sayfalar yalnızca Google Chrome ile canlı gösterilebiliyor, bu Mac'te yok. live olmadan, ekran görüntüleriyle yeniden ara.")) }
             guard answers else { throw EraFailure(tx("Nothing answers at \(name). Start the server of the page, then call again.", tr: "\(name) cevap vermiyor. Sayfanın sunucusunu başlat, sonra yeniden ara.")) }
+        case .app(let path, let name):
+            switch await deps.macApp(path) {
+            case .app(let a) where a.isRunning: break
+            case .noPermission: throw EraFailure(tx("macOS doesn't let Messengera see windows yet. The user has to allow it once at the Mac, in System Settings under Privacy & Security, Screen Recording, for “era”. Until then call again without live, with screenshots.", tr: "macOS, Messengera'nın pencereleri görmesine henüz izin vermiyor. Kullanıcının bunu Mac'te bir kez açması gerekiyor: Sistem Ayarları, Gizlilik ve Güvenlik, Ekran Kaydı, “era”. O zamana kadar live olmadan, ekran görüntüleriyle yeniden ara."))
+            default: throw EraFailure(tx("“\(name)” has no open window. Start it, then call again.", tr: "“\(name)” uygulamasının açık penceresi yok. Onu başlat, sonra yeniden ara."))
+            }
         case .test: break
         case nil:
-            throw EraFailure(tx("Nothing to show live is known yet. Start what you build in a simulator or as a page of this Mac, name it with show_live, then call again.", tr: "Canlı gösterilecek bir şey henüz bilinmiyor. Yaptığın şeyi bir simülatörde ya da bu Mac'te bir sayfa olarak başlat, show_live ile bildir, sonra yeniden ara."))
+            throw EraFailure(tx("Nothing to show live is known yet. Start what you build in a simulator, as a page of this Mac or as a Mac app, name it with show_live, then call again.", tr: "Canlı gösterilecek bir şey henüz bilinmiyor. Yaptığın şeyi bir simülatörde, bu Mac'te bir sayfa olarak ya da bir Mac uygulaması olarak başlat, show_live ile bildir, sonra yeniden ara."))
         }
     }
 
@@ -304,7 +335,7 @@ extension Service {
         else if state.phone?.hello.showsLive != true { v.problem = tx("The app on your phone is too old for live pictures.", tr: "Telefonundaki uygulama canlı görüntü için eski, güncellemen gerekiyor.") }
         else if c.isRelayOld { v.problem = Self.why(.oldRelay) }
         else if target == nil {
-            v.problem = tx("I can't show it yet, because this chat hasn't told me in which simulator or on which page it works.", tr: "Şu an gösteremiyorum, bu sohbet hangi simülatörde ya da sayfada çalıştığını henüz bildirmedi.") + (canPassLiveWish(c) ? Self.passesOn : "")
+            v.problem = tx("I can't show it yet, because this chat hasn't told me in which simulator, page or app it works.", tr: "Şu an gösteremiyorum, bu sohbet hangi simülatörde, sayfada ya da uygulamada çalıştığını henüz bildirmedi.") + (canPassLiveWish(c) ? Self.passesOn : "")
         }
         return v
     }
@@ -321,7 +352,15 @@ extension Service {
             default: break
             }
         }
+        if case .app(_, let name)? = target {
+            switch p {
+            case .notRunning where wasSeen: return tx("The picture is gone, “\(name)” was closed.", tr: "Görüntü kesildi, “\(name)” kapandı.")
+            case .notRunning, .noPicture: return tx("I can't get a picture of “\(name)”. It may have no open window.", tr: "“\(name)” uygulamasından görüntü alamıyorum. Açık penceresi olmayabilir.")
+            default: break
+            }
+        }
         return switch p {
+        case .noPermission: tx("macOS doesn't let me see windows yet. Allow it once at your Mac, in the settings for screen recording.", tr: "macOS pencereleri görmeme henüz izin vermiyor. Mac'inde ekran kaydı ayarından bir kez izin vermen gerekiyor.")
         case .notRunning where wasSeen: tx("The picture is gone, the simulator was switched off.", tr: "Görüntü kesildi, simülatör kapandı.")
         case .notRunning: tx("I couldn't show it, the simulator is switched off.", tr: "Görüntüyü açamadım, simülatör kapalı.")
         case .noPicture: tx("The simulator is running, but I can't get a picture from it.", tr: "Simülatör açık ama ondan görüntü alamıyorum.")

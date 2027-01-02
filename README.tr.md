@@ -24,7 +24,7 @@ Aramalar dışında her oturum telefonunda bir sohbettir. Claude'un yazdıkları
 
 - **Seni arar:** karar sana aitse, bir izin ya da plan bekliyorsa, Claude bir şeyi göndermeden, yayınlamadan ya da silmeden önce.
 - **Normal konuşmanı anlar.** Evet ya da hayır diyebilir, soru sorabilir, yeni bir iş verebilirsin. Sen de Claude'u arayabilirsin.
-- **Yapılanı canlı gösterir.** Aramada "ekranı göster" de; oturumun yaptığı iOS Simulator uygulaması, web sayfası ya da tarayıcı oyunu telefonuna gelir, konuşmaya devam edersin.
+- **Yapılanı canlı gösterir.** Aramada "ekranı göster" de; oturumun yaptığı iOS Simulator uygulaması, web sayfası, tarayıcı oyunu ya da Mac uygulaması telefonuna gelir, konuşmaya devam edersin.
 - **Sesinle yönetirsin.** "Ayarlara git" dersen ekran oynar. "Buraya arama kutusu ekle" dersen Claude işe başlar, yeni hâli aynı görüntüye gelir. Beklerken isteğinin ulaştığını ve Claude'un o an ne yaptığını duyar ve görürsün. Silen, ödeyen, gönderen, yayınlayan ve giriş yapan düğmelere basmadan önce sana sorar.
 - **Simülatör iznini telefondan verirsin.** Bir evet, o sohbet bitene kadar o simülatör için geçerlidir. Claude uygulamasının diğer kartları yalnızca Mac'te cevaplanır; onlar için telefonun çalar, istersen "Onsuz devam et" dersin.
 - **Her oturumu sohbet olarak gösterir.** Yazılar, fotoğraflar, videolar, dosyalar, sesli mesajlar, Claude'un o an ne yaptığı, projenin git durumu ve Claude planının ne kadarının kullanıldığı.
@@ -82,7 +82,7 @@ Aramalarda daha doğal Türkçe sesler için `era voice install` (yaklaşık 1,3
 - Claude'un seni araması bir kuraldır, kilit değildir. Onaysız asla olmaması gerekenler için Claude Code'un izin kurallarını (`ask` ya da `deny`) ayrıca kullan.
 - Telefondan açılan yeni sohbet "Hiç sorma" ayarıyla başlar: Claude komutları izin istemeden çalıştırır. Başlatmadan önce değiştirebilirsin.
 - Sesli onayda sesin sana ait olduğu denetlenmez.
-- Canlı görüntü yalnızca simülatörleri ve bu Mac'in kendi sunduğu sayfaları gösterir, Mac'inin ekranını değil. Sayfalar için Mac'te Google Chrome gerekir. Mac uygulamaları gösterilemez. Bir dakika 11 MB'a kadar mobil veri harcayabilir.
+- Canlı görüntü yapılan işi gösterir, Mac'inin bütün ekranını değil: simülatörler, bu Mac'in kendi sunduğu sayfalar ve bu Mac'te derlenen uygulamaların penceresi. Sayfalar için Mac'te Google Chrome gerekir. Kurulu uygulamalar gösterilemez. Mac uygulamaları için macOS bir kez izin ister: Gizlilik ve Güvenlik, Ekran Kaydı bölümünde "era"yı aç. Mac'inle aynı ağdayken görüntü doğrudan ondan gelir. Başka yerde bir dakika 34 MB'a kadar mobil veri harcayabilir.
 - Cevapların yorumlanması ve uzun oturumların aramalar için tutulan kısa özeti Claude hesabının kullanımından harcar.
 
 Sınırların ve gizliliğin tamamı [README.md](README.md), komutlar ve kullanım [docs/USAGE.md](docs/USAGE.md) içinde (İngilizce). Bir sorun olursa önce `era doctor` yaz. Sorularını ve önerilerini Türkçe de açabilirsin.

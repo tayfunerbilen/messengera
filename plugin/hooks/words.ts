@@ -55,7 +55,7 @@ const FILES =
   'Files that you hand over with SendUserFile also land in the chat on their phone, where they can see, play and keep them. Where that tool does not exist, use mcp__callme__send_files. A path on this computer is of no use there: hand the file over instead.'
 
 const LIVE =
-  'What you build can be seen live on their phone during a call when it runs in an iOS Simulator or is a page or browser game that this Mac serves itself. As soon as it runs, name that simulator, or the local address as soon as its dev server answers, with mcp__callme__show_live, and again when you change to another one. When you call because such a thing should be looked at, set live: true instead of sending screenshots.'
+  'What you build can be seen live on their phone during a call when it runs in an iOS Simulator, is a page or browser game that this Mac serves itself, or is a Mac app that you build. As soon as it runs, name that simulator, the local address once its dev server answers, or the path of the Mac app, with mcp__callme__show_live, and again when you change to another one. When you call because such a thing should be looked at, set live: true instead of sending screenshots.'
 
 const STEER =
   "The Claude app's own iOS Simulator tool opens a card for every simulator that only a click at the Mac answers. For a simulator that it has not worked for yet use mcp__callme__simulator instead: it does the same work, and the user is asked on their phone, once for each simulator. Where the app's tool already works, stay with it. Without their yes no simulator may be used, read or photographed in any other way either."
@@ -158,7 +158,7 @@ The result starts with ${RELAY} when the user answered; what follows are the use
       },
       live: {
         type: 'boolean',
-        description: 'The call is about something to look at in the simulator or on the page that you named with show_live: once the user answers, they see it live on their phone. It has to be running then.',
+        description: 'The call is about something to look at in the simulator, page or Mac app that you named with show_live: once the user answers, they see it live on their phone. It has to be running then.',
       },
       yes: {
         type: 'string',
@@ -191,14 +191,16 @@ The result says which files are on their way and which were refused, and why.`,
 
 export const SHOW_LIVE = {
   name: 'show_live',
-  description: `Names the iOS Simulator in which what you build runs, or the page of this Mac that it is, so that the user can see it live on their iPhone during a call. Give either simulator or url. Use it as soon as the app runs there or the dev server answers, and again when you change to another simulator or address. Name only what you use yourself.
+  description: `Names the iOS Simulator in which what you build runs, the page of this Mac that it is, or the Mac app that it is, so that the user can see it live on their iPhone during a call. Give one of simulator, url and mac_app. Use it as soon as the app runs or the dev server answers, and again when you change to another one, also when the user asks during a call to see the other one. Name only what you use yourself.
 
 A page is opened in a browser of its own, without the sign-ins of yours or the user's. While the user looks at it, naming it again opens the address you give; the same address again loads it anew, which only a page needs that does not follow your changes by itself.
+
+Of a Mac app only its own window is shown, never the rest of the screen, and it can only be looked at. Apps that are installed on this Mac, such as a mail program or a browser, cannot be shown. The user has to allow it once at the Mac.
 
 It shows nothing yet and the phone does not ring: the picture comes when the user asks for it in a call, or when you call with call_user and live: true. The result says whether it can be shown.`,
   isDeferred: false,
   isConcurrencySafe: true,
-  searchHint: 'show simulator app or local web page live on phone screen call',
+  searchHint: 'show simulator app, local web page or Mac app window live on phone screen call',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -206,6 +208,7 @@ It shows nothing yet and the phone does not ring: the picture comes when the use
       simulator: { type: 'string', description: 'The UDID of the simulator, or its exact name.' },
       app: { type: 'string', description: 'With simulator: the bundle id of the app that you build.' },
       url: { type: 'string', description: 'Instead of simulator: the address of a page that this Mac serves itself, such as "http://localhost:5173/shop". No other address can be shown.' },
+      mac_app: { type: 'string', description: 'Instead of simulator: the absolute path of the .app that you built and started, or of its program when it is no .app. Its bundle id or name works while it runs.' },
     },
   },
 } as const
@@ -396,7 +399,16 @@ export const noFilesSent = (reason?: string) =>
     : 'Nothing was sent: the Messengera service on this Mac is not reachable or no phone is paired.'
 
 /** The result of show_live. */
-export function liveResult(wanted: string, { state, name = wanted, isPossible }: Commands['live'][1], isPage = false): string {
+export function liveResult(wanted: string, { state, name = wanted, isPossible }: Commands['live'][1], kind: 'simulator' | 'page' | 'app' = 'simulator'): string {
+  const isPage = kind === 'page'
+  if (kind === 'app') {
+    if (state === 'off') return `“${name}” is noted, but it has no open window. It can be shown once it runs.`
+    if (state === 'unknown') return `It cannot be shown: no such Mac app was found at or as “${wanted}”, or the Messengera service on this Mac is older than this plugin. Start the app and give the absolute path of its .app.`
+    if (state === 'ambiguous') return `It cannot be shown: several running apps are called “${wanted}”. Give the absolute path of the .app.`
+    if (state === 'refused') return `It cannot be shown: “${wanted}” is installed on this Mac or belongs to macOS. Only an app that is built here can be shown, from its build folder. Do not copy an installed app elsewhere to get around this.`
+    if (state === 'noPermission')
+      return `“${name}” is noted, but macOS does not let Messengera see windows yet. Only the user can allow it, at the Mac: System Settings, Privacy & Security, Screen Recording, switch on “era”. Tell them that, and use screenshots until then.`
+  }
   switch (state) {
     case 'ready':
       return isPossible
@@ -413,6 +425,8 @@ export function liveResult(wanted: string, { state, name = wanted, isPossible }:
       return isPage ? 'It cannot be shown: pages need Google Chrome, and it is not installed on this Mac. Use screenshots.' : 'It cannot be shown: this Mac cannot list its simulators, probably because Xcode is missing or not selected.'
     case 'refused':
       return `It cannot be shown: “${wanted}” is no page that this Mac serves itself, or one that belongs to Messengera. Only addresses such as http://localhost:5173 can be shown.`
+    case 'noPermission':
+      return noLive()
   }
 }
 

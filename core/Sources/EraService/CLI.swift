@@ -211,6 +211,7 @@ public struct CLI: Sendable {
             case "message": try message(rest)
             case "test-call": return try testCall(rest)
             case "logs": try logs(rest)
+            case "screen-access": return MacApp.access()
             case "live-helper": return await LiveWorker.run()
             case "dev-live": return try await DevLive.run(rest)
             case "dev-hands": return try await DevHands.run(rest)
