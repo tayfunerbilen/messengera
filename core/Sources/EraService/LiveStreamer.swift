@@ -110,7 +110,7 @@ actor LiveStreamer {
             switch e {
             case .peer(let isThere):
                 hasPeer = isThere
-                if isThere { begin() }
+                if isThere { begin(isStraight: await socket.isNear) }
             case .packet(.seen(let number, let isBroken), _): confirm(number, isBroken: isBroken)
             case .packet: continue
             case .lost: hasPeer = false
@@ -141,8 +141,8 @@ actor LiveStreamer {
     private func changed() { tally.changes += 1; isDirty = true; pump() }
 
     /// The phone has come, or come back. What was on its way to it is lost.
-    private func begin() {
-        pacer.reset()
+    private func begin(isStraight: Bool) {
+        pacer.reset(isStraight: isStraight)
         seen = last
         isAsking = false
         needsKey = true
@@ -167,7 +167,7 @@ actor LiveStreamer {
         if pacer.isSilent(now: now) {
             pacer.slow(now: now)
             guard key.number <= seen || now - key.at > Self.keyPatience else { return wake(now + 1_000) }
-            pacer.reset(); seen = last; isAsking = true; needsKey = true
+            pacer.reset(isStraight: pacer.isStraight); seen = last; isAsking = true; needsKey = true
         }
         let isNew = needsKey || isDirty
         let due = needsKey ? max(slot + gap, key.at + Self.keyGap) : isDirty ? slot + gap : takenAt + (repeats < Self.quickSteps ? Self.quickStep : Self.step)

@@ -1,5 +1,8 @@
 import Foundation
 import Network
+#if os(macOS)
+import SystemConfiguration
+#endif
 
 /// The short way for live pictures: while both devices are in the same network, straight from the Mac to the phone. Over the relay a packet that the radio loses is asked for again
 /// from far away, and a small hole becomes a long one. The phone connects to the Mac, never the other way round. What goes over it is sealed as for the relay, and the Mac says nothing
@@ -38,12 +41,13 @@ enum LiveNear {
         return nil
     }
 
-    /// The first of these addresses that answers. iOS asks the user once whether the app may reach devices in the network; until then nothing does.
+    /// The first of these addresses that answers; the ones behind it get their turn only when it does not do so at once. iOS asks the user once whether the app may reach devices in the network; until then nothing does.
     static func connect(_ hosts: [String], _ port: UInt16) async -> NWConnection? {
         guard let port = NWEndpoint.Port(rawValue: port) else { return nil }
         return await withTaskGroup(of: NWConnection?.self) { group in
-            for h in hosts {
+            for (i, h) in hosts.enumerated() {
                 group.addTask {
+                    if i > 0, (try? await Task.sleep(for: .milliseconds(500 * i))) == nil { return nil }
                     let p = parameters
                     p.prohibitedInterfaceTypes = [.cellular]
                     let c = NWConnection(host: NWEndpoint.Host(h), port: port, using: p)
@@ -98,11 +102,13 @@ enum LiveNear {
         }
     }
 
-    /// Where this device can be reached in its own network: cable and Wi-Fi, no tunnels, nothing that the world can reach.
+    /// Where this device can be reached in its own network: cable and Wi-Fi, no tunnels, nothing that the world can reach. Cable first: over the Wi-Fi of the Mac every picture would go
+    /// through the same air twice, and come late far more often.
     static func addresses() -> [String] {
-        var first: UnsafeMutablePointer<ifaddrs>?, found: [String] = []
+        var first: UnsafeMutablePointer<ifaddrs>?, found: [String] = [], last: [String] = []
         guard getifaddrs(&first) == 0 else { return [] }
         defer { freeifaddrs(first) }
+        let radio = wireless()
         var next = first
         while let i = next?.pointee {
             next = i.ifa_next
@@ -110,9 +116,20 @@ enum LiveNear {
                   String(cString: i.ifa_name).hasPrefix("en") else { continue }
             let ip = a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
             let b = [24, 16, 8, 0].map { Int(ip >> UInt32($0) & 255) }
-            if isPrivate(b) { found.append(b.map(String.init).joined(separator: ".")) }
+            guard isPrivate(b) else { continue }
+            let host = b.map(String.init).joined(separator: ".")
+            if radio.contains(String(cString: i.ifa_name)) { last.append(host) } else { found.append(host) }
         }
-        return Array(found.prefix(4))
+        return Array((found + last).prefix(4))
+    }
+
+    private static func wireless() -> Set<String> {
+        #if os(macOS)
+        let all = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
+        return Set(all.filter { SCNetworkInterfaceGetInterfaceType($0) == kSCNetworkInterfaceTypeIEEE80211 }.compactMap { SCNetworkInterfaceGetBSDName($0) as String? })
+        #else
+        return []
+        #endif
     }
 
     static func isPrivate(_ b: [Int]) -> Bool { b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && (16...31).contains(b[1]) }
