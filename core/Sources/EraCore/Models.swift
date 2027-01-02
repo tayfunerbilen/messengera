@@ -223,6 +223,8 @@ public struct ChatSettings: Codable, Sendable, Hashable {
     /// Replaces the name of the session everywhere: in the lists, for the caller, in notifications. Nil: the session's own name.
     public var name: String?
     public var isPinned: Bool
+    /// Out of the chat list, and kept for good. Nothing else changes: its questions still arrive and ring. Nil: no.
+    public var isArchived: Bool?
     /// No rings and no sound until then. Requests still arrive in the chat.
     public var mutedUntil: Millis?
     /// Ids, the one pinned last at the end.
@@ -230,8 +232,8 @@ public struct ChatSettings: Codable, Sendable, Hashable {
     /// The clock of the phone. An older change never replaces a newer one.
     public var changedAt: Millis
     public static let maxName = 40, maxPinnedMessages = 20
-    public init(name: String? = nil, isPinned: Bool = false, mutedUntil: Millis? = nil, pinnedMessages: [String] = [], changedAt: Millis = .now) {
-        self.name = name; self.isPinned = isPinned; self.mutedUntil = mutedUntil; self.pinnedMessages = pinnedMessages; self.changedAt = changedAt
+    public init(name: String? = nil, isPinned: Bool = false, isArchived: Bool? = nil, mutedUntil: Millis? = nil, pinnedMessages: [String] = [], changedAt: Millis = .now) {
+        self.name = name; self.isPinned = isPinned; self.isArchived = isArchived; self.mutedUntil = mutedUntil; self.pinnedMessages = pinnedMessages; self.changedAt = changedAt
     }
 }
 

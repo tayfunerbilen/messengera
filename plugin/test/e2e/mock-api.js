@@ -39,6 +39,7 @@ function reply(messages) {
 // The plugin's own question about a finished turn: a message that holds [bekler] waits for the user.
 function verdict(messages) {
   const text = textOf(messages[messages.length - 1])
+  if (text.includes('isSameMatter')) return JSON.stringify({ isSameMatter: text.split('<message>')[1].includes('[aynı]') })
   if (!text.includes('waitsForUser')) return 'ok'
   return JSON.stringify(text.includes('[bekler]') ? { waitsForUser: true, question: 'Anahtarı ekleyebilir misin?' } : { waitsForUser: false, question: '' })
 }

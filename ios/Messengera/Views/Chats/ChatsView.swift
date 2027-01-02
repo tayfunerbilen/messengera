@@ -13,11 +13,23 @@ struct ChatsView: View {
     /// Here and not in the row: with the keyboard open the row may be gone.
     @State private var renaming: ChatRow?
     @State private var chosen = ChatFilter.all
+    @State private var isArchiveShown = false
 
     private struct Found { var query: String, chats: Set<String>, messages: [SearchHit] }
     private struct Query: Equatable { var text: String, chats: Int }
 
     var body: some View {
+        // The archive goes over the list, in the same column.
+        NavigationStack {
+            list.navigationDestination(isPresented: $isArchiveShown) { ArchiveView(isBesideChat: isBesideChat, renaming: $renaming) }
+        }
+        .renameAlert($renaming) { model.rename($0.id, to: $1) }
+        #if DEBUG
+        .onAppear { if Demo.screen == "archive" { isArchiveShown = true } }
+        #endif
+    }
+
+    @ViewBuilder private var list: some View {
         @Bindable var model = model
         let query = search.trimmed
         List(selection: $model.chat) {
@@ -25,10 +37,14 @@ struct ChatsView: View {
                 if model.link.problem == .refused { RefusedRow() }
                 if let line { ConnectionLine(problem: line).listRowSeparator(.hidden) }
                 if hasChips {
-                    FilterChips(filter: $chosen, unread: model.store.unreadChats.count)
+                    FilterChips(filter: $chosen, unread: model.store.rows.listed.count(where: \.isUnread))
                         .rowInsets(vertical: Space.s).listRowSeparator(.hidden).selectionDisabled()
                 }
-                chats(filter.rows(model.store.rows, open: model.chat))
+                let archived = model.store.rows.archived
+                if !archived.isEmpty, filter == .all {
+                    Button { isArchiveShown = true } label: { ArchiveRow(chats: archived) }.selectionDisabled().listRowSeparator(.hidden, edges: .top)
+                }
+                chats(filter.rows(model.store.rows.listed, open: model.chat))
             } else if let found {
                 // The rows themselves are today's: a chat that was read meanwhile has no number any more.
                 let rows = model.store.rows.filter { found.chats.contains($0.id) }
@@ -59,7 +75,6 @@ struct ChatsView: View {
             if !Task.isCancelled { found = Found(query: query, chats: Set(hits.chats.map(\.id)), messages: hits.messages) }
         }
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
-        .renameAlert($renaming) { model.rename($0.id, to: $1) }
         .scrollsToTop(.chats)
         .tabTitle("Chats")
         // Both columns always stay, so the button would do nothing.
@@ -83,7 +98,7 @@ struct ChatsView: View {
         ForEach(rows, id: \.place) { ChatListRow(row: $0, isFirst: $0.id == rows.first?.id, isBesideChat: isBesideChat, renaming: $renaming).tag($0.id) }
     }
 
-    private var hasChips: Bool { model.store.rows.count >= ChatFilter.fewest }
+    private var hasChips: Bool { model.store.rows.listed.count >= ChatFilter.fewest }
     /// Without its chips nobody could leave a filter.
     private var filter: ChatFilter { hasChips ? chosen : .all }
 
@@ -103,13 +118,13 @@ struct ChatsView: View {
             if model.link.problem == nil || model.link.problem == .connecting { Mascot(mood: .thinking, size: MascotSize.small).accessibilityElement().accessibilityLabel("Connecting…") }
         } else if model.store.rows.isEmpty, model.link.problem != .refused {
             EmptyChats(canStart: model.starts.isPossible)
-        } else if filter.rows(model.store.rows, open: model.chat).isEmpty {
+        } else if filter.rows(model.store.rows.listed, open: model.chat).isEmpty, !model.store.rows.isEmpty {
             Text(filter.nothing).font(.rowText).foregroundStyle(Color.meta)
         }
     }
 }
 
-private struct ChatListRow: View {
+struct ChatListRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     let row: ChatRow
@@ -133,9 +148,11 @@ private struct ChatListRow: View {
             .listRowBackground(isBesideChat || isOpen ? Color(.systemBackground).overlay(Color(isOpen ? .tertiarySystemFill : .clear)) : nil)
             .swipeActions(edge: .leading) {
                 readButton(row.isUnread ? "Read" : "Unread").tint(.brand)
-                pinButton(row.isPinned ? "Unpin" : "Pin", action: pin).tint(.swipeOrange)
+                if !row.isArchived { pinButton(row.isPinned ? "Unpin" : "Pin", action: pin).tint(.swipeOrange) }
             }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            .swipeActions(edge: .trailing) {
+                // At the edge, where a long swipe ends: it can be taken back.
+                archiveButton(row.isArchived ? "Unarchive" : "Archive").tint(.brand)
                 // Not `role: .destructive`: the row would vanish before the user has confirmed.
                 Button("Delete", systemImage: "trash") { deleting = row }.tint(.red)
                 Button(row.isMuted ? "Unmute" : "Mute", systemImage: row.isMuted ? "bell" : "bell.slash") {
@@ -145,10 +162,11 @@ private struct ChatListRow: View {
             }
             .contextMenu {
                 readButton(row.isUnread ? "Mark as read" : "Mark as unread")
-                pinButton(row.isPinned ? "Unpin chat" : "Pin chat", action: pin)
+                if !row.isArchived { pinButton(row.isPinned ? "Unpin chat" : "Pin chat", action: pin) }
                 MuteMenu(isMuted: row.isMuted) { model.mute(row.id, until: $0) }
                 callButton
                 renameButton
+                archiveButton(row.isArchived ? "Unarchive" : "Archive")
                 Divider()
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = row }
             }
@@ -172,6 +190,10 @@ private struct ChatListRow: View {
 
     private func pinButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: row.isPinned ? "pin.slash" : "pin", action: action)
+    }
+
+    private func archiveButton(_ title: LocalizedStringKey) -> some View {
+        Button(title, systemImage: row.isArchived ? "tray.and.arrow.up" : "archivebox") { model.setArchived(!row.isArchived, chat: row.id) }
     }
 
     private func pin() { model.setPinned(!row.isPinned, chat: row.id) }

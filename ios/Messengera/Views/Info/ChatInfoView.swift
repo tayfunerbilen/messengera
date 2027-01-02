@@ -39,7 +39,14 @@ struct ChatInfoView: View {
                 if thread.isInBackground { MacSection(session: session, permissions: thread.permissions) }
                 Section {
                     // From the rows: `state` is not observed, and the switch would jump back.
-                    PinRow(isPinned: model.store.rows.first { $0.id == session }?.isPinned == true) { model.setPinned($0, chat: session) }
+                    let row = model.store.rows.first { $0.id == session }
+                    if row?.isArchived != true { PinRow(isPinned: row?.isPinned == true) { model.setPinned($0, chat: session) } }
+                    if let row {
+                        Button { model.setArchived(!row.isArchived, chat: session) } label: {
+                            InfoLabel(title: row.isArchived ? "Unarchive chat" : "Archive chat", symbol: row.isArchived ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        .foregroundStyle(Color(.label))
+                    }
                     Button { deleting = model.store.rows.first { $0.id == session } } label: { InfoLabel(title: "Delete chat", symbol: "trash") }
                         .foregroundStyle(Color.danger)
                         .deleteChatDialog($deleting) { row in

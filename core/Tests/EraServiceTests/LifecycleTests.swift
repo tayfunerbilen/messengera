@@ -771,10 +771,10 @@ import Testing
         func session(_ id: String, _ settings: ChatSettings?) -> StoredSession {
             StoredSession(info: SessionInfo(id: id, name: id, project: id, isEnabled: true, isOnline: false, lastActivityAt: 0, settings: settings), cwd: "/", hasPlugin: true)
         }
-        s.sessions = [session("old", nil), session("unpinned", ChatSettings(name: "x")), session("pinned", ChatSettings(isPinned: true, pinnedMessages: ["7"]))]
+        s.sessions = [session("old", nil), session("unpinned", ChatSettings(name: "x")), session("pinned", ChatSettings(isPinned: true, pinnedMessages: ["7"])), session("archived", ChatSettings(isArchived: true))]
         s.inbox = [InboxItem(messageId: "3", sessionId: "s", receivedAt: 0)]
         s.prune(now: .now)
-        #expect(s.sessions.map(\.info.id) == ["pinned"])
+        #expect(s.sessions.map(\.info.id) == ["pinned", "archived"])
         #expect(s.messages.count == ServiceState.maxMessages + 2 && s.messages.prefix(2).map(\.message.id) == ["3", "7"] && s.messages.last?.message.id == "499")
     }
 }

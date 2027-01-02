@@ -270,6 +270,25 @@ import Testing
         #expect(await b.link.rings.last?.requestId == real.id)
     }
 
+    /// The user was just on the phone about it: the question waits in the chat, and comes up when they talk again.
+    @Test func whatWasJustTalkedAboutDoesNotRing() async throws {
+        let b = try await Bench()
+        var i = RequestInput(sessionId: "s1", cwd: "/tmp/proje", kind: .stopped)
+        i.prompt = "Devam edeyim mi?"; i.quiet = true
+        let id = try await b.service.createRequest(i, fromPlugin: true)
+        let r = try #require(await b.service.state.requests.first { $0.request.id == id })
+        #expect(r.request.status == .open)
+        #expect(r.isPutOff == true)
+        #expect(r.isAlertQuiet == nil)
+        for _ in 0..<3 { await b.pass(10) }
+        #expect(await b.link.rings.isEmpty)
+        // The same one without the mark rings.
+        i.quiet = nil
+        let loud = try await b.service.createRequest(i, fromPlugin: true)
+        for _ in 0..<3 { await b.pass(10) }
+        #expect(await b.link.rings.last?.requestId == loud)
+    }
+
     /// The same promise in the chat. Writing on the Mac ends it.
     @Test func aWrittenPromiseCountsUntilTheyWriteOnTheMac() async throws {
         let b = try await Bench()

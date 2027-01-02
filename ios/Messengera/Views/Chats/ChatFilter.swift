@@ -15,7 +15,13 @@ enum ChatFilter: String, CaseIterable {
         }
     }
 
-    var nothing: LocalizedStringKey { self == .unread ? "No unread chats" : "No chats online" }
+    var nothing: LocalizedStringKey {
+        switch self {
+        case .all: "All chats are archived"
+        case .unread: "No unread chats"
+        case .online: "No chats online"
+        }
+    }
 
     /// The open chat stays: beside it in a wide window it would vanish from the list as soon as it is read.
     func rows(_ rows: [ChatRow], open: String?) -> [ChatRow] {

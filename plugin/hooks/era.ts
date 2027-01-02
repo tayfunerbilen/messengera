@@ -40,6 +40,8 @@ export type Draft = {
   live?: boolean
   /** The answer still counts when this process has ended: the next one brings it as a message. */
   outlives?: true
+  /** Only for `stopped`: it waits in the chat and does not ring, because the user was just on the phone about it. An older service rings. */
+  quiet?: true
 }
 
 /** `at`: when it was written, if the service says so. */

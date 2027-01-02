@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Outcome } from '../hooks/era'
-import { callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, speakable, stoppedDraft, waitsPrompt, waitsVerdict, windowDraft } from '../hooks/requests'
+import { againPrompt, againVerdict, callDraft, isFresh, isPhonePicture, TALK_LASTS_MS, openQuestion, permissionDecision, permissionDraft, speakable, stoppedDraft, waitsPrompt, waitsVerdict, windowDraft } from '../hooks/requests'
 import { asPrompt, CALL_USER, callResult, denial, fromPhone, RELAY, rule, ruleForAgents, wroteInstead, wroteUnclear, wroteWhileBusy } from '../hooks/words'
 import { inEnglish } from './speaking'
 
@@ -98,6 +98,23 @@ describe('a turn that waits without a question', () => {
     expect(waitsPrompt('Bitti.')).not.toContain('<user>')
   })
   test('sends only the end of a long message', () => expect(waitsPrompt(`${'a'.repeat(9_000)}SON`).length).toBeLessThan(8_000))
+})
+
+describe('a question right after a call', () => {
+  const talk = { told: 'Widget hazır.', asked: 'Süre ilerliyor mu?', said: 'Evet, çalışıyor.', at: 1_000 }
+  test('the model hears what was talked about', () => {
+    const prompt = againPrompt('Widget\'a bakar mısın?', 'Mac bekliyor.', talk)
+    for (const words of [talk.told, talk.asked, talk.said, 'Widget\'a bakar mısın?', 'Mac bekliyor.']) expect(prompt).toContain(words)
+  })
+  test('only a plain yes keeps the phone silent', () => {
+    expect(againVerdict('```json\n{"isSameMatter": true}\n```')).toBe(true)
+    for (const reply of ['{"isSameMatter": false}', '{"isSameMatter": "true"}', 'true', '']) expect(againVerdict(reply)).toBe(false)
+  })
+  test('a call is forgotten after a while', () => {
+    expect(isFresh(talk, talk.at + TALK_LASTS_MS - 1)).toBe(true)
+    expect(isFresh(talk, talk.at + TALK_LASTS_MS)).toBe(false)
+    expect(isFresh(undefined, 0)).toBe(false)
+  })
 })
 
 test('a window on the Mac names the server that asks', () => {

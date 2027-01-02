@@ -29,7 +29,9 @@ Pages need Google Chrome on the Mac. They open in a browser of their own, withou
 
 If Claude is waiting for your answer, the change you ask for becomes that answer. A permission or a plan needs your decision first. What was done on the screen stands in the chat, one line each time.
 
-**One question interrupts you once.** If the phone is going to ring, the notification arrives silently. If you do not answer, the same notification becomes a missed call, with a sound. A muted chat makes no sound at all.
+**One question interrupts you once.** If the phone is going to ring, the notification arrives silently. If you do not answer, the same notification becomes a missed call, with a sound. A muted chat makes no sound at all. Right after a call, a question about what you just talked about only waits in the chat.
+
+**Archive a chat** by swiping it to the left: it leaves the list, and nothing in it is lost. All of them stand behind "Archived" at the top of the list. Questions from there still reach you; mute the chat if you don't want that.
 
 **When Claude stops because of an error or a usage limit,** the phone does not ring. The chat gets one line that says so, and what you write waits until Claude can go on.
 

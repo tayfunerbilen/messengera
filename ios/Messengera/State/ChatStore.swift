@@ -23,6 +23,7 @@ struct ChatRow: Identifiable, Equatable, Sendable {
     var canCall = false
     var isPinned = false
     var isMuted = false
+    var isArchived = false
     /// Folder of the project.
     var project = ""
 
@@ -32,6 +33,11 @@ struct ChatRow: Identifiable, Equatable, Sendable {
     /// A pinned chat is another row than before. The list takes the old one away and puts the new one in: moving a row that a swipe still holds aside goes wrong.
     var place: Place { Place(id: id, isPinned: isPinned) }
     struct Place: Hashable, Sendable { var id: String, isPinned: Bool }
+}
+
+extension [ChatRow] {
+    var listed: [ChatRow] { filter { !$0.isArchived } }
+    var archived: [ChatRow] { filter(\.isArchived) }
 }
 
 /// A message that the search has found.
@@ -487,7 +493,8 @@ final class ChatStore {
         }
         return ChatRow(id: id, name: name(id), preview: preview, at: at == 0 ? s?.lastActivityAt ?? 0 : at, unread: state.unread(id),
                        isMarkedUnread: unreadChats.contains(id), isOnline: status.isOnline, isWorking: status.isWorking, status: status.header, word: word,
-                       canCall: (question != nil || state.canCall(id)) && status.kind != .refused, isPinned: state.settings(id).isPinned, isMuted: state.isMuted(id), project: s?.project ?? "")
+                       canCall: (question != nil || state.canCall(id)) && status.kind != .refused, isPinned: state.settings(id).isPinned, isMuted: state.isMuted(id),
+                       isArchived: state.settings(id).isArchived == true, project: s?.project ?? "")
     }
 
     private static func callRows(_ calls: [CallRecord], _ rows: [ChatRow]) -> [CallRow] {

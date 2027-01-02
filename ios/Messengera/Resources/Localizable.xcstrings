@@ -578,6 +578,16 @@
         }
       }
     },
+    "All chats are archived" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bütün sohbetler arşivde"
+          }
+        }
+      }
+    },
     "All files are committed." : {
       "localizations" : {
         "tr" : {
@@ -684,6 +694,84 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ ile onayla"
+          }
+        }
+      }
+    },
+    "Archive" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivle"
+          }
+        }
+      }
+    },
+    "Archive chat" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbeti arşivle"
+          }
+        }
+      }
+    },
+    "Archived" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlenenler"
+          }
+        }
+      }
+    },
+    "Archived, %lld chats" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Archived, %lld chat"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Archived, %lld chats"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlenenler, %lld sohbet"
+          }
+        }
+      }
+    },
+    "Archived, %lld unread" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlenenler, %lld okunmamış"
+          }
+        }
+      }
+    },
+    "Archived, %lld waiting for you" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivlenenler, %lld sohbet seni bekliyor"
           }
         }
       }
@@ -4292,6 +4380,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ultracode"
+          }
+        }
+      }
+    },
+    "Unarchive" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çıkar"
+          }
+        }
+      }
+    },
+    "Unarchive chat" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşivden çıkar"
           }
         }
       }

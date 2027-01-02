@@ -255,7 +255,7 @@ final class AppModel {
         video.stop()
         recorder.interrupt()
         store.flush()
-        UIApplication.shared.shortcutItems = isPaired ? QuickActions.items(store.rows) : []
+        UIApplication.shared.shortcutItems = isPaired ? QuickActions.items(store.rows.listed) : []
         MessengeraShortcuts.updateAppShortcutParameters()
         if isLive, isPaired { defaults.set(try? EraJSON.encode(Place(tab: tab, chat: chat, at: .now)), forKey: Self.placeKey) }
         guard isLive, calls.call == nil else { return }
@@ -777,6 +777,14 @@ final class AppModel {
     }
 
     func setPinned(_ pinned: Bool, chat session: String) { change(session) { $0.isPinned = pinned } }
+
+    /// A pin would have no meaning there.
+    func setArchived(_ archived: Bool, chat session: String) {
+        change(session) {
+            $0.isArchived = archived ? true : nil
+            if archived { $0.isPinned = false }
+        }
+    }
 
     /// Nil: sounds again.
     func mute(_ session: String, until: Date?) { change(session) { $0.mutedUntil = until.map { Millis($0.timeIntervalSince1970 * 1000) } } }

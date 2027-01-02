@@ -557,7 +557,7 @@ public actor Service {
         let asks = i.kind != .stopped || [i.prompt, i.detail, i.summary].contains { $0.map(deps.needsAnswer) ?? false }
         r.ringAt = policy.firstRing(kind: i.kind, createdAt: at, asksSomething: asks).map { first in grace.map { at + $0 } ?? first }
         if i.kind == .stopped {
-            if r.ringAt != nil, isPutOff(i.sessionId) { r.ringAt = nil; r.isPutOff = true }
+            if r.ringAt != nil, i.quiet == true || isPutOff(i.sessionId) { r.ringAt = nil; r.isPutOff = true }
             // The session moved on, so its older "I stopped" is history.
             for old in state.requests where old.request.sessionId == i.sessionId && old.request.kind == .stopped && old.request.status.isOpen {
                 close(old.request.id, as: .cancelled)

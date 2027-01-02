@@ -1358,6 +1358,27 @@ def case_a_turn_that_waits_without_a_question(s):
     reached(s, "“Anahtarı ekleyebilir misin?” soruna cevabım: Evet, SAY oldu.", 15)
 
 
+def case_what_was_just_talked_about_does_not_ring(s):
+    """After a spoken answer: a question of the model and one on the same matter stay in the chat, a new one rings."""
+    on(s)
+    s.type(mock([{"text": "Formu doldurdum. Göndereyim mi?"}]))
+    first = request(s, kind="stopped")[0][0]
+    script = lambda text: f"SAY tamam {mock([{'text': text}])}"
+    seen = {first}
+    def after(rid, text, asked):
+        s.answer(rid, {"verdict": "instruct", "text": script(text), "spoken": True})
+        new, r = s.until(lambda: next(((i, r) for i, r in s.requests() if i not in seen and r["input"]["kind"] == "stopped"), None), 20, asked)
+        seen.add(new)
+        assert r["input"]["prompt"] == asked, r["input"]
+        return new, r["input"].get("quiet")
+    rid, quiet = after(first, "Anahtar olmadan devam edemiyorum. [bekler]", "Anahtarı ekleyebilir misin?")
+    assert quiet is True, quiet
+    rid, quiet = after(rid, "[aynı] Form gitti. Form geldi mi?", "Form geldi mi?")
+    assert quiet is True, quiet
+    rid, quiet = after(rid, "Form gitti. Şimdi sunucuya geçeyim mi?", "Şimdi sunucuya geçeyim mi?")
+    assert quiet is None, quiet
+
+
 def case_a_chat_answer_names_the_question_of_the_model(s):
     on(s)
     s.type(mock([{"text": "Anahtar olmadan devam edemiyorum. .env dosyası boş. [bekler]"}]))

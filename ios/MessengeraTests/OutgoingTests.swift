@@ -80,6 +80,22 @@ import Testing
         #expect(s.settings("s").name == "Yeni")
     }
 
+    /// Out of the list, and still there with everything in it, also after something new has arrived.
+    @Test @MainActor func anArchivedChatLeavesTheList() {
+        var state = ChatState()
+        for id in ["s", "other"] { state.apply(.session(SessionInfo(id: id, name: id, project: "p", isEnabled: true, isOnline: true, lastActivityAt: 1))) }
+        let m = AppModel(audio: ScriptedAudio(), useCallKit: false, demo: state)
+        let id = "s", count = 2
+        m.setPinned(true, chat: id)
+        m.setArchived(true, chat: id)
+        #expect(m.store.rows.count == count && m.store.rows.archived.map(\.id) == [id] && !m.store.rows.listed.contains { $0.id == id })
+        #expect(!m.store.state.settings(id).isPinned)
+        m.store.update { $0.add(ChatMessage(id: "new", sessionId: id, author: .agent, text: "x", createdAt: .now)) }
+        #expect(m.store.rows.archived.map(\.id) == [id])
+        m.setArchived(false, chat: id)
+        #expect(m.store.rows.archived.isEmpty && m.store.state.settings(id).isArchived == nil)
+    }
+
     /// It never answers a change, so the phone keeps it and offers it again.
     @Test func anOlderMacForgetsNoChange() {
         var s = ChatState()

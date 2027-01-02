@@ -13,7 +13,7 @@ import { sessionOf, type Session } from './session'
 import { seenIn, type Seen } from './showing'
 import { ACTIONS, APP_SIMULATOR, canSteer, deviceIn, deviceMeant, forgetYes, grant, granted, isGranted, latestDevice, noteAsked, OUR_SIMULATOR, steer, wasAsked, writtenIn, type Device, type Unclear } from './simulator'
 import { carryOut, changeIn, ultracodeIn, type Tuning, type TuningOrder } from './tuning'
-import { absolutePaths, callDraft, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, simulatorDraft, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput } from './requests'
+import { absolutePaths, AGAIN_SCHEMA, againPrompt, againVerdict, callDraft, isFresh, isPhonePicture, openQuestion, permissionDecision, permissionDraft, refusedNote, sentence, simulatorDraft, stoppedDraft, WAITS_SCHEMA, waitsPrompt, waitsVerdict, windowDraft, type CallInput, type Talk } from './requests'
 import {
   answerTo,
   askedAgain,
@@ -144,6 +144,8 @@ let writing = new Bubbles()
 let written: string[] = []
 /** What the user wrote or said last, wherever they did. */
 let lastSaid = ''
+/** The last call about a question of this conversation that the user answered by voice. */
+let lastTalk: Talk | undefined
 /** The end of the last answer, held back because it asks something: its question brings it along a moment later. */
 let held = ''
 /** Nothing of this turn's text passed by as it was written. */
@@ -388,6 +390,7 @@ async function stop($: EngineInterface) {
   openWindow = undefined
   answered = []
   unanswered = undefined
+  lastTalk = undefined
   held = ''
   // Nothing that is still being found out about the old conversation may reach the new one.
   turnCount += 1
@@ -636,6 +639,7 @@ async function receive($: EngineInterface, message: InboxMessage, signal: AbortS
   const isUnseenYet = held !== '' || Boolean((await $.state.get(ENDED)).value)
   // Said in a call that was about no request. A question on the phone would have come up there first, so the user has not heard this one.
   const isSaid = message.requestId === undefined && isSaidInCall(message.text)
+  if (isSaid) lastTalk = { told: '', asked: '', said: message.text, at: Date.now() }
   const isAside = isTurnRunning || isUnseenYet || (isSaid && question !== undefined)
   const prompt = {
     id: message.id,
@@ -932,6 +936,20 @@ async function guessQuestion($: EngineInterface, answer: string) {
   }
 }
 
+/** Whether a question would only go on with a call that has just ended. Then it waits in the chat. */
+async function repeatsTalk($: EngineInterface, question: string, answer: string, isGuessed: boolean) {
+  const talk = lastTalk
+  if (!isFresh(talk, Date.now())) return false
+  // Claude asked nothing, and the user was there a moment ago.
+  if (isGuessed) return true
+  try {
+    const reply = await $.model.complete({ model: 'sonnet', prompt: againPrompt(question, answer, talk), schema: AGAIN_SCHEMA, maxTokens: 100, timeoutMs: 10_000 })
+    return reply.isAnswered && againVerdict(reply.text)
+  } catch {
+    return false
+  }
+}
+
 async function afterTurn($: EngineInterface, ended: EndedTurn) {
   const { turn, answer, isAsked } = ended
   // The session may go on, or be switched off, while the model decides.
@@ -949,8 +967,12 @@ async function afterTurn($: EngineInterface, ended: EndedTurn) {
     // Claude went on by itself and is stuck on the same matter: another round for the old question, not a new one.
     const isSame = unanswered !== undefined && (isGuessed || unanswered.draft.prompt === question)
     if (!isSame || !isLastCopy(unanswered)) {
-      unanswered = { draft: stoppedDraft(answer, question, ended.held), timesAsked: (isSame && unanswered?.timesAsked) || 0, ...(isGuessed && { isGuessed }) }
-      if (await tellAboutStop($, unanswered.draft, unanswered)) held = ''
+      const isQuiet = await repeatsTalk($, question, answer, isGuessed)
+      if (await isStill()) {
+        const draft = { ...stoppedDraft(answer, question, ended.held), ...(isQuiet && { quiet: true as const }) }
+        unanswered = { draft, timesAsked: (isSame && unanswered?.timesAsked) || 0, ...(isGuessed && { isGuessed }) }
+        if (await tellAboutStop($, unanswered.draft, unanswered)) held = ''
+      }
     }
   }
   if (turn === turnCount) releaseHeld($)
@@ -986,6 +1008,11 @@ async function keepEnded($: EngineInterface, turn: number, ended: EndedTurn | nu
 
 const isLastCopy = (asked?: Unanswered) => asked?.timesAsked === MOST_TIMES_ASKED
 
+/** An answer by button or in writing is no call: nobody has talked about anything. */
+function noteTalk(draft: Pick<Draft, 'summary' | 'prompt'>, outcome: Outcome) {
+  if (outcome.spoken) lastTalk = { told: draft.summary ?? '', asked: draft.prompt ?? '', said: outcome.text || outcome.choiceLabel || outcome.verdict, at: Date.now() }
+}
+
 /** Tells whether the phone has the question now. */
 async function tellAboutStop($: EngineInterface, draft: Draft, asked: Unanswered): Promise<boolean> {
   const requestId = (await createRequest($, { ...draft, outlives: true }, () => isTurnRunning || asked !== unanswered)).value?.requestId
@@ -1010,6 +1037,7 @@ async function followStopped($: EngineInterface, { requestId, question, unanswer
   if (!asked || unanswered === asked) unanswered = undefined
   if (closed.status === 'lost') void cancelRequest($, requestId, 'cancelled')
   if (closed.status !== 'decided') return
+  noteTalk(asked?.draft ?? { prompt: question }, closed.outcome)
   // The last copy stays open while Claude goes on, so a newer question may have come up since.
   const now = asPrompt(closed.outcome, question, isLastCopy(asked) || asked?.isGuessed || isCut)
   const later = asPrompt(closed.outcome, question, true)
@@ -1469,7 +1497,10 @@ export const register: Register = on => {
         if (isMain && ended.status === 'expired') wasUnanswered = true
         if (ended.status === 'lost') void cancelRequest($, requestId, 'cancelled')
         if (ended.status === 'decided') {
-          if (isMain) lastSaid = ended.outcome.text ?? ''
+          if (isMain) {
+            lastSaid = ended.outcome.text ?? ''
+            noteTalk(draft, ended.outcome)
+          }
           await nowOnPhone($)
         }
         return { result: callResult(ended) }

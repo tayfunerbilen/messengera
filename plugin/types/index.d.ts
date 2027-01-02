@@ -1,6 +1,6 @@
 /** A question that a turn ended with, and how often it was put on the phone. */
 export type Unanswered = {
-  draft: { kind: 'stopped'; title: string; summary: string; prompt: string; detail: string; newDetail?: string }
+  draft: { kind: 'stopped'; title: string; summary: string; prompt: string; detail: string; newDetail?: string; quiet?: true }
   timesAsked: number
   /** Claude did not write the question: a small model found out what it waits for. */
   isGuessed?: boolean

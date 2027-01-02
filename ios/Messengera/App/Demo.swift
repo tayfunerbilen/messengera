@@ -119,6 +119,9 @@ enum Demo {
             m.chat = AppModel.newChat
             if screen == "new-chat-typed" { m.store.update { $0.setDraft(tx("Add a seven-day forecast to the home screen. Call me if anything is unclear.", tr: "Teslimat gecikince müşteriye haber versin. Bir şey belirsizse beni ara."), in: AppModel.newChat) } }
         case "chats-all": m.showEveryRow()
+        case "archive", "archive-row":
+            m.showEveryRow()
+            for id in ["d-old", "d-failed", "d-photo"] { m.setArchived(true, chat: id) }
         case "calls", "new-call", "calls-info", "calls-empty":
             m.tab = .calls
             if screen == "calls-empty" { m.store.update { s in s.removeCalls(Set(s.calls.map(\.id))) } }

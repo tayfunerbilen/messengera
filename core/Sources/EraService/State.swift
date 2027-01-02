@@ -46,6 +46,8 @@ public struct RequestInput: Codable, Sendable {
     public var live: Bool?
     /// A later process of the session brings the answer to Claude.
     public var outlives: Bool?
+    /// For a stopped session: the user was just on the phone about it, so it only waits in the chat.
+    public var quiet: Bool?
     public init(sessionId: String, cwd: String, kind: RequestKind) { self.sessionId = sessionId; self.cwd = cwd; self.kind = kind }
 
     static func choices(_ list: [ChoiceInput]?) -> [Choice] {
@@ -78,7 +80,7 @@ struct StoredRequest: Codable, Sendable {
     var answeredAt: Millis?
     /// Its notification made no sound, because it was going to ring.
     var isAlertQuiet: Bool?
-    /// It would have rung, had the user not said that they come back by themselves.
+    /// It would have rung, had the user not said that they come back by themselves, or just talked about it.
     var isPutOff: Bool?
     /// Next ring; nil means chat only.
     var ringAt: Millis?
@@ -219,7 +221,7 @@ struct ServiceState: Codable, Sendable {
         }
         let used = Set(requests.map(\.request.sessionId) + inbox.map(\.sessionId))
         // One that is open on the Mac may be silent for weeks and still take messages.
-        sessions.removeAll { $0.info.lastActivityAt < old && !($0.hasPlugin && $0.info.isOnline) && !used.contains($0.info.id) && $0.info.settings?.isPinned != true }
+        sessions.removeAll { $0.info.lastActivityAt < old && !($0.hasPlugin && $0.info.isOnline) && !used.contains($0.info.id) && $0.info.settings?.isPinned != true && $0.info.settings?.isArchived != true }
     }
 }
 
