@@ -3,7 +3,7 @@ import EraCore
 import Foundation
 
 public struct Push: Sendable, Equatable {
-    public enum Kind: String, Sendable { case voip, alert, background }
+    public enum Kind: String, Sendable { case voip, alert, background, liveactivity }
     public var kind: Kind
     public var token: String
     public var bundleId: String
@@ -13,6 +13,8 @@ public struct Push: Sendable, Equatable {
     public var expiresAt: Millis
     /// A newer alert with the same id replaces the older one.
     public var collapseId: String?
+    /// Only for `liveactivity`, where Apple counts the urgent ones.
+    public var isUrgent = true
     /// How often it was given up because Apple could not be reached.
     public var rounds = 0
 }
@@ -88,9 +90,9 @@ public actor APNsClient: PushSender {
         r.httpMethod = "POST"
         r.httpBody = p.payload
         r.setValue("bearer \(bearer)", forHTTPHeaderField: "authorization")
-        r.setValue(p.kind == .voip ? "\(p.bundleId).voip" : p.bundleId, forHTTPHeaderField: "apns-topic")
+        r.setValue(p.kind == .voip ? "\(p.bundleId).voip" : p.kind == .liveactivity ? "\(p.bundleId).push-type.liveactivity" : p.bundleId, forHTTPHeaderField: "apns-topic")
         r.setValue(p.kind.rawValue, forHTTPHeaderField: "apns-push-type")
-        r.setValue(p.kind == .background ? "5" : "10", forHTTPHeaderField: "apns-priority")
+        r.setValue(p.kind == .background || !p.isUrgent ? "5" : "10", forHTTPHeaderField: "apns-priority")
         // A late ring is worse than none, so Apple must not store it.
         r.setValue(p.kind == .voip ? "0" : String(p.expiresAt / 1000), forHTTPHeaderField: "apns-expiration")
         if p.kind != .voip, let id = p.collapseId { r.setValue(id, forHTTPHeaderField: "apns-collapse-id") }
@@ -134,7 +136,7 @@ public actor APNsClient: PushSender {
 }
 
 enum PushPayload {
-    private struct APS: Encodable {
+    fileprivate struct APS: Encodable {
         struct Alert: Encodable { var title = "Messengera", body = tx("New message", tr: "Yeni mesaj") }
         var alert: Alert?
         var mutableContent: Int?
@@ -164,6 +166,43 @@ enum PushPayload {
         p.glance = try channel.sealPush(glance, kind: "glance")
         let whole = try EraJSON.encode(p)
         return whole.count <= maxBytes ? whole : small
+    }
+
+    enum CardEvent: String { case start, update, end }
+    private struct CardPayload: Encodable {
+        struct Sealed: Encodable { var era: String }
+        struct None: Encodable {}
+        struct APS: Encodable {
+            var timestamp: Millis
+            var event: String
+            var state: Sealed
+            var staleDate, dismissalDate: Millis?
+            var attributesType: String?
+            var attributes: None?
+            /// So that the phone gets an address for the changes.
+            var inputPushToken: Int?
+            /// Without one Apple begins none. It makes no sound.
+            var alert: PushPayload.APS.Alert?
+            enum CodingKeys: String, CodingKey {
+                case timestamp, event, attributes, alert, state = "content-state", staleDate = "stale-date", dismissalDate = "dismissal-date", attributesType = "attributes-type", inputPushToken = "input-push-token"
+            }
+        }
+        var aps: APS
+    }
+
+    /// The card on the lock screen. iOS reads the payload itself, so what it shows stays sealed until the extension draws it.
+    static func card(_ event: CardEvent, _ c: WorkCard, channel: SecureChannel) throws -> Data {
+        var aps = try CardPayload.APS(timestamp: c.at / 1000, event: event.rawValue, state: .init(era: channel.sealPush(c, kind: "card")))
+        switch event {
+        case .start:
+            aps.attributesType = "WorkAttributes"; aps.attributes = .init(); aps.inputPushToken = 1
+            aps.alert = .init(body: tx("Claude is at work", tr: "Claude çalışıyor"))
+            aps.staleDate = (c.at + WorkCard.life) / 1000
+        case .update: aps.staleDate = (c.at + WorkCard.life) / 1000
+        // At once.
+        case .end: aps.dismissalDate = c.at / 1000 - 1
+        }
+        return try EraJSON.encode(CardPayload(aps: aps))
     }
 
     /// Nothing of it is seen or heard.

@@ -41,6 +41,46 @@
         }
       }
     },
+    "%lld more chats at work" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more chat at work"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more chats at work"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sohbet daha çalışıyor"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sohbet daha çalışıyor"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld questions for you" : {
       "localizations" : {
         "en" : {
@@ -81,6 +121,46 @@
         }
       }
     },
+    "%lld tasks running" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task running"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks running"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld iş sürüyor"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld iş sürüyor"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld%% left" : {
       "localizations" : {
         "en" : {
@@ -109,6 +189,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "5 saatlik"
+          }
+        }
+      }
+    },
+    "At work" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışıyor"
           }
         }
       }
@@ -221,6 +311,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Limit"
+          }
+        }
+      }
+    },
+    "No news from your Mac" : {
+      "localizations" : {
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac'ten haber yok"
           }
         }
       }

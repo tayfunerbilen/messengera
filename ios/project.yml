@@ -16,8 +16,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: 1.4.0
-    CURRENT_PROJECT_VERSION: 33
+    MARKETING_VERSION: 1.5.0
+    CURRENT_PROJECT_VERSION: 34
     SUPPORTS_MACCATALYST: NO
     # The texts in the code are the English ones; `Tools/strings.py` keeps the catalogs complete.
     SWIFT_EMIT_LOC_STRINGS: YES
@@ -64,6 +64,7 @@ targets:
         NSLocalNetworkUsageDescription: The local network connects you directly to your Mac at home.
         NSMicrophoneUsageDescription: The microphone picks up what you say in calls and voice messages. It's encrypted and sent to your Mac.
         NSPhotoLibraryAddUsageDescription: Saves photos and videos from your chats to Photos.
+        NSSupportsLiveActivities: true
         NSUserActivityTypes: [INStartCallIntent, INStartVideoCallIntent, INSendMessageIntent]
         UIBackgroundModes: [voip, audio, remote-notification]
         UILaunchScreen:
@@ -145,6 +146,9 @@ targets:
       path: MessengeraWidgets/MessengeraWidgets.entitlements
       properties:
         com.apple.security.application-groups: [group.$(APP_ID)]
+        # The card on the lock screen is opened when it is drawn.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(APP_ID).shared
   MessengeraTests:
     type: bundle.unit-test
     platform: iOS

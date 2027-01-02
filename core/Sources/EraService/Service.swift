@@ -79,7 +79,7 @@ public actor Service {
     private var phoneOnlineSince: Millis = 0
     private var linkUpSince: Millis = 0
     private var linkDownSince: Millis
-    private var pusher: (any PushSender)?
+    private(set) var pusher: (any PushSender)?
     private var keyProblem: String?
     /// Kept apart: chat notifications can work while rings are refused.
     private var pushProblems: [Push.Kind: String] = [:]
@@ -277,6 +277,7 @@ public actor Service {
     /// Call after every change: saves, keeps the Mac awake if needed, and plans the next timed step.
     func changed() {
         state.prune(now: now)
+        followCard()
         save()
         followView()
         tellWork()
@@ -398,6 +399,7 @@ public actor Service {
         case .modelQuery: Task { await self.tellModels() }
         case .usageQuery: Task { await self.tellUsage() }
         case .setPermissions(let c): setPermissions(c.permissions, of: c.sessionId)
+        case .cardTokens(let t): receive(t)
         case .hello, .snapshot, .session, .request, .callRing, .callSay, .callSpeech, .callHint, .callLive, .callWork, .receipt, .activity, .startOptions, .startState, .steps, .stepPreview, .stepDetail, .gitReport, .fileReport, .modelOptions, .usageReport, .glance: break
         case .callAudio(let v): phoneSpeaks(v)
         case .callStats(let s): phoneTells(s)
@@ -416,6 +418,7 @@ public actor Service {
             if h.alertToken == nil, h.voipToken != nil { h.alertToken = p.hello.alertToken }
             if p.hello.voipToken != h.voipToken { pushProblems[.voip] = nil }
             if p.hello.alertToken != h.alertToken { pushProblems[.alert] = nil }
+            if h.alertToken == nil, h.voipToken == nil { p.card = nil }
             p.hello = h; p.lastSeenAt = now
             state.phone = p
         } else {
@@ -1473,10 +1476,10 @@ public actor Service {
         push(.voip, token: token, collapseId: nil, expiresAt: ring.expiresAt) { [r] in try PushPayload.voip(r, channel: $0) }
     }
 
-    func push(_ kind: Push.Kind, token: String, collapseId: String?, expiresAt: Millis, payload: (SecureChannel) throws -> Data) {
+    func push(_ kind: Push.Kind, token: String, collapseId: String?, expiresAt: Millis, isUrgent: Bool = true, payload: (SecureChannel) throws -> Data) {
         guard let channel, let p = state.phone, let data = try? payload(channel) else { return }
         let push = Push(kind: kind, token: token, bundleId: p.hello.bundleId, environment: p.workingEnvironment ?? p.hello.pushEnvironment,
-                        payload: data, expiresAt: expiresAt, collapseId: collapseId)
+                        payload: data, expiresAt: expiresAt, collapseId: collapseId, isUrgent: isUrgent)
         send(push)
     }
 
@@ -1502,6 +1505,7 @@ public actor Service {
     }
 
     private func pushed(_ p: Push, _ result: PushResult) {
+        if p.kind == .liveactivity { cardPushed(p, result); return changed() }
         switch result {
         case .sent(let env):
             pushProblems[p.kind] = nil
@@ -1765,7 +1769,7 @@ public actor Service {
         if state.messages.contains(where: { $0.isArriving == true }) {
             times += (state.messages.compactMap(\.arrivesBy) + state.inbox.map { $0.receivedAt + Self.fileLimit }).filter { $0 > t }
         }
-        times += livesWake(t)
+        times += livesWake(t) + cardWake()
         if let c = call {
             times += c.nextWake(policy) + (recording?.nextWake ?? [])
             // Its time has come, but they are talking.

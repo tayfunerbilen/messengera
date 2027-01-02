@@ -8,6 +8,7 @@ struct MessengeraWidgets: WidgetBundle {
         LimitWidget()
         OverviewWidget()
         ChatsWidget()
+        WorkCardWidget()
     }
 }
 
@@ -47,7 +48,7 @@ struct ChatsWidget: Widget {
     }
 }
 
-private func words(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: Language.current.texts) }
+func words(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: Language.current.texts) }
 
 struct LimitView: View {
     @Environment(\.widgetFamily) private var family
@@ -183,7 +184,7 @@ struct ChatsView: View {
 }
 
 /// Nothing moves by itself in a widget.
-private struct StillMascot: View {
+struct StillMascot: View {
     @Environment(\.widgetRenderingMode) private var mode
     let size: CGFloat
 

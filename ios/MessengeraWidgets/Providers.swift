@@ -47,4 +47,4 @@ struct ChatsProvider: TimelineProvider {
 }
 
 /// iOS does not tell the widgets which language was chosen for the app.
-private func speak() { Language.process = AppGroup.language ?? .ofApp }
+func speak() { Language.process = AppGroup.language ?? .ofApp }

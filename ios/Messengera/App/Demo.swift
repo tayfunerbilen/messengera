@@ -1,3 +1,4 @@
+import ActivityKit
 import EraCore
 import UIKit
 
@@ -9,6 +10,7 @@ import UIKit
 /// call-trouble, call-next, call-choices, call-images-choices, call-images-high, call-headphones, call-car, in-call-chat, calls-info, calls-empty, new-call, no-microphone, new-chat, new-chat-one, new-chat-project, new-chat-typed, new-chat-projects, new-chat-model, new-chat-loading, new-chat-opening, new-chat-mac, new-chat-failed, typing, unread, reply, reply-question, pinned, draft, offline, failed-message, pairing, pairing-busy, pairing-failed, paste, paste-wrong, scanner,
 /// scanner-wrong, settings, settings-off, settings-refused, mac, mac-away, mac-remove, voice, voice-phone, better-voice, manner, search, refused,
 /// those of LiveDemo, those of ComposerDemo, info, info-edit, info-emoji, info-crop, info-pins, info-photos, info-calls, info-files, info-all-files (InfoDemo), those of FilesDemo,
+/// card, card-asking, card-many (then leave the app),
 /// pairing-refused, the chats of `ThreadDemo`, the states of `StatusDemo`, and the shared parts of `PartsDemo`: parts, parts-<section>.
 enum Demo {
     static func usage(isHigh: Bool) -> UsageReport {
@@ -55,6 +57,20 @@ enum Demo {
                    mime: "image/png", size: 240_000, width: 1200, height: 900)
     }
 
+    /// The card on the lock screen, as if the Mac had begun it.
+    private static func showCard(_ screen: String) {
+        let name = tx("Delivery app", tr: "Teslimat"), since = Millis.now - 757_000
+        let card = switch screen {
+        case "card-asking": WorkCard(at: .now, sessionId: cargo, name: name, since: since, isAsking: true)
+        case "card-many": WorkCard(at: .now, sessionId: cargo, name: name, since: since - 3_600_000, others: 2)
+        default: WorkCard(at: .now, sessionId: cargo, name: name, since: since, jobs: 3)
+        }
+        Task {
+            await WorkCards().endAll()
+            do { _ = try Activity.request(attributes: WorkAttributes(), content: .init(state: .init(sample: card), staleDate: nil)) } catch { Log.app.error("card: \(error)") }
+        }
+    }
+
     @MainActor static func modelFromLaunchArguments() -> AppModel? {
         guard let screen else { return nil }
         let (state, requests) = content(), isRefused = screen.hasSuffix("refused") && !screen.hasPrefix("failure-")
@@ -83,6 +99,7 @@ enum Demo {
             m.isCallShown = true
         }
         let form = requests["r-form"]!, design = requests["r-design"]!, high = requests["r-high"]!
+        if screen.hasPrefix("card") { showCard(screen) }
         switch screen {
         case "thread", "viewer": m.chat = site
         case "long": m.chat = done

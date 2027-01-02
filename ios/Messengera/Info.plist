@@ -58,6 +58,8 @@
 	<string>The microphone picks up what you say in calls and voice messages. It's encrypted and sent to your Mac.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves photos and videos from your chats to Photos.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INStartCallIntent</string>

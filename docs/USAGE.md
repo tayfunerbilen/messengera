@@ -71,6 +71,10 @@ Hold an empty place on the home screen of the iPhone, tap Edit, then Add Widget,
 
 To choose between the limit of five hours and the weekly one, or another Claude account, hold the widget and tap Edit Widget. When the app is closed iOS brings widgets up to date only now and then, so a chat that has just finished may still look busy for some minutes.
 
+## While Claude works for long
+
+When a chat has been at work for three minutes and Messengera is not open, a card comes to the lock screen and into the Dynamic Island: which chat it is, how much goes on and for how long. It shows when Claude waits for you, a tap opens the chat, and it goes by itself when the work is over. iOS asks once whether you want such cards. If you wipe one away, the same work gets no other one; to have none at all, turn off Live Activities for Messengera in the Settings of the iPhone. It needs iOS 17.2 and the key for notifications from Apple.
+
 ## From your own scripts
 
 ```sh

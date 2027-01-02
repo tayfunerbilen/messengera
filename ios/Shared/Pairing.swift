@@ -51,6 +51,9 @@ enum PushPayload {
     /// By itself, or beside an alert.
     static func glance(_ payload: [AnyHashable: Any], pairing: Pairing?) -> Glance? { open(Glance.self, payload, "glance", pairing, field: "glance") ?? open(Glance.self, payload, "glance", pairing) }
 
+    /// The card on the lock screen has no payload around it.
+    static func card(_ box: String, pairing: Pairing?) -> WorkCard? { open(WorkCard.self, ["era": box], "card", pairing) }
+
     private static func open<T: Decodable>(_ type: T.Type, _ payload: [AnyHashable: Any], _ kind: String, _ pairing: Pairing?, field: String = "era") -> T? {
         guard let box = payload[field] as? String, let pairing else { return nil }
         return try? pairing.config.channel(role: .phone).openPush(type, box, kind: kind)

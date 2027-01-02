@@ -158,6 +158,7 @@ struct PairedPhone: Codable, Sendable {
     var lastSeenAt: Millis
     /// The environment Apple accepted, when it is not the one the phone named.
     var workingEnvironment: PhoneHello.PushEnvironment?
+    var card: CardState?
 
     /// An app that names none knows only Turkish.
     var language: Language { hello.language ?? .tr }

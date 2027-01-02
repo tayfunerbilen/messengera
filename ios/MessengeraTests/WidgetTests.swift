@@ -54,6 +54,16 @@ import Testing
         #expect(m.tab == .settings && m.settingsPage == .usage)
     }
 
+    @Test func onlyThisPhoneReadsTheCard() throws {
+        func pairing() -> Pairing { Pairing(config: RelayConfig(relay: "http://localhost:1", room: "r", token: "t", rootKey: SecureChannel.newRootKey().base64url), macName: "Mac") }
+        let mine = pairing(), card = WorkCard(at: now, sessionId: "a", name: "Fatura", since: now - hour, isAsking: true, jobs: 3, others: 1)
+        // As iOS hands it on from the push of the Mac.
+        let push = try JSONEncoder().encode(["era": mine.config.channel(role: .mac).sealPush(card, kind: "card")])
+        let state = try JSONDecoder().decode(WorkAttributes.ContentState.self, from: push)
+        #expect(state.card(mine) == card && state.card(pairing()) == nil && state.card(nil) == nil)
+        #expect(!String(decoding: push, as: UTF8.self).contains("Fatura"))
+    }
+
     @Test func comesAloneOrBesideAnAlert() throws {
         let key = SecureChannel.newRootKey().base64url
         let pairing = Pairing(config: RelayConfig(relay: "http://localhost:1", room: "r", token: "t", rootKey: key), macName: "Mac")

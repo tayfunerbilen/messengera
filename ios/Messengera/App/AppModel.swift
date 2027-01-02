@@ -88,6 +88,9 @@ final class AppModel {
     /// As the Mac named them last. Kept, so that the choices are there at once.
     private(set) var models: ModelOptions? { didSet { if models != oldValue { defaults.set(try? JSONEncoder().encode(models), forKey: Self.modelsKey) } } }
 
+    @ObservationIgnored private let cards = WorkCards()
+    /// What the Mac heard of them since the phone connected.
+    @ObservationIgnored private var toldCards: CardTokens?
     @ObservationIgnored private var hasWidget: Bool { get { defaults.bool(forKey: "hasWidget") } set { defaults.set(newValue, forKey: "hasWidget") } }
     private static let alertTokenKey = "push.alertToken", placeKey = "place", modelsKey = "models", usageKey = "usage"
 
@@ -155,10 +158,14 @@ final class AppModel {
         link.onMacReachable = { [weak self] in self?.calls.macReached() }
         link.onConnected = { [weak self] in
             self?.sendHello(force: true)
+            self?.toldCards = nil
+            self?.tellCards()
             self?.starts.connected()
             self?.sendWaiting()
         }
         let isReadable = loadPairing()
+        cards.onChange = { [weak self] in self?.tellCards() }
+        cards.follow()
         push = PushRegistration(
             // A launch before the first unlock can only come from a push, which must reach CallKit.
             isEnabled: isPaired || !isReadable,
@@ -281,6 +288,15 @@ final class AppModel {
 
     private func disconnectIfIdle() async {
         if !isActive, calls.call == nil, answering == 0 { await link.stop() }
+    }
+
+    /// The address of a new card may come while the app runs in the background only for that. The Mac has to know it, or the card stays when the work is over.
+    private func tellCards() {
+        guard isLive, isPaired, let t = cards.tokens, t != toldCards else { return }
+        toldCards = t
+        link.send(.cardTokens(t), ttl: 86_400, group: "cards")
+        guard !isActive, link.status != .connected else { return }
+        Task { _ = await inBackground { await link.waitUntilSent(seconds: 15) } }
     }
 
     func received(alertToken token: Data) { alertToken = token.hex; sendHello() }
@@ -1074,6 +1090,7 @@ final class AppModel {
         defaults.removeObject(forKey: Self.placeKey)
         AppGroup.unreadChats = []
         AppGroup.forgetGlance()
+        if isLive { await cards.endAll() }
         updateBadge()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         UIApplication.shared.shortcutItems = []

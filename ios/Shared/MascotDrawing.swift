@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension Color {
+    /// The user is asked something. White can stand on it, and it can stand on black.
+    static let asked = Color(red: 224 / 255, green: 101 / 255, blue: 0)
+}
+
 /// One picture of it, on the canvas of the icon.
 struct MascotDrawing: View {
     let pose: MascotPose

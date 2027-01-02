@@ -18,12 +18,14 @@ extension Service {
 
     var wantsGlance: Bool { state.phone?.hello.showsGlance == true }
 
+    func shortName(_ name: String) -> String { RequestTexts.cut(Redactor.redact(name), 40, bytes: 120) }
+
     func glance() -> Glance {
         var asking: [Glance.Chat] = [], working: [Glance.Chat] = []
         for s in state.sessions where s.info.isEnabled {
             let id = s.info.id, doing = shown(id)
             func chat(_ isAsking: Bool, _ since: Millis) -> Glance.Chat {
-                .init(id: id, name: RequestTexts.cut(Redactor.redact(s.info.name), 40, bytes: 120), isAsking: isAsking, since: since)
+                .init(id: id, name: shortName(s.info.name), isAsking: isAsking, since: since)
             }
             if let r = state.requests.filter({ $0.isPublished && $0.request.status.isOpen && $0.request.sessionId == id }).map(\.request.createdAt).min() {
                 asking.append(chat(true, r))

@@ -96,6 +96,7 @@ One ground, the mascot, one colour. A widget is read in a second, and anybody wh
 - **Lock screen:** a ring with what is left, or how many chats are at work and how many wait. No names there.
 - The mascot holds still: iOS does not let a widget move.
 - iOS decides how often a widget is brought up to date, so it may be some minutes behind. It never shows a limit past its end, and work without news for 90 minutes is no longer shown.
+- **While Claude works for long:** one dark card on the lock screen with the mascot, the chat, one line and the time, which counts by itself. In the Dynamic Island the mascot and the time, or the orange question mark of the app when Claude waits. It comes after three minutes and goes when the work is over. Nobody has to begin or close it, and it never makes a sound.
 
 ## iPhone Duo
 
