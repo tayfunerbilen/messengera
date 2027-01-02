@@ -194,7 +194,26 @@ struct LiveTests {
         var p = LivePlayout()
         for i in 0..<60 { _ = p.due(at: UInt64(i * 17), now: Double(i * 17) + 50) }
         let due = p.due(at: 1_037, now: 1_037 + 2_000)
-        #expect(p.wait == 140 && due > 1_037)
+        #expect(p.wait == 300 && due > 1_037)
+    }
+
+    @Test func aStallThatComesAgainIsNotSeenAgain() {
+        var p = LivePlayout(), late = 0
+        // Every four seconds nothing comes for 250 ms.
+        for i in 0..<1_800 {
+            let at = UInt64((Double(i) * 1000 / 60).rounded()), t = Double(at) + 50, phase = t.truncatingRemainder(dividingBy: 4_000)
+            let now = phase < 250 ? t + 250 - phase : t
+            if p.due(at: at, now: now) < now, i > 300 { late += 1 }
+        }
+        #expect(late == 0)
+    }
+
+    @Test func oneStallDoesNotMakeALineASlowOne() {
+        var p = LivePacer()
+        let t = run(&p, from: 1, for: 20_000) { _ in 100 }
+        // 800 ms long, and everything behind it comes at once.
+        let end = run(&p, from: t, for: 3_000) { let at = $0 - t; return at < 700 ? 800 - at + 100 : 100 }
+        #expect(p.bitrate == LivePacer.bitrates.upperBound && p.maySend(now: end))
     }
 
     @Test func aLongerWayIsLearnedWithinALimit() {

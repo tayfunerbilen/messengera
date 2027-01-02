@@ -6,7 +6,7 @@ import VideoToolbox
 /// `era dev-live`: the live picture without a phone and without the service, over a relay that it starts itself.
 actor DevLive {
     static let help = """
-    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--relay-folder <folder>] [--own-relay]
+    era dev-live <simulator name or udid | page such as localhost:5173 | test> [seconds] [file.h264] [--leave <second>] [--broken <second>] [--silent <second>] [--acts <act,act>] [--line <kbit>] [--way <ms>] [--uneven <ms>] [--stall <ms>] [--relay-folder <folder>] [--own-relay]
 
     Test tool. Runs `era live-helper` against a relay of its own (bun), receives and confirms the pictures as the phone does,
     and tells how fast they came. Every picture is decoded. The file can be played with: ffplay <file>
@@ -17,6 +17,7 @@ actor DevLive {
       --line     the phone hangs on a line that carries so many kilobits a second,
       --way      that takes so long there and back,
       --uneven   and up to so much longer now and then
+      --stall    and from which nothing comes for so long every four seconds
       --own-relay  over the relay that the service uses, in a room of its own that is deleted afterwards
       --acts     moves the screen meanwhile, from the second second on, in the words of `era dev-hands`
     """
@@ -32,16 +33,16 @@ actor DevLive {
     private var missing: (since: Millis, why: String)? = (.now, "start")
     private var failure: LiveProblem?
     private var isSilent = false
-    private var line: (bits: Double, way: Double, uneven: Double)?
+    private var line: (bits: Double, way: Double, uneven: Double, stall: Double)?
     /// Until when the line is busy with what is in it. Voice would stand behind that.
     private var busyUntil = 0.0
     private var playout = LivePlayout()
 
-    private init(file: FileHandle?, line: (bits: Double, way: Double, uneven: Double)?) { self.file = file; self.line = line }
+    private init(file: FileHandle?, line: (bits: Double, way: Double, uneven: Double, stall: Double)?) { self.file = file; self.line = line }
 
     static func run(_ args: [String]) async throws -> Int32 {
         if args.isEmpty || args.contains("--help") { Terminal.out(help); return 0 }
-        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "line", "way", "uneven", "relay-folder"], flags: ["own-relay"])
+        let o = try Options(args, values: ["leave", "broken", "silent", "acts", "line", "way", "uneven", "stall", "relay-folder"], flags: ["own-relay"])
         guard let name = o.words.first, o.words.count <= 3 else { throw EraFailure(help) }
         let target = try await target(name), seconds = o.words.count > 1 ? Double(o.words[1]) ?? 10 : 10
         var file: FileHandle?
@@ -104,8 +105,8 @@ actor DevLive {
         let stream = UUID().uuidString
         let mac = try LiveSocket.Address(config, stream: stream)
         let phone = try await LiveSocket.Address(RelayClient.claim(PairingCode(relay: url, room: room.room, code: room.code, key: key, macName: "")), stream: stream)
-        let line = (bits: (o["line"].flatMap(Double.init) ?? 1_000_000) * 1000, way: o["way"].flatMap(Double.init) ?? 0, uneven: o["uneven"].flatMap(Double.init) ?? 0)
-        return try await DevLive(file: file, line: o["line"] ?? o["way"] ?? o["uneven"] == nil ? nil : line).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init), acts: o["acts"].map { $0.split(separator: ",").map(String.init) } ?? [])
+        let line = (bits: (o["line"].flatMap(Double.init) ?? 1_000_000) * 1000, way: o["way"].flatMap(Double.init) ?? 0, uneven: o["uneven"].flatMap(Double.init) ?? 0, stall: o["stall"].flatMap(Double.init) ?? 0)
+        return try await DevLive(file: file, line: o["line"] ?? o["way"] ?? o["uneven"] ?? o["stall"] == nil ? nil : line).measure(target, seconds, mac: mac, phone: phone, leave: o["leave"].flatMap(Double.init), broken: o["broken"].flatMap(Double.init), silent: o["silent"].flatMap(Double.init), acts: o["acts"].map { $0.split(separator: ",").map(String.init) } ?? [])
     }
 
     static func target(_ name: String) async throws -> LiveTarget {
@@ -191,6 +192,8 @@ actor DevLive {
                 busyUntil = max(busyUntil, real) + Double(units.count * 8) / line.bits * 1000
                 queue = busyUntil - real
                 came = busyUntil + line.way / 2 + (Int.random(in: 0..<4) == 0 ? Double.random(in: 0...line.uneven) : 0)
+                let phase = came.truncatingRemainder(dividingBy: 4_000)
+                if phase < line.stall { came += line.stall - phase }
                 if !isSilent {
                     let back = came - real + line.way / 2
                     Task { try? await Task.sleep(for: .milliseconds(back)); await socket.send(.seen(n, isBroken: false)) }
