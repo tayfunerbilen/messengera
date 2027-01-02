@@ -9,7 +9,7 @@ import VideoToolbox
 extension Demo {
     static func liveLine(_ stream: String) -> (any LiveLine)? {
         guard let screen, screen.hasPrefix("call-live") else { return nil }
-        return DemoLine(isWide: screen.hasPrefix("call-live-wide"), frames: screen == "call-live-still" ? 45 : screen == "call-live-loading" ? 0 : .max)
+        return DemoLine(isWide: screen.hasPrefix("call-live-wide"), frames: screen == "call-live-still" ? 90 : screen == "call-live-loading" ? 0 : .max)
     }
 
     /// Turns the phone where the demo wants that. Returns whether the picture is to fill the screen, a moment after it was there.
@@ -49,8 +49,8 @@ final class DemoFilm: @unchecked Sendable {
     }
 
     func next(isKey: Bool) async -> LivePacket? {
-        guard let session, let picture = draw(Double(count) / 30) else { return nil }
-        let at = UInt64(count * 33)
+        guard let session, let picture = draw(Double(count) / 60) else { return nil }
+        let at = UInt64(count * 1000 / 60)
         count += 1
         return await withCheckedContinuation { done in
             let status = VTCompressionSessionEncodeFrame(session, imageBuffer: picture, presentationTimeStamp: CMTime(value: Int64(at), timescale: 1000), duration: .invalid,
@@ -155,11 +155,13 @@ actor DemoLine: LiveLine {
     private func run() async {
         // As long as a connection takes.
         try? await Task.sleep(for: .seconds(0.6))
+        var due = ContinuousClock.now
         while !Task.isCancelled, left > 0 {
             let isKey = needsKey
             needsKey = false
             if let p = await film.next(isKey: isKey) { number += 1; left -= 1; yield.yield(.packet(p, number: number)) }
-            try? await Task.sleep(for: .milliseconds(33))
+            due += .nanoseconds(16_666_667)
+            try? await Task.sleep(until: max(due, .now), clock: .continuous)
         }
     }
 }
